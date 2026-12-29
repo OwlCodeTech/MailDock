@@ -25,7 +25,7 @@ pub struct ParsedEmail {
     pub otp_confidence: u8,
 }
 
-fn embed_images(message: &Message<'_>, html: &str) -> String {
+fn embed_images(message: &Message<'_>, html: &str, mut remaining: usize) -> String {
     static CID: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r#"(?i)cid:([^"'\s<>()]+)"#).unwrap());
     let mut images = HashMap::new();
@@ -48,12 +48,14 @@ fn embed_images(message: &Message<'_>, html: &str) -> String {
             images.insert(id, (subtype, bytes));
         }
     }
-    // Bound expansion even if the same attachment is referenced thousands of times.
-    let mut remaining = 16 * 1024 * 1024;
+    // Count encoded data and the data URI prefix for each reference.
+    let uri_size = |kind: &str, data: &[u8]| {
+        data.len().div_ceil(3) * 4 + kind.len() + "data:image/;base64,".len()
+    };
     CID.replace_all(html, |captures: &regex::Captures<'_>| {
         match images.get(&captures[1]) {
-            Some((kind, data)) if data.len() + kind.len() <= remaining => {
-                remaining -= data.len() + kind.len();
+            Some((kind, data)) if uri_size(kind, data) <= remaining => {
+                remaining -= uri_size(kind, data);
                 format!("data:image/{kind};base64,{}", STANDARD.encode(data))
             }
             _ => captures[0].to_owned(),
@@ -63,6 +65,18 @@ fn embed_images(message: &Message<'_>, html: &str) -> String {
 }
 
 pub fn parse_raw_email(raw: &[u8], fallback_date_ts: i64) -> ParsedEmail {
+    parse_with_cid_limit(
+        raw,
+        fallback_date_ts,
+        crate::sync::SyncPolicy::desktop().max_cid_expand_bytes,
+    )
+}
+
+pub fn parse_with_cid_limit(
+    raw: &[u8],
+    fallback_date_ts: i64,
+    max_cid_expand_bytes: usize,
+) -> ParsedEmail {
     let message = MessageParser::default().parse(raw);
     let msg = message.as_ref();
     let from = msg.and_then(Message::from).and_then(|a| a.first());
@@ -123,7 +137,9 @@ pub fn parse_raw_email(raw: &[u8], fallback_date_ts: i64) -> ParsedEmail {
             .unwrap_or(fallback_date_ts),
         snippet,
         text_body,
-        html_body: msg.zip(html).map(|(m, h)| embed_images(m, h)),
+        html_body: msg
+            .zip(html)
+            .map(|(m, h)| embed_images(m, h, max_cid_expand_bytes)),
         otp_code: otp.as_ref().map(|o| o.code.clone()),
         otp_confidence: otp.map_or(0, |o| o.confidence),
     }

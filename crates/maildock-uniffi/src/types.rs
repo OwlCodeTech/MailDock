@@ -1,0 +1,677 @@
+//! Typed Kotlin records keep credentials out of account summaries and message views.
+use maildock_core::{
+    mail::oauth_outlook::OutlookOAuthRequest,
+    models::*,
+    push::PushOtpPayload,
+    sync::{SyncAccountOutcome, SyncBatchOutcome},
+    transfer::{ExportConfigInput, ImportReport},
+};
+
+macro_rules! ffi_enum {
+    ($ffi:ident,$core:ident,$($variant:ident),+)=> {
+        #[derive(uniffi::Enum,Clone,Copy)]
+        pub enum $ffi { $($variant),+ }
+        impl From<$core> for $ffi{
+            fn from(value:$core)->Self{match value{$($core::$variant=>Self::$variant),+}}
+        }
+        impl From<$ffi> for $core{
+            fn from(value:$ffi)->Self{match value{$($ffi::$variant=>Self::$variant),+}}
+        }
+    }
+}
+
+ffi_enum!(FfiFolderKind, FolderKind, Inbox, Junk, Sent, Drafts);
+ffi_enum!(
+    FfiMailCategory,
+    MailCategory,
+    Otp,
+    Security,
+    Billing,
+    Order,
+    General
+);
+ffi_enum!(
+    FfiProviderKind,
+    ProviderKind,
+    Gmail,
+    Qq,
+    Netease163,
+    Netease126,
+    Outlook,
+    Custom
+);
+ffi_enum!(FfiAuthType, AuthType, Password, OAuth2);
+ffi_enum!(FfiProxyProtocol, ProxyProtocol, Http, Socks5);
+ffi_enum!(FfiThemeMode, ThemeMode, System, Light, Dark);
+ffi_enum!(
+    FfiPushRelayMode,
+    PushRelayMode,
+    Disabled,
+    Webhook,
+    Ntfy,
+    FcmRelay
+);
+
+#[derive(uniffi::Record)]
+pub struct FfiCreateAccountInput {
+    pub provider: FfiProviderKind,
+    pub label: String,
+    pub color: String,
+    pub email: String,
+    pub imap_host: Option<String>,
+    pub imap_port: Option<u16>,
+    pub use_tls: Option<bool>,
+    pub auth_type: FfiAuthType,
+    pub password: Option<String>,
+    pub oauth_session_id: Option<String>,
+    pub oauth_client_id: Option<String>,
+    pub use_proxy: bool,
+    pub notify_enabled: bool,
+}
+impl From<FfiCreateAccountInput> for CreateAccountInput {
+    fn from(value: FfiCreateAccountInput) -> Self {
+        Self {
+            provider: value.provider.into(),
+            label: value.label,
+            color: value.color,
+            email: value.email,
+            imap_host: value.imap_host,
+            imap_port: value.imap_port,
+            use_tls: value.use_tls,
+            auth_type: value.auth_type.into(),
+            password: value.password,
+            oauth_session_id: value.oauth_session_id,
+            oauth_client_id: value.oauth_client_id,
+            use_proxy: value.use_proxy,
+            notify_enabled: value.notify_enabled,
+        }
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct FfiUpdateAccountInput {
+    pub id: String,
+    pub label: Option<String>,
+    pub color: Option<String>,
+    pub imap_host: Option<String>,
+    pub imap_port: Option<u16>,
+    pub use_tls: Option<bool>,
+    pub password: Option<String>,
+    pub oauth_session_id: Option<String>,
+    pub oauth_client_id: Option<String>,
+    pub use_proxy: Option<bool>,
+    pub enabled: Option<bool>,
+    pub notify_enabled: Option<bool>,
+}
+impl From<FfiUpdateAccountInput> for UpdateAccountInput {
+    fn from(value: FfiUpdateAccountInput) -> Self {
+        Self {
+            id: value.id,
+            label: value.label,
+            color: value.color,
+            imap_host: value.imap_host,
+            imap_port: value.imap_port,
+            use_tls: value.use_tls,
+            password: value.password,
+            oauth_session_id: value.oauth_session_id,
+            oauth_client_id: value.oauth_client_id,
+            use_proxy: value.use_proxy,
+            enabled: value.enabled,
+            notify_enabled: value.notify_enabled,
+        }
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct FfiTestConnectionInput {
+    pub provider: FfiProviderKind,
+    pub email: String,
+    pub imap_host: Option<String>,
+    pub imap_port: Option<u16>,
+    pub use_tls: Option<bool>,
+    pub auth_type: FfiAuthType,
+    pub password: Option<String>,
+    pub oauth_session_id: Option<String>,
+    pub existing_account_id: Option<String>,
+    pub use_proxy: bool,
+}
+impl From<FfiTestConnectionInput> for TestConnectionInput {
+    fn from(value: FfiTestConnectionInput) -> Self {
+        Self {
+            provider: value.provider.into(),
+            email: value.email,
+            imap_host: value.imap_host,
+            imap_port: value.imap_port,
+            use_tls: value.use_tls,
+            auth_type: value.auth_type.into(),
+            password: value.password,
+            oauth_session_id: value.oauth_session_id,
+            existing_account_id: value.existing_account_id,
+            use_proxy: value.use_proxy,
+        }
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct FfiMessageFilter {
+    pub account_id: Option<String>,
+    pub providers: Option<Vec<FfiProviderKind>>,
+    pub folder: Option<FfiFolderKind>,
+    pub category: Option<FfiMailCategory>,
+    pub search: Option<String>,
+    pub otp_only: Option<bool>,
+    pub limit: Option<u32>,
+    pub offset: Option<u32>,
+}
+impl From<FfiMessageFilter> for MessageFilter {
+    fn from(value: FfiMessageFilter) -> Self {
+        Self {
+            account_id: value.account_id,
+            providers: value
+                .providers
+                .map(|v| v.into_iter().map(Into::into).collect()),
+            folder: value.folder.map(Into::into),
+            category: value.category.map(Into::into),
+            search: value.search,
+            otp_only: value.otp_only,
+            limit: value.limit,
+            offset: value.offset,
+        }
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct FfiUpdateSettingsInput {
+    pub proxy_enabled: Option<bool>,
+    pub proxy_protocol: Option<FfiProxyProtocol>,
+    pub proxy_host: Option<String>,
+    pub proxy_port: Option<u16>,
+    pub proxy_username: Option<String>,
+    pub proxy_password: Option<String>,
+    pub poll_interval_sec: Option<u64>,
+    pub max_messages_per_account: Option<u32>,
+    pub theme: Option<FfiThemeMode>,
+    pub notify_on_otp: Option<bool>,
+    pub auto_copy_otp: Option<bool>,
+    pub launch_on_startup: Option<bool>,
+    pub start_minimized: Option<bool>,
+    pub close_to_tray: Option<bool>,
+    pub outlook_default_client_id: Option<String>,
+    pub push_relay_enabled: Option<bool>,
+    pub push_relay_mode: Option<FfiPushRelayMode>,
+    pub push_relay_url: Option<String>,
+    pub push_relay_token: Option<String>,
+    pub push_device_token: Option<String>,
+    pub push_e2ee_enabled: Option<bool>,
+    pub push_e2ee_key_b64: Option<String>,
+}
+impl From<FfiUpdateSettingsInput> for UpdateSettingsInput {
+    fn from(value: FfiUpdateSettingsInput) -> Self {
+        Self {
+            proxy_enabled: value.proxy_enabled,
+            proxy_protocol: value.proxy_protocol.map(Into::into),
+            proxy_host: value.proxy_host,
+            proxy_port: value.proxy_port,
+            proxy_username: value.proxy_username,
+            proxy_password: value.proxy_password,
+            poll_interval_sec: value.poll_interval_sec,
+            max_messages_per_account: value.max_messages_per_account,
+            theme: value.theme.map(Into::into),
+            notify_on_otp: value.notify_on_otp,
+            auto_copy_otp: value.auto_copy_otp,
+            launch_on_startup: value.launch_on_startup,
+            start_minimized: value.start_minimized,
+            close_to_tray: value.close_to_tray,
+            outlook_default_client_id: value.outlook_default_client_id,
+            push_relay_enabled: value.push_relay_enabled,
+            push_relay_mode: value.push_relay_mode.map(Into::into),
+            push_relay_url: value.push_relay_url,
+            push_relay_token: value.push_relay_token,
+            push_device_token: value.push_device_token,
+            push_e2ee_enabled: value.push_e2ee_enabled,
+            push_e2ee_key_b64: value.push_e2ee_key_b64,
+        }
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct FfiExportConfigInput {
+    pub account_ids: Option<Vec<String>>,
+    pub include_proxy: bool,
+    pub include_push_pairing: bool,
+    pub passphrase: String,
+}
+impl From<FfiExportConfigInput> for ExportConfigInput {
+    fn from(value: FfiExportConfigInput) -> Self {
+        Self {
+            account_ids: value.account_ids,
+            include_proxy: value.include_proxy,
+            include_push_pairing: value.include_push_pairing,
+            passphrase: value.passphrase,
+        }
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct FfiOutlookOAuthRequest {
+    pub authorize_url: String,
+    pub state: String,
+    pub code_verifier: String,
+    pub redirect_uri: String,
+    pub client_id: String,
+    pub tenant: String,
+}
+impl From<OutlookOAuthRequest> for FfiOutlookOAuthRequest {
+    fn from(value: OutlookOAuthRequest) -> Self {
+        Self {
+            authorize_url: value.authorize_url,
+            state: value.state,
+            code_verifier: value.code_verifier,
+            redirect_uri: value.redirect_uri,
+            client_id: value.client_id,
+            tenant: value.tenant,
+        }
+    }
+}
+impl From<FfiOutlookOAuthRequest> for OutlookOAuthRequest {
+    fn from(value: FfiOutlookOAuthRequest) -> Self {
+        Self {
+            authorize_url: value.authorize_url,
+            state: value.state,
+            code_verifier: value.code_verifier,
+            redirect_uri: value.redirect_uri,
+            client_id: value.client_id,
+            tenant: value.tenant,
+        }
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct FfiAccountSummary {
+    pub id: String,
+    pub provider: FfiProviderKind,
+    pub label: String,
+    pub color: String,
+    pub email: String,
+    pub imap_host: String,
+    pub imap_port: u16,
+    pub use_tls: bool,
+    pub auth_type: FfiAuthType,
+    pub use_proxy: bool,
+    pub enabled: bool,
+    pub has_secret: bool,
+    pub oauth_connected: bool,
+    pub oauth_client_id: Option<String>,
+    pub last_sync_at: Option<i64>,
+    pub last_error: Option<String>,
+    pub message_count: u32,
+    pub unread_count: u32,
+    pub otp_count: u32,
+    pub created_at: i64,
+    pub notify_enabled: bool,
+}
+impl From<AccountSummary> for FfiAccountSummary {
+    fn from(value: AccountSummary) -> Self {
+        Self {
+            id: value.id,
+            provider: value.provider.into(),
+            label: value.label,
+            color: value.color,
+            email: value.email,
+            imap_host: value.imap_host,
+            imap_port: value.imap_port,
+            use_tls: value.use_tls,
+            auth_type: value.auth_type.into(),
+            use_proxy: value.use_proxy,
+            enabled: value.enabled,
+            has_secret: value.has_secret,
+            oauth_connected: value.oauth_connected,
+            oauth_client_id: value.oauth_client_id,
+            last_sync_at: value.last_sync_at,
+            last_error: value.last_error,
+            message_count: value.message_count,
+            unread_count: value.unread_count,
+            otp_count: value.otp_count,
+            created_at: value.created_at,
+            notify_enabled: value.notify_enabled,
+        }
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct FfiTestConnectionResult {
+    pub ok: bool,
+    pub message: String,
+    pub inbox_total: Option<u32>,
+    pub latency_ms: u64,
+}
+impl From<TestConnectionResult> for FfiTestConnectionResult {
+    fn from(value: TestConnectionResult) -> Self {
+        Self {
+            ok: value.ok,
+            message: value.message,
+            inbox_total: value.inbox_total,
+            latency_ms: value.latency_ms,
+        }
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct FfiOAuthStartResult {
+    pub session_id: String,
+    pub email_hint: Option<String>,
+    pub expires_at: i64,
+}
+impl From<OAuthStartResult> for FfiOAuthStartResult {
+    fn from(value: OAuthStartResult) -> Self {
+        Self {
+            session_id: value.session_id,
+            email_hint: value.email_hint,
+            expires_at: value.expires_at,
+        }
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct FfiMessageSummary {
+    pub folder: FfiFolderKind,
+    pub category: FfiMailCategory,
+    pub has_action_link: bool,
+    pub id: String,
+    pub account_id: String,
+    pub account_label: String,
+    pub account_color: String,
+    pub account_email: String,
+    pub provider: FfiProviderKind,
+    pub uid: u32,
+    pub subject: String,
+    pub from_name: String,
+    pub from_email: String,
+    pub date_ts: i64,
+    pub snippet: String,
+    pub otp_code: Option<String>,
+    pub otp_confidence: u8,
+    pub is_read_local: bool,
+    pub has_html: bool,
+    pub fetched_at: i64,
+}
+impl From<MessageSummary> for FfiMessageSummary {
+    fn from(value: MessageSummary) -> Self {
+        Self {
+            folder: value.folder.into(),
+            category: value.category.into(),
+            has_action_link: value.has_action_link,
+            id: value.id,
+            account_id: value.account_id,
+            account_label: value.account_label,
+            account_color: value.account_color,
+            account_email: value.account_email,
+            provider: value.provider.into(),
+            uid: value.uid,
+            subject: value.subject,
+            from_name: value.from_name,
+            from_email: value.from_email,
+            date_ts: value.date_ts,
+            snippet: value.snippet,
+            otp_code: value.otp_code,
+            otp_confidence: value.otp_confidence,
+            is_read_local: value.is_read_local,
+            has_html: value.has_html,
+            fetched_at: value.fetched_at,
+        }
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct FfiMessageDetail {
+    pub action_links: Vec<FfiActionLink>,
+    pub dark_reader_applied: bool,
+    pub summary: FfiMessageSummary,
+    pub to_raw: String,
+    pub message_id: Option<String>,
+    pub text_body: Option<String>,
+    pub sanitized_html: Option<String>,
+    pub has_remote_images: bool,
+    pub remote_images_loaded: bool,
+}
+impl From<MessageDetail> for FfiMessageDetail {
+    fn from(value: MessageDetail) -> Self {
+        Self {
+            action_links: value.action_links.into_iter().map(Into::into).collect(),
+            dark_reader_applied: value.dark_reader_applied,
+            summary: value.summary.into(),
+            to_raw: value.to_raw,
+            message_id: value.message_id,
+            text_body: value.text_body,
+            sanitized_html: value.sanitized_html,
+            has_remote_images: value.has_remote_images,
+            remote_images_loaded: value.remote_images_loaded,
+        }
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct FfiActionLink {
+    pub label: String,
+    pub url: String,
+    pub domain: String,
+}
+impl From<ActionLink> for FfiActionLink {
+    fn from(value: ActionLink) -> Self {
+        Self {
+            label: value.label,
+            url: value.url,
+            domain: value.domain,
+        }
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct FfiFolderCounts {
+    pub inbox: u32,
+    pub inbox_unread: u32,
+    pub junk: u32,
+    pub junk_unread: u32,
+    pub sent: u32,
+    pub drafts: u32,
+}
+impl From<FolderCounts> for FfiFolderCounts {
+    fn from(value: FolderCounts) -> Self {
+        Self {
+            inbox: value.inbox,
+            inbox_unread: value.inbox_unread,
+            junk: value.junk,
+            junk_unread: value.junk_unread,
+            sent: value.sent,
+            drafts: value.drafts,
+        }
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct FfiAppSettingsView {
+    pub proxy_enabled: bool,
+    pub proxy_protocol: FfiProxyProtocol,
+    pub proxy_host: String,
+    pub proxy_port: u16,
+    pub proxy_username: Option<String>,
+    pub proxy_has_password: bool,
+    pub poll_interval_sec: u64,
+    pub max_messages_per_account: u32,
+    pub theme: FfiThemeMode,
+    pub notify_on_otp: bool,
+    pub auto_copy_otp: bool,
+    pub launch_on_startup: bool,
+    pub start_minimized: bool,
+    pub close_to_tray: bool,
+    pub outlook_default_client_id: Option<String>,
+    pub push_relay_enabled: bool,
+    pub push_relay_mode: FfiPushRelayMode,
+    pub push_relay_url: Option<String>,
+    pub push_relay_has_token: bool,
+    pub push_device_token: Option<String>,
+    pub push_e2ee_enabled: bool,
+    pub push_e2ee_has_key: bool,
+}
+impl From<AppSettingsView> for FfiAppSettingsView {
+    fn from(value: AppSettingsView) -> Self {
+        Self {
+            proxy_enabled: value.proxy_enabled,
+            proxy_protocol: value.proxy_protocol.into(),
+            proxy_host: value.proxy_host,
+            proxy_port: value.proxy_port,
+            proxy_username: value.proxy_username,
+            proxy_has_password: value.proxy_has_password,
+            poll_interval_sec: value.poll_interval_sec,
+            max_messages_per_account: value.max_messages_per_account,
+            theme: value.theme.into(),
+            notify_on_otp: value.notify_on_otp,
+            auto_copy_otp: value.auto_copy_otp,
+            launch_on_startup: value.launch_on_startup,
+            start_minimized: value.start_minimized,
+            close_to_tray: value.close_to_tray,
+            outlook_default_client_id: value.outlook_default_client_id,
+            push_relay_enabled: value.push_relay_enabled,
+            push_relay_mode: value.push_relay_mode.into(),
+            push_relay_url: value.push_relay_url,
+            push_relay_has_token: value.push_relay_has_token,
+            push_device_token: value.push_device_token,
+            push_e2ee_enabled: value.push_e2ee_enabled,
+            push_e2ee_has_key: value.push_e2ee_has_key,
+        }
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct FfiSyncStatusEvent {
+    pub account_id: String,
+    pub state: String,
+    pub error: Option<String>,
+    pub synced_at: Option<i64>,
+    pub new_count: u32,
+}
+impl From<SyncStatusEvent> for FfiSyncStatusEvent {
+    fn from(value: SyncStatusEvent) -> Self {
+        Self {
+            account_id: value.account_id,
+            state: value.state,
+            error: value.error,
+            synced_at: value.synced_at,
+            new_count: value.new_count,
+        }
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct FfiNewOtpEvent {
+    pub auto_copied: bool,
+    pub local_message_id: String,
+    pub message_id: Option<String>,
+    pub uid_validity: u32,
+    pub uid: u32,
+    pub account_id: String,
+    pub account_label: String,
+    pub account_color: String,
+    pub from_name: String,
+    pub subject: String,
+    pub otp_code: String,
+    pub date_ts: i64,
+}
+impl From<NewOtpEvent> for FfiNewOtpEvent {
+    fn from(value: NewOtpEvent) -> Self {
+        Self {
+            auto_copied: value.auto_copied,
+            local_message_id: value.local_message_id,
+            message_id: value.message_id,
+            uid_validity: value.uid_validity,
+            uid: value.uid,
+            account_id: value.account_id,
+            account_label: value.account_label,
+            account_color: value.account_color,
+            from_name: value.from_name,
+            subject: value.subject,
+            otp_code: value.otp_code,
+            date_ts: value.date_ts,
+        }
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct FfiSyncOutcome {
+    pub status: FfiSyncStatusEvent,
+    pub new_otps: Vec<FfiNewOtpEvent>,
+}
+impl From<SyncAccountOutcome> for FfiSyncOutcome {
+    fn from(value: SyncAccountOutcome) -> Self {
+        Self {
+            status: value.status.into(),
+            new_otps: value.new_otps.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct FfiSyncBatchOutcome {
+    pub statuses: Vec<FfiSyncStatusEvent>,
+    pub new_otps: Vec<FfiNewOtpEvent>,
+}
+impl From<SyncBatchOutcome> for FfiSyncBatchOutcome {
+    fn from(value: SyncBatchOutcome) -> Self {
+        Self {
+            statuses: value.statuses.into_iter().map(Into::into).collect(),
+            new_otps: value.new_otps.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct FfiPushOtpPayload {
+    pub event_id: String,
+    pub account_id: String,
+    pub account_label: String,
+    pub account_color: String,
+    pub from_name: String,
+    pub subject: String,
+    pub otp_code: String,
+    pub message_id: Option<String>,
+    pub uid_validity: u32,
+    pub uid: u32,
+    pub date_ts: i64,
+}
+impl From<PushOtpPayload> for FfiPushOtpPayload {
+    fn from(value: PushOtpPayload) -> Self {
+        Self {
+            event_id: value.event_id,
+            account_id: value.account_id,
+            account_label: value.account_label,
+            account_color: value.account_color,
+            from_name: value.from_name,
+            subject: value.subject,
+            otp_code: value.otp_code,
+            message_id: value.message_id,
+            uid_validity: value.uid_validity,
+            uid: value.uid,
+            date_ts: value.date_ts,
+        }
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct FfiImportReport {
+    pub added: u32,
+    pub updated: u32,
+    pub skipped: u32,
+    pub proxy_imported: bool,
+    pub push_pairing_imported: bool,
+}
+impl From<ImportReport> for FfiImportReport {
+    fn from(value: ImportReport) -> Self {
+        Self {
+            added: value.added,
+            updated: value.updated,
+            skipped: value.skipped,
+            proxy_imported: value.proxy_imported,
+            push_pairing_imported: value.push_pairing_imported,
+        }
+    }
+}

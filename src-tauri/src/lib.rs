@@ -1,22 +1,16 @@
 pub mod autostart;
 pub mod commands;
 pub mod crypto;
-pub mod db;
-pub mod error;
-pub mod mail;
-pub mod models;
-pub mod sync;
+mod events;
 pub mod tray;
-
-use crate::{db::Database, mail::oauth_outlook::PendingOAuthStore, sync::scheduler::SyncManager};
+use maildock_core::{
+    db::Database,
+    mail::oauth_outlook::PendingOAuthStore,
+    sync::{SyncEngine, SyncPolicy},
+};
+pub use maildock_core::{error, models, service::MailService as AppState};
 use std::sync::Arc;
 use tauri::Manager;
-
-pub struct AppState {
-    pub db: Arc<Database>,
-    pub oauth_store: Arc<PendingOAuthStore>,
-    pub sync_manager: Arc<SyncManager>,
-}
 
 pub fn run() {
     tauri::Builder::default()
@@ -31,7 +25,10 @@ pub fn run() {
             }
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&dir)?;
-            let db = Arc::new(Database::open(&dir.join("maildock.db"))?);
+            let db = Arc::new(Database::open(
+                &dir.join("maildock.db"),
+                Arc::new(crypto::dpapi::DpapiVault),
+            )?);
             #[cfg(windows)]
             match autostart::read_autostart() {
                 Ok(enabled) if db.get_settings_view()?.launch_on_startup != enabled => {
@@ -43,14 +40,21 @@ pub fn run() {
                 Err(e) => tracing::warn!("无法读取启动项，保留本地设置: {e}"),
                 _ => {}
             }
-            let sync_manager = Arc::new(SyncManager::new(db.clone()));
+            let sync_manager = Arc::new(SyncEngine::new(
+                db.clone(),
+                Arc::new(events::TauriEventSink {
+                    app: app.handle().clone(),
+                    db: db.clone(),
+                }),
+                SyncPolicy::desktop(),
+            ));
             app.manage(AppState {
                 db,
                 oauth_store: Arc::new(PendingOAuthStore::default()),
                 sync_manager: sync_manager.clone(),
             });
             tray::setup_tray(app.handle())?;
-            sync_manager.start_polling_loop(app.handle().clone());
+            tauri::async_runtime::spawn(sync_manager.polling_loop());
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -87,6 +91,11 @@ pub fn run() {
             commands::get_settings,
             commands::update_settings,
             commands::copy_to_clipboard,
+            commands::export_encrypted_config,
+            commands::import_encrypted_config,
+            commands::get_or_create_push_e2ee_key,
+            commands::regenerate_push_e2ee_key,
+            commands::test_push_relay,
         ])
         .run(tauri::generate_context!())
         .expect("error while running MailDock");

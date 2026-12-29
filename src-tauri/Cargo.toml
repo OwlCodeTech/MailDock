@@ -19,36 +19,17 @@ tauri-plugin-notification = "2"
 tauri-plugin-opener = "2"
 tauri-plugin-clipboard-manager = "2"
 
+maildock-core = { path = "../crates/maildock-core" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-thiserror = "2"
-anyhow = "1"
 uuid = { version = "1", features = ["v4"] }
 chrono = { version = "0.4", features = ["serde"] }
 base64 = "0.22"
-regex = "1"
 zeroize = { version = "1", features = ["derive"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 tokio = { version = "1", features = ["full"] }
-futures = "0.3"
-tokio-socks = "0.5"
-tokio-rustls = { version = "0.26", default-features = false, features = ["logging", "tls12", "ring"] }
-rustls = { version = "0.23", default-features = false, features = ["logging", "std", "tls12", "ring"] }
-webpki-roots = "0.26"
-
-async-imap = { version = "0.12", default-features = false, features = ["runtime-tokio"] }
-mail-parser = { version = "0.11", features = ["full_encoding"] }
-ammonia = "4"
-
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-webpki-roots", "socks", "charset", "http2"] }
-sha2 = "0.10"
-rand = "0.8"
-url = "2"
-
-rusqlite = { version = "0.32", features = ["bundled"] }
-
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",

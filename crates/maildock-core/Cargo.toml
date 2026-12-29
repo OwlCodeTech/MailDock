@@ -1,0 +1,42 @@
+[package]
+name = "maildock-core"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.88"
+
+[features]
+test-vault = []
+
+[dependencies]
+aes-gcm = "0.10"
+argon2 = "0.5"
+flate2 = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+uuid = { version = "1", features = ["v4"] }
+chrono = { version = "0.4", features = ["serde"] }
+base64 = "0.22"
+regex = "1"
+zeroize = { version = "1", features = ["derive"] }
+tracing = "0.1"
+tokio = { version = "1", features = ["full"] }
+futures = "0.3"
+tokio-socks = "0.5"
+tokio-rustls = { version = "0.26", default-features = false, features = ["logging", "tls12", "ring"] }
+rustls = { version = "0.23", default-features = false, features = ["logging", "std", "tls12", "ring"] }
+webpki-roots = "0.26"
+
+async-imap = { version = "0.12", default-features = false, features = ["runtime-tokio"] }
+mail-parser = { version = "0.11", features = ["full_encoding"] }
+ammonia = "4"
+
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-webpki-roots", "socks", "charset", "http2"] }
+sha2 = "0.10"
+rand = "0.8"
+url = "2"
+
+rusqlite = { version = "0.32", features = ["bundled"] }
+
+[dev-dependencies]
+tempfile = "3"

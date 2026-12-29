@@ -112,17 +112,16 @@ pub fn build_authorize_url(
     }
     let redirect =
         Url::parse(redirect_uri).map_err(|_| AppError::Validation("授权回调地址无效".into()))?;
-    if redirect.scheme() != "http"
-        || !matches!(redirect.host_str(), Some("localhost" | "127.0.0.1"))
-        || !redirect.username().is_empty()
-        || redirect.password().is_some()
-        || redirect.fragment().is_some()
-        || redirect.query().is_some()
-        || redirect.path() != "/"
+    if redirect_uri != "maildock://oauth/callback"
+        && (redirect.scheme() != "http"
+            || !matches!(redirect.host_str(), Some("localhost" | "127.0.0.1"))
+            || !redirect.username().is_empty()
+            || redirect.password().is_some()
+            || redirect.fragment().is_some()
+            || redirect.query().is_some()
+            || redirect.path() != "/")
     {
-        return Err(AppError::Validation(
-            "授权回调地址必须是本机 HTTP 地址".into(),
-        ));
+        return Err(AppError::Validation("授权回调地址无效".into()));
     }
     let mut url = Url::parse(&format!(
         "https://login.microsoftonline.com/{tenant}/oauth2/v2.0/authorize"
@@ -219,22 +218,7 @@ async fn callback(listener: &TcpListener, state: &str) -> AppResult<String> {
             let _ = reply(&mut socket, "404 Not Found", "此地址仅用于邮箱授权。").await;
             continue;
         };
-        let mut params = HashMap::new();
-        let duplicate = url::form_urlencoded::parse(query.as_bytes())
-            .any(|(key, value)| params.insert(key, value).is_some());
-        let result = if duplicate {
-            Err(AppError::OAuth("授权回调参数重复".into()))
-        } else if params.get("state").map(|v| v.as_ref()) != Some(state) {
-            Err(AppError::OAuth("授权回调 state 不匹配，请重新授权".into()))
-        } else if params.contains_key("error") {
-            Err(AppError::OAuth("Microsoft 授权被取消或拒绝".into()))
-        } else {
-            params
-                .remove("code")
-                .filter(|c| !c.is_empty())
-                .map(|c| c.into_owned())
-                .ok_or_else(|| AppError::OAuth("未收到 Microsoft 授权码".into()))
-        };
+        let result = callback_code(query, state);
         let (status, text) = if result.is_ok() {
             (
                 "200 OK",
@@ -282,12 +266,17 @@ impl TokenResponse {
     }
 }
 
+#[cfg(test)]
+tokio::task_local! { static TEST_TOKEN_ENDPOINT:String; }
+
 async fn exchange(
     tenant: &str,
     proxy: Option<&ProxyConfig>,
     form: &[(&str, &str)],
 ) -> AppResult<TokenResponse> {
     let url = format!("https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token");
+    #[cfg(test)]
+    let url = TEST_TOKEN_ENDPOINT.try_with(Clone::clone).unwrap_or(url);
     let response = build_http_client(proxy, Duration::from_secs(30))?
         .post(url)
         .form(form)
@@ -320,14 +309,89 @@ where
     let tenant = tenant_name(tenant)?;
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let redirect_uri = format!("http://localhost:{}", listener.local_addr()?.port());
-    let state = Uuid::new_v4().to_string();
-    let (verifier, code_challenge) = generate_pkce_pair();
-    let url = build_authorize_url(client_id, tenant, &redirect_uri, &state, &code_challenge)?;
-    open_browser(&url)?;
-    let code = timeout(Duration::from_secs(180), callback(&listener, &state))
+    let req = begin_outlook_pkce(client_id, tenant, &redirect_uri)?;
+    open_browser(&req.authorize_url)?;
+    let code = timeout(Duration::from_secs(180), callback(&listener, &req.state))
         .await
         .map_err(|_| AppError::OAuth("等待浏览器授权超时，请重新授权".into()))??;
     drop(listener);
+    exchange_code(&req, &code, proxy).await
+}
+
+fn callback_code(query: &str, state: &str) -> AppResult<String> {
+    let mut params = HashMap::new();
+    let duplicate = url::form_urlencoded::parse(query.as_bytes())
+        .any(|(key, value)| params.insert(key, value).is_some());
+    if duplicate {
+        Err(AppError::OAuth("授权回调参数重复".into()))
+    } else if params.get("state").map(|v| v.as_ref()) != Some(state) {
+        Err(AppError::OAuth("授权回调 state 不匹配，请重新授权".into()))
+    } else if params.contains_key("error") {
+        Err(AppError::OAuth("Microsoft 授权被取消或拒绝".into()))
+    } else {
+        params
+            .remove("code")
+            .filter(|c| !c.is_empty())
+            .map(|c| c.into_owned())
+            .ok_or_else(|| AppError::OAuth("未收到 Microsoft 授权码".into()))
+    }
+}
+
+pub struct OutlookOAuthRequest {
+    pub authorize_url: String,
+    pub state: String,
+    pub code_verifier: String,
+    pub redirect_uri: String,
+    pub client_id: String,
+    pub tenant: String,
+}
+
+pub fn begin_outlook_pkce(
+    client_id: &str,
+    tenant: &str,
+    redirect_uri: &str,
+) -> AppResult<OutlookOAuthRequest> {
+    let tenant = tenant_name(tenant)?;
+    let state = Uuid::new_v4().to_string();
+    let (code_verifier, challenge) = generate_pkce_pair();
+    let authorize_url = build_authorize_url(client_id, tenant, redirect_uri, &state, &challenge)?;
+    Ok(OutlookOAuthRequest {
+        authorize_url,
+        state,
+        code_verifier,
+        redirect_uri: redirect_uri.into(),
+        client_id: client_id.into(),
+        tenant: tenant.into(),
+    })
+}
+
+fn mobile_callback_code(req: &OutlookOAuthRequest, callback_url: &str) -> AppResult<String> {
+    let invalid = || AppError::OAuth("授权回调地址无效".into());
+    let mut url = Url::parse(callback_url).map_err(|_| invalid())?;
+    let query = url.query().ok_or_else(invalid)?.to_owned();
+    url.set_query(None);
+    if url != Url::parse(&req.redirect_uri).map_err(|_| invalid())? {
+        return Err(invalid());
+    }
+    callback_code(&query, &req.state)
+}
+
+pub async fn complete_outlook_pkce(
+    req: &OutlookOAuthRequest,
+    callback_url: &str,
+    proxy: Option<&ProxyConfig>,
+) -> AppResult<(AccountSecret, Option<String>)> {
+    let code = mobile_callback_code(req, callback_url)?;
+    exchange_code(req, &code, proxy).await
+}
+
+async fn exchange_code(
+    req: &OutlookOAuthRequest,
+    code: &str,
+    proxy: Option<&ProxyConfig>,
+) -> AppResult<(AccountSecret, Option<String>)> {
+    let tenant = tenant_name(&req.tenant)?;
+    let client_id = req.client_id.as_str();
     let tokens = exchange(
         tenant,
         proxy,
@@ -335,9 +399,9 @@ where
             ("client_id", client_id),
             ("scope", SCOPE),
             ("grant_type", "authorization_code"),
-            ("code", &code),
-            ("redirect_uri", &redirect_uri),
-            ("code_verifier", &verifier),
+            ("code", code),
+            ("redirect_uri", &req.redirect_uri),
+            ("code_verifier", &req.code_verifier),
         ],
     )
     .await?;
@@ -507,5 +571,78 @@ mod tests {
                 assert!(result.unwrap_err().to_string().contains("state"));
             }
         }
+    }
+
+    #[tokio::test]
+    async fn two_step_mobile_pkce() {
+        let redirect = "maildock://oauth/callback";
+        let req = begin_outlook_pkce("client", "", redirect).unwrap();
+        let url = Url::parse(&req.authorize_url).unwrap();
+        let params: HashMap<_, _> = url.query_pairs().collect();
+        assert_eq!(params["redirect_uri"], redirect);
+        assert_eq!(params["code_challenge"], challenge(&req.code_verifier));
+        let callback = format!("{redirect}?state={}&code=x%2By", req.state);
+        assert_eq!(mobile_callback_code(&req, &callback).unwrap(), "x+y");
+        for invalid in [
+            format!("{callback}&code=x"),
+            format!("{callback}&state={}", req.state),
+            format!("{callback}&error=denied"),
+            callback.replace("callback", "other"),
+            callback.replace(&req.state, "wrong"),
+            format!("{redirect}?state={}", req.state),
+        ] {
+            assert!(matches!(
+                complete_outlook_pkce(&req, &invalid, None).await,
+                Err(AppError::OAuth(_))
+            ));
+        }
+        assert!(begin_outlook_pkce("client", "", "maildock://oauth/callback/extra").is_err());
+    }
+
+    #[tokio::test]
+    async fn mobile_code_exchange_uses_the_same_verifier_and_redirect() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}/token", listener.local_addr().unwrap());
+        let request = begin_outlook_pkce("client", "common", "maildock://oauth/callback").unwrap();
+        let callback = format!(
+            "{}?state={}&code=private%2Bcode",
+            request.redirect_uri, request.state
+        );
+        let server = tokio::spawn(async move {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut reader = BufReader::new(socket);
+            let mut headers = String::new();
+            while !headers.ends_with("\r\n\r\n") {
+                assert_ne!(reader.read_line(&mut headers).await.unwrap(), 0);
+            }
+            assert!(headers.starts_with("POST /token "));
+            let len = headers
+                .to_ascii_lowercase()
+                .lines()
+                .find_map(|s| s.strip_prefix("content-length: "))
+                .unwrap()
+                .parse::<usize>()
+                .unwrap();
+            let mut body = vec![0; len];
+            reader.read_exact(&mut body).await.unwrap();
+            let hint = URL_SAFE_NO_PAD.encode(r#"{"email":"a@example.net"}"#);
+            let json=serde_json::json!({"access_token":"access","refresh_token":"refresh","expires_in":3600,"id_token":format!("h.{hint}.s")}).to_string();
+            let reply=format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{json}",json.len());
+            reader.get_mut().write_all(reply.as_bytes()).await.unwrap();
+            body
+        });
+        let (secret, hint) = TEST_TOKEN_ENDPOINT
+            .scope(endpoint, complete_outlook_pkce(&request, &callback, None))
+            .await
+            .unwrap();
+        let body = server.await.unwrap();
+        let form: HashMap<_, _> = url::form_urlencoded::parse(&body).collect();
+        assert_eq!(form["code_verifier"], request.code_verifier);
+        assert_eq!(form["redirect_uri"], request.redirect_uri);
+        assert_eq!(form["code"], "private+code");
+        assert_eq!(hint.as_deref(), Some("a@example.net"));
+        assert!(
+            matches!(secret,AccountSecret::OAuth2{refresh_token,..} if refresh_token=="refresh")
+        );
     }
 }

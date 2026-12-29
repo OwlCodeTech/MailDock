@@ -1,17 +1,32 @@
 use crate::{
-    crypto::dpapi,
     error::{AppError, AppResult},
     models::*,
+    push::{decode_key, generate_e2ee_key_b64, PushRelayRuntimeConfig, PushSecrets},
+    transfer::{ExportAccount, ImportConflictStrategy, ImportReport},
+    vault::{seal_json, unseal_json, SecretVault},
 };
 use rusqlite::{params, params_from_iter, types::Value, Connection, OptionalExtension, Row};
 use std::{
     path::Path,
-    sync::{Mutex, MutexGuard},
+    sync::{Arc, Mutex, MutexGuard},
     time::Duration,
 };
 use zeroize::Zeroizing;
 
+#[derive(Clone, Copy, Default)]
+pub struct DbOptions {
+    pub mobile_low_memory: bool,
+}
+
+pub fn make_dedup_key(message_id: Option<&str>, uid_validity: u32, uid: u32) -> String {
+    match message_id.map(str::trim).filter(|id| !id.is_empty()) {
+        Some(id) => format!("mid:{id}"),
+        None => format!("uid:{uid_validity}:{uid}"),
+    }
+}
+
 pub struct Database {
+    pub(crate) vault: Arc<dyn SecretVault>,
     conn: Mutex<Connection>,
 }
 
@@ -48,6 +63,14 @@ CREATE TABLE IF NOT EXISTS account_folders (
 );
 INSERT OR IGNORE INTO account_folders(account_id,folder,remote_mailbox,uid_validity,last_uid,last_sync_at)
  SELECT id,'inbox','INBOX',uid_validity,last_uid,last_sync_at FROM accounts;
+CREATE TABLE IF NOT EXISTS notified_events (
+ account_id TEXT NOT NULL, dedup_key TEXT NOT NULL, notified_at INTEGER NOT NULL,
+ PRIMARY KEY(account_id,dedup_key)
+);
+CREATE INDEX IF NOT EXISTS notified_events_time ON notified_events(notified_at);
+CREATE TABLE IF NOT EXISTS paired_accounts (
+ remote_id TEXT PRIMARY KEY NOT NULL, local_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE
+);
 CREATE TABLE IF NOT EXISTS settings (
  id INTEGER PRIMARY KEY CHECK(id=1), view_json TEXT NOT NULL, proxy_password_dpapi_b64 TEXT
 );";
@@ -121,14 +144,14 @@ fn account_scope(
 fn account(row: &Row<'_>) -> rusqlite::Result<AccountRecord> {
     Ok(AccountRecord {
         id: row.get("id")?,
-        provider: ProviderKind::from_str(row.get_ref("provider")?.as_str()?),
+        provider: ProviderKind::from_db(row.get_ref("provider")?.as_str()?),
         label: row.get("label")?,
         color: row.get("color")?,
         email: row.get("email")?,
         imap_host: row.get("imap_host")?,
         imap_port: row.get("imap_port")?,
         use_tls: row.get("use_tls")?,
-        auth_type: AuthType::from_str(row.get_ref("auth_type")?.as_str()?),
+        auth_type: AuthType::from_db(row.get_ref("auth_type")?.as_str()?),
         secret_dpapi_b64: row.get("secret_dpapi_b64")?,
         oauth_client_id: row.get("oauth_client_id")?,
         use_proxy: row.get("use_proxy")?,
@@ -137,31 +160,60 @@ fn account(row: &Row<'_>) -> rusqlite::Result<AccountRecord> {
         last_sync_at: row.get("last_sync_at")?,
         last_error: row.get("last_error")?,
         enabled: row.get("enabled")?,
+        notify_enabled: row.get("notify_enabled")?,
         created_at: row.get("created_at")?,
     })
 }
 
 // AccountRecord carries pre-encrypted credentials. Reject accidental plaintext before binding.
-fn validate_secret(value: &str) -> AppResult<()> {
+fn validate_secret(vault: &dyn SecretVault, value: &str) -> AppResult<()> {
     if !value.is_empty() {
-        let _secret = Zeroizing::new(dpapi::unprotect_from_base64(value)?);
+        let _secret = Zeroizing::new(vault.unseal(value)?);
     }
     Ok(())
 }
 
 impl Database {
-    pub fn open(path: &Path) -> AppResult<Self> {
-        Self::init(Connection::open(path)?)
+    pub fn open(path: &Path, vault: Arc<dyn SecretVault>) -> AppResult<Self> {
+        Self::open_with_options(path, vault, DbOptions::default())
     }
-    pub fn open_in_memory() -> AppResult<Self> {
-        Self::init(Connection::open_in_memory()?)
+    pub fn open_with_options(
+        path: &Path,
+        vault: Arc<dyn SecretVault>,
+        options: DbOptions,
+    ) -> AppResult<Self> {
+        Self::init(Connection::open(path)?, vault, options)
     }
-
-    fn init(mut conn: Connection) -> AppResult<Self> {
+    pub fn open_in_memory(vault: Arc<dyn SecretVault>) -> AppResult<Self> {
+        Self::init(Connection::open_in_memory()?, vault, DbOptions::default())
+    }
+    fn init(
+        mut conn: Connection,
+        vault: Arc<dyn SecretVault>,
+        options: DbOptions,
+    ) -> AppResult<Self> {
         conn.busy_timeout(Duration::from_millis(5000))?;
         conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;")?;
-        let tx = conn.transaction()?;
+        if options.mobile_low_memory {
+            conn.execute_batch(
+                "PRAGMA cache_size=-2000; PRAGMA wal_autocheckpoint=200; PRAGMA temp_store=MEMORY;",
+            )?;
+        }
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         tx.execute_batch(SCHEMA)?;
+        for (table, column, spec) in [
+            ("accounts", "notify_enabled", "INTEGER NOT NULL DEFAULT 1"),
+            ("settings", "push_secrets_sealed", "TEXT"),
+        ] {
+            let exists: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?1) WHERE name=?2)",
+                [table, column],
+                |row| row.get(0),
+            )?;
+            if !exists {
+                tx.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} {spec}"))?;
+            }
+        }
         migrate_messages(&tx)?;
         tx.execute(
             "INSERT OR IGNORE INTO settings(id,view_json) VALUES(1,?1)",
@@ -170,6 +222,7 @@ impl Database {
         tx.commit()?;
         Ok(Self {
             conn: Mutex::new(conn),
+            vault,
         })
     }
 
@@ -187,17 +240,22 @@ impl Database {
     }
 
     fn write_account(&self, a: &AccountRecord, insert: bool) -> AppResult<()> {
-        validate_secret(&a.secret_dpapi_b64)?;
+        validate_secret(self.vault.as_ref(), &a.secret_dpapi_b64)?;
+        let conn = self.lock()?;
+        Self::persist_account(&conn, a, insert)
+    }
+
+    fn persist_account(conn: &Connection, a: &AccountRecord, insert: bool) -> AppResult<()> {
         let sql = if insert {
             "INSERT INTO accounts(id,provider,label,color,email,imap_host,imap_port,use_tls,auth_type,
-            secret_dpapi_b64,oauth_client_id,use_proxy,uid_validity,last_uid,last_sync_at,last_error,enabled,created_at)
-            VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18)"
+            secret_dpapi_b64,oauth_client_id,use_proxy,uid_validity,last_uid,last_sync_at,last_error,enabled,created_at,notify_enabled)
+            VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19)"
         } else {
             "UPDATE accounts SET provider=?2,label=?3,color=?4,email=?5,imap_host=?6,imap_port=?7,
             use_tls=?8,auth_type=?9,secret_dpapi_b64=?10,oauth_client_id=?11,use_proxy=?12,uid_validity=?13,
-            last_uid=?14,last_sync_at=?15,last_error=?16,enabled=?17,created_at=?18 WHERE id=?1"
+            last_uid=?14,last_sync_at=?15,last_error=?16,enabled=?17,created_at=?18,notify_enabled=?19 WHERE id=?1"
         };
-        self.modify(
+        if conn.execute(
             sql,
             params![
                 a.id,
@@ -217,9 +275,97 @@ impl Database {
                 a.last_sync_at,
                 a.last_error,
                 a.enabled,
-                a.created_at
+                a.created_at,
+                a.notify_enabled
             ],
-        )
+        )? == 0
+        {
+            return Err(AppError::NotFound("Record not found".into()));
+        }
+        Ok(())
+    }
+
+    // Keep existing local IDs (and their mail/cursors) while pairing incoming relay IDs.
+    pub(crate) fn import_accounts(
+        &self,
+        accounts: Vec<ExportAccount>,
+        settings: UpdateSettingsInput,
+        strategy: ImportConflictStrategy,
+    ) -> AppResult<ImportReport> {
+        let mut conn = self.lock()?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let mut report = ImportReport {
+            proxy_imported: settings.proxy_enabled.is_some(),
+            push_pairing_imported: settings.push_relay_mode.is_some(),
+            ..Default::default()
+        };
+        for a in accounts {
+            crate::mail::proxy::validate_host(&a.imap_host, a.imap_port)?;
+            if a.id.is_empty()
+                || !matches!(
+                    (&a.secret, a.auth_type),
+                    (AccountSecret::Password { .. }, AuthType::Password)
+                        | (AccountSecret::OAuth2 { .. }, AuthType::OAuth2)
+                )
+            {
+                return Err(AppError::Validation("Invalid transferred account".into()));
+            }
+            let existing = tx
+                .query_row(
+                    "SELECT * FROM accounts WHERE email=?1 COLLATE NOCASE
+                AND imap_host=?2 COLLATE NOCASE ORDER BY created_at,id LIMIT 1",
+                    params![a.email, a.imap_host],
+                    account,
+                )
+                .optional()?;
+            let id = existing.as_ref().map_or(&a.id, |old| &old.id);
+            if id != &a.id {
+                tx.execute(
+                    "INSERT INTO paired_accounts(remote_id,local_id) VALUES(?1,?2)
+                    ON CONFLICT(remote_id) DO UPDATE SET local_id=excluded.local_id",
+                    params![a.id, id],
+                )?;
+            }
+            if existing.is_some() && strategy == ImportConflictStrategy::SkipExisting {
+                report.skipped += 1;
+                continue;
+            }
+            let secret_dpapi_b64 = seal_json(self.vault.as_ref(), &a.secret)?;
+            let record = AccountRecord {
+                id: id.clone(),
+                provider: a.provider,
+                label: a.label,
+                color: a.color,
+                email: a.email,
+                imap_host: a.imap_host,
+                imap_port: a.imap_port,
+                use_tls: a.use_tls,
+                auth_type: a.auth_type,
+                secret_dpapi_b64,
+                oauth_client_id: a.oauth_client_id,
+                use_proxy: a.use_proxy,
+                notify_enabled: a.notify_enabled,
+                uid_validity: existing.as_ref().and_then(|old| old.uid_validity),
+                last_uid: existing.as_ref().and_then(|old| old.last_uid),
+                last_sync_at: existing.as_ref().and_then(|old| old.last_sync_at),
+                last_error: None,
+                enabled: existing.as_ref().is_none_or(|old| old.enabled),
+                created_at: existing
+                    .as_ref()
+                    .map_or_else(|| chrono::Utc::now().timestamp(), |old| old.created_at),
+            };
+            Self::persist_account(&tx, &record, existing.is_none())?;
+            if existing.is_some() {
+                report.updated += 1
+            } else {
+                report.added += 1
+            }
+        }
+        if report.proxy_imported || report.push_pairing_imported {
+            self.write_settings(&tx, &settings)?;
+        }
+        tx.commit()?;
+        Ok(report)
     }
 
     fn modify(&self, sql: &str, args: impl rusqlite::Params) -> AppResult<()> {
@@ -267,6 +413,7 @@ impl Database {
                 auth_type: a.auth_type,
                 use_proxy: a.use_proxy,
                 enabled: a.enabled,
+                notify_enabled: a.notify_enabled,
                 has_secret,
                 oauth_connected: has_secret && a.auth_type == AuthType::OAuth2,
                 oauth_client_id: a.oauth_client_id,
@@ -347,7 +494,7 @@ impl Database {
     }
 
     pub fn update_account_secret(&self, id: &str, secret_dpapi_b64: &str) -> AppResult<()> {
-        validate_secret(secret_dpapi_b64)?;
+        validate_secret(self.vault.as_ref(), secret_dpapi_b64)?;
         self.modify(
             "UPDATE accounts SET secret_dpapi_b64=?2 WHERE id=?1",
             [id, secret_dpapi_b64],
@@ -551,6 +698,111 @@ impl Database {
             })?)
     }
 
+    pub fn try_mark_notified(
+        &self,
+        account_id: &str,
+        dedup_key: &str,
+        now_ts: i64,
+    ) -> AppResult<bool> {
+        let mut conn = self.lock()?;
+        let tx = conn.transaction()?;
+        tx.execute(
+            "DELETE FROM notified_events WHERE notified_at < ?1",
+            [now_ts.saturating_sub(7 * 86400)],
+        )?;
+        let inserted = tx.execute(
+            "INSERT OR IGNORE INTO notified_events(account_id,dedup_key,notified_at) VALUES(?1,?2,?3)",
+            params![account_id, dedup_key, now_ts],
+        )?;
+        tx.commit()?;
+        Ok(inserted == 1)
+    }
+
+    pub fn local_push_account_id(&self, remote: &str) -> AppResult<String> {
+        Ok(self
+            .lock()?
+            .query_row(
+                "SELECT local_id FROM paired_accounts WHERE remote_id=?1",
+                [remote],
+                |row| row.get(0),
+            )
+            .optional()?
+            .unwrap_or_else(|| remote.to_owned()))
+    }
+
+    fn push_secrets(&self, conn: &Connection) -> AppResult<PushSecrets> {
+        let blob: Option<String> = conn.query_row(
+            "SELECT push_secrets_sealed FROM settings WHERE id=1",
+            [],
+            |row| row.get(0),
+        )?;
+        match blob {
+            Some(s) => unseal_json(self.vault.as_ref(), &s),
+            None => Ok(PushSecrets::default()),
+        }
+    }
+
+    fn save_push_secrets(
+        &self,
+        conn: &Connection,
+        view: &mut AppSettingsView,
+        secrets: &PushSecrets,
+    ) -> AppResult<()> {
+        view.push_relay_has_token = secrets.relay_token.is_some();
+        view.push_e2ee_has_key = secrets.e2ee_key_b64.is_some();
+        let blob = if view.push_relay_has_token || view.push_e2ee_has_key {
+            Some(seal_json(self.vault.as_ref(), secrets)?)
+        } else {
+            None
+        };
+        conn.execute(
+            "UPDATE settings SET push_secrets_sealed=?1 WHERE id=1",
+            [blob],
+        )?;
+        Ok(())
+    }
+
+    pub fn get_push_runtime_config(&self) -> AppResult<PushRelayRuntimeConfig> {
+        let conn = self.lock()?;
+        let view = settings(&conn)?.0;
+        let secrets = self.push_secrets(&conn)?;
+        Ok(PushRelayRuntimeConfig {
+            enabled: view.push_relay_enabled,
+            mode: view.push_relay_mode,
+            url: view.push_relay_url,
+            token: secrets.relay_token,
+            device_token: view.push_device_token,
+            e2ee_enabled: view.push_e2ee_enabled,
+            e2ee_key_b64: secrets.e2ee_key_b64,
+        })
+    }
+    pub fn ensure_push_e2ee_key(&self) -> AppResult<String> {
+        self.push_key(false)
+    }
+    pub fn regenerate_push_e2ee_key(&self) -> AppResult<String> {
+        self.push_key(true)
+    }
+    fn push_key(&self, rotate: bool) -> AppResult<String> {
+        let mut conn = self.lock()?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let mut secrets = self.push_secrets(&tx)?;
+        if !rotate {
+            if let Some(key) = secrets.e2ee_key_b64 {
+                return Ok(key);
+            }
+        }
+        let key = generate_e2ee_key_b64();
+        secrets.e2ee_key_b64 = Some(key.clone());
+        let mut view = settings(&tx)?.0;
+        self.save_push_secrets(&tx, &mut view, &secrets)?;
+        tx.execute(
+            "UPDATE settings SET view_json=?1 WHERE id=1",
+            [serde_json::to_string(&view)?],
+        )?;
+        tx.commit()?;
+        Ok(key)
+    }
+
     pub fn get_settings_view(&self) -> AppResult<AppSettingsView> {
         let conn = self.lock()?;
         Ok(settings(&conn)?.0)
@@ -562,7 +814,7 @@ impl Database {
         drop(conn);
         let password = secret
             .map(|s| {
-                let bytes = Zeroizing::new(dpapi::unprotect_from_base64(&s)?);
+                let bytes = Zeroizing::new(self.vault.unseal(&s)?);
                 std::str::from_utf8(&bytes)
                     .map(str::to_owned)
                     .map_err(|_| AppError::Crypto("Invalid proxy password encoding".into()))
@@ -582,19 +834,54 @@ impl Database {
         self.update_settings_with(input, |_| Ok(()))
     }
 
-    pub(crate) fn update_settings_with(
+    pub fn update_settings_with(
         &self,
         input: &UpdateSettingsInput,
         before_commit: impl FnOnce(&AppSettingsView) -> AppResult<()>,
     ) -> AppResult<AppSettingsView> {
         let mut conn = self.lock()?;
         let tx = conn.transaction()?;
-        let (mut view, mut secret) = settings(&tx)?;
+        let view = self.write_settings(&tx, input)?;
+        before_commit(&view)?;
+        tx.commit()?;
+        Ok(view)
+    }
+    fn write_settings(
+        &self,
+        tx: &Connection,
+        input: &UpdateSettingsInput,
+    ) -> AppResult<AppSettingsView> {
+        let (mut view, mut secret) = settings(tx)?;
+        view.push_relay_enabled = input.push_relay_enabled.unwrap_or(view.push_relay_enabled);
+        view.push_relay_mode = input.push_relay_mode.unwrap_or(view.push_relay_mode);
+        view.push_e2ee_enabled = input.push_e2ee_enabled.unwrap_or(view.push_e2ee_enabled);
+        if let Some(url) = &input.push_relay_url {
+            view.push_relay_url = (!url.is_empty()).then(|| url.clone());
+        }
+        if let Some(token) = &input.push_device_token {
+            view.push_device_token = (!token.is_empty()).then(|| token.clone());
+        }
+        if input.push_relay_token.is_some() || input.push_e2ee_key_b64.is_some() {
+            let mut secrets = self.push_secrets(tx)?;
+            if let Some(token) = &input.push_relay_token {
+                secrets.relay_token = (!token.is_empty()).then(|| token.clone());
+            }
+            if let Some(key) = &input.push_e2ee_key_b64 {
+                secrets.e2ee_key_b64 = if key.is_empty() {
+                    None
+                } else {
+                    decode_key(key)?;
+                    Some(key.clone())
+                };
+            }
+            self.save_push_secrets(tx, &mut view, &secrets)?;
+        }
+
         if let Some(value) = &input.proxy_password {
             secret = if value.is_empty() {
                 None
             } else {
-                Some(dpapi::protect_to_base64(value.as_bytes())?)
+                Some(self.vault.seal(value.as_bytes())?)
             };
         }
         view.proxy_has_password = secret.is_some();
@@ -628,8 +915,6 @@ impl Database {
             "UPDATE settings SET view_json=?1,proxy_password_dpapi_b64=?2 WHERE id=1",
             params![serde_json::to_string(&view)?, secret],
         )?;
-        before_commit(&view)?;
-        tx.commit()?;
         Ok(view)
     }
 }
@@ -650,15 +935,15 @@ const SUMMARY:&str = "m.id,m.account_id,m.folder,m.category,m.has_action_link,a.
 
 fn summary(row: &Row<'_>) -> rusqlite::Result<MessageSummary> {
     Ok(MessageSummary {
-        folder: FolderKind::from_str(row.get_ref("folder")?.as_str()?),
-        category: MailCategory::from_str(row.get_ref("category")?.as_str()?),
+        folder: FolderKind::from_db(row.get_ref("folder")?.as_str()?),
+        category: MailCategory::from_db(row.get_ref("category")?.as_str()?),
         has_action_link: row.get("has_action_link")?,
         id: row.get("id")?,
         account_id: row.get("account_id")?,
         account_label: row.get("label")?,
         account_color: row.get("color")?,
         account_email: row.get("email")?,
-        provider: ProviderKind::from_str(row.get_ref("provider")?.as_str()?),
+        provider: ProviderKind::from_db(row.get_ref("provider")?.as_str()?),
         uid: row.get("uid")?,
         subject: row.get("subject")?,
         from_name: row.get("from_name")?,
@@ -676,6 +961,7 @@ fn summary(row: &Row<'_>) -> rusqlite::Result<MessageSummary> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::vault::MemoryVault;
 
     fn record(id: &str) -> AccountRecord {
         AccountRecord {
@@ -696,6 +982,7 @@ mod tests {
             last_sync_at: None,
             last_error: None,
             enabled: true,
+            notify_enabled: true,
             created_at: 1,
         }
     }
@@ -725,7 +1012,7 @@ mod tests {
     }
 
     fn database() -> AppResult<Database> {
-        let db = Database::open_in_memory()?;
+        let db = Database::open_in_memory(Arc::new(MemoryVault))?;
         for id in ["a", "b"] {
             db.insert_account(&record(id))?;
         }
@@ -737,13 +1024,15 @@ mod tests {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("mail.db");
         {
-            let db = Database::open(&path)?;
+            let db = Database::open(&path, Arc::new(MemoryVault))?;
             let mut a = record("a");
             a.uid_validity = Some(8);
             a.last_uid = Some(42);
             a.last_sync_at = Some(99);
             db.insert_account(&a)?;
             db.lock()?.execute_batch("
+                ALTER TABLE accounts DROP COLUMN notify_enabled;
+                ALTER TABLE settings DROP COLUMN push_secrets_sealed;
                 DROP TABLE account_folders;
                 DROP TABLE messages;
                 CREATE TABLE messages (
@@ -758,7 +1047,7 @@ mod tests {
                     ('old','a',42,8,'mid','Login','n','e','to',10,'s','body','<b>hi</b>','012345',98,99,1),
                     ('other','a',41,8,NULL,'Hi','n','e','to',9,'s',NULL,NULL,NULL,0,99,0);")?;
         }
-        let db = Database::open(&path)?;
+        let db = Database::open(&path, Arc::new(MemoryVault))?;
         let state = db
             .get_account_folder_state("a", FolderKind::Inbox)?
             .unwrap();
@@ -792,7 +1081,7 @@ mod tests {
         )?;
         db.update_account_sync_state("a", 8, 45, 111)?;
         drop(db);
-        let db = Database::open(&path)?;
+        let db = Database::open(&path, Arc::new(MemoryVault))?;
         assert_eq!(db.list_messages(&MessageFilter::default())?.len(), 2);
         assert_eq!(
             db.get_account_folder_state("a", FolderKind::Inbox)?
@@ -810,7 +1099,7 @@ mod tests {
 
     #[test]
     fn provider_group_and_folder_isolation() -> AppResult<()> {
-        let db = Database::open_in_memory()?;
+        let db = Database::open_in_memory(Arc::new(MemoryVault))?;
         let group = [ProviderKind::Netease163, ProviderKind::Netease126];
         for provider in [group[0], group[1], ProviderKind::Qq] {
             let id = provider.as_str();
@@ -889,12 +1178,25 @@ mod tests {
     fn legacy_settings_default_and_persist_v2_fields() -> AppResult<()> {
         let db = database()?;
         let mut json = serde_json::to_value(AppSettingsView::default())?;
-        for key in ["autoCopyOtp", "launchOnStartup", "startMinimized"] {
+        for key in [
+            "autoCopyOtp",
+            "launchOnStartup",
+            "startMinimized",
+            "pushRelayEnabled",
+            "pushRelayMode",
+            "pushRelayUrl",
+            "pushRelayHasToken",
+            "pushDeviceToken",
+            "pushE2eeEnabled",
+            "pushE2eeHasKey",
+        ] {
             json.as_object_mut().unwrap().remove(key);
         }
         db.lock()?
             .execute("UPDATE settings SET view_json=?1", [json.to_string()])?;
         let old = db.get_settings_view()?;
+        assert!(old.push_e2ee_enabled && !old.push_relay_enabled);
+        assert_eq!(old.push_relay_mode, PushRelayMode::Disabled);
         assert!(!old.auto_copy_otp && !old.launch_on_startup && old.start_minimized);
         db.update_settings(&serde_json::from_value(serde_json::json!({
             "autoCopyOtp":true, "launchOnStartup":true, "startMinimized":false
@@ -926,8 +1228,8 @@ mod tests {
     fn schema_and_reopen() -> AppResult<()> {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("mail.db");
-        Database::open(&path)?.insert_account(&record("a"))?;
-        let db = Database::open(&path)?;
+        Database::open(&path, Arc::new(MemoryVault))?.insert_account(&record("a"))?;
+        let db = Database::open(&path, Arc::new(MemoryVault))?;
         assert!(db.get_account("a")?.is_some());
         let conn = db.lock()?;
         assert_eq!(
@@ -1058,15 +1360,17 @@ mod tests {
         Ok(())
     }
 
-    #[cfg(windows)]
     #[test]
     fn secrets_never_reach_plaintext_columns() -> AppResult<()> {
         let db = database()?;
         let password = "secret-password-123!";
         assert!(db.update_account_secret("a", password).is_err());
-        let sealed = dpapi::protect_json(&AccountSecret::Password {
-            password: password.into(),
-        })?;
+        let sealed = seal_json(
+            &MemoryVault,
+            &AccountSecret::Password {
+                password: password.into(),
+            },
+        )?;
         db.update_account_secret("a", &sealed)?;
         assert_eq!(db.get_account("a")?.unwrap().secret_dpapi_b64, sealed);
         let public = serde_json::to_string(&db.list_account_summaries()?)?;
@@ -1080,13 +1384,82 @@ mod tests {
             |row| Ok((row.get(0)?, row.get(1)?)),
         )?;
         assert!(!json.contains(password) && !blob.contains(password));
-        assert_eq!(dpapi::unprotect_from_base64(&blob)?, password.as_bytes());
+        assert_eq!(MemoryVault.unseal(&blob)?, password.as_bytes());
         input.proxy_password = None;
         db.update_settings(&input)?;
         assert_eq!(db.get_proxy_config()?.password.as_deref(), Some(password));
         input.proxy_password = Some(String::new());
         assert!(!db.update_settings(&input)?.proxy_has_password);
         assert!(db.get_proxy_config()?.password.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn mobile_settings_and_secret_rotation() -> AppResult<()> {
+        let db = Database::open_with_options(
+            Path::new(":memory:"),
+            Arc::new(MemoryVault),
+            DbOptions {
+                mobile_low_memory: true,
+            },
+        )?;
+        for (name, value) in [
+            ("cache_size", -2000),
+            ("wal_autocheckpoint", 200),
+            ("temp_store", 2),
+        ] {
+            let actual: i64 = db.lock()?.pragma_query_value(None, name, |r| r.get(0))?;
+            assert_eq!(actual, value);
+        }
+        let key = db.ensure_push_e2ee_key()?;
+        assert_eq!(db.ensure_push_e2ee_key()?, key);
+        let view = db.update_settings(&UpdateSettingsInput {
+            push_relay_token: Some("secret-token".into()),
+            ..Default::default()
+        })?;
+        assert!(view.push_relay_has_token && view.push_e2ee_has_key && view.push_e2ee_enabled);
+        let json: String = db
+            .lock()?
+            .query_row("SELECT view_json FROM settings", [], |r| r.get(0))?;
+        assert!(!json.contains(&key) && !json.contains("secret-token"));
+        assert_ne!(db.regenerate_push_e2ee_key()?, key);
+        assert_eq!(
+            db.get_push_runtime_config()?.token.as_deref(),
+            Some("secret-token")
+        );
+        let view = db.update_settings(&UpdateSettingsInput {
+            push_relay_token: Some(String::new()),
+            push_e2ee_key_b64: Some(String::new()),
+            ..Default::default()
+        })?;
+        assert!(!view.push_relay_has_token && !view.push_e2ee_has_key);
+        Ok(())
+    }
+    #[test]
+    fn muted_push_does_not_consume_a_notification() -> AppResult<()> {
+        use crate::push::{open_and_dedup_push_message, seal_push_payload, PushOtpPayload};
+        let db = database()?;
+        let mut account = db.get_account("a")?.unwrap();
+        account.notify_enabled = false;
+        db.update_account(&account)?;
+        let otp = PushOtpPayload {
+            event_id: "event".into(),
+            account_id: "a".into(),
+            account_label: "A".into(),
+            account_color: "#fff".into(),
+            from_name: "test".into(),
+            subject: "test".into(),
+            otp_code: "123456".into(),
+            message_id: None,
+            uid_validity: 1,
+            uid: 2,
+            date_ts: 3,
+        };
+        let raw = serde_json::to_string(&seal_push_payload(&db.ensure_push_e2ee_key()?, &otp)?)?;
+        assert!(open_and_dedup_push_message(&db, &raw, 1)?.is_none());
+        account.notify_enabled = true;
+        db.update_account(&account)?;
+        assert_eq!(open_and_dedup_push_message(&db, &raw, 2)?, Some(otp));
         Ok(())
     }
 }

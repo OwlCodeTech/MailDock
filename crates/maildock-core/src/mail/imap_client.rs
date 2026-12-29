@@ -1,5 +1,5 @@
 use super::{
-    parser::parse_raw_email,
+    parser::parse_with_cid_limit,
     proxy::{connect_tcp, upgrade_tls},
 };
 use crate::{
@@ -59,6 +59,7 @@ pub struct ImapFetchParams {
     pub prev_uid_validity: Option<u32>,
     pub prev_last_uid: Option<u32>,
     pub max_messages: u32,
+    pub max_cid_expand_bytes: usize,
 }
 
 #[derive(Default)]
@@ -349,7 +350,7 @@ impl ImapSyncResult {
                 .internal_date()
                 .map(|d| d.timestamp())
                 .unwrap_or_else(|| Utc::now().timestamp());
-            let mail = parse_raw_email(raw, fallback_ts);
+            let mail = parse_with_cid_limit(raw, fallback_ts, params.max_cid_expand_bytes);
             self.messages.push(NewMessageRecord {
                 id: format!(
                     "{}:{}:{}:{}",
@@ -616,6 +617,7 @@ mod tests {
             prev_uid_validity: previous.map(|p| p.0),
             prev_last_uid: previous.map(|p| p.1),
             max_messages: 2,
+            max_cid_expand_bytes: 1024,
         };
         let mut client = Client::new(TcpStream::connect(addr).await.unwrap());
         greeting(&mut client).await.unwrap();

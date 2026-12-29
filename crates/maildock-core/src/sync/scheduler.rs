@@ -1,7 +1,9 @@
+use super::{compute_jittered_interval, SyncAccountOutcome, SyncBatchOutcome, SyncPolicy};
 use crate::{
-    crypto::dpapi,
+    db::make_dedup_key,
     db::Database,
     error::{AppError, AppResult},
+    events::EventSink,
     mail::{
         imap_client::{fetch_latest_messages, ImapFetchParams},
         oauth_outlook::{is_token_expiring, refresh_outlook_token},
@@ -10,21 +12,23 @@ use crate::{
         AccountRecord, AccountSecret, FolderKind, NewOtpEvent, ProviderKind, ProxyConfig,
         SyncStatusEvent,
     },
+    vault::{seal_json, unseal_json},
 };
 use chrono::Utc;
 use futures::future::join_all;
+use rand::Rng;
 use std::{
     collections::{HashMap, HashSet},
     sync::{Arc, Weak},
     time::Duration,
 };
-use tauri::{AppHandle, Emitter};
-use tauri_plugin_clipboard_manager::ClipboardExt;
-use tauri_plugin_notification::NotificationExt;
 use tokio::sync::{Mutex, Notify, OwnedMutexGuard, Semaphore};
 
-pub struct SyncManager {
+pub struct SyncEngine {
     db: Arc<Database>,
+    events: Arc<dyn EventSink>,
+    policy: SyncPolicy,
+    last_start: Mutex<Option<tokio::time::Instant>>,
     accounts: Mutex<HashMap<String, Weak<Mutex<()>>>>,
     permits: Semaphore,
     poll_wakeup: Arc<Notify>,
@@ -44,12 +48,15 @@ fn status(id: &str, state: &str, error: Option<String>) -> SyncStatusEvent {
     }
 }
 
-impl SyncManager {
-    pub fn new(db: Arc<Database>) -> Self {
+impl SyncEngine {
+    pub fn new(db: Arc<Database>, events: Arc<dyn EventSink>, policy: SyncPolicy) -> Self {
         Self {
             db,
             accounts: Mutex::new(HashMap::new()),
-            permits: Semaphore::new(4),
+            permits: Semaphore::new(policy.max_concurrent_accounts.max(1)),
+            events,
+            policy,
+            last_start: Mutex::new(None),
             poll_wakeup: Arc::new(Notify::new()),
         }
     }
@@ -75,7 +82,7 @@ impl SyncManager {
             .ok_or_else(|| AppError::NotFound("邮箱账户不存在".into()))
     }
 
-    pub(crate) fn proxy(&self, enabled: bool) -> AppResult<Option<ProxyConfig>> {
+    pub fn proxy(&self, enabled: bool) -> AppResult<Option<ProxyConfig>> {
         enabled.then(|| self.db.get_proxy_config()).transpose()
     }
 
@@ -85,12 +92,14 @@ impl SyncManager {
         account: &AccountRecord,
         proxy: Option<&ProxyConfig>,
     ) -> AppResult<AccountSecret> {
-        let secret: AccountSecret = dpapi::unprotect_json(&account.secret_dpapi_b64)?;
+        let secret: AccountSecret = unseal_json(self.db.vault.as_ref(), &account.secret_dpapi_b64)?;
         if let AccountSecret::OAuth2 { expires_at, .. } = &secret {
             if is_token_expiring(*expires_at, Utc::now().timestamp()) {
                 let updated = refresh_outlook_token(&secret, proxy).await?;
-                self.db
-                    .update_account_secret(&account.id, &dpapi::protect_json(&updated)?)?;
+                self.db.update_account_secret(
+                    &account.id,
+                    &seal_json(self.db.vault.as_ref(), &updated)?,
+                )?;
                 return Ok(updated);
             }
         }
@@ -99,48 +108,48 @@ impl SyncManager {
 
     pub async fn sync_account(
         &self,
-        app: &AppHandle,
         account_id: &str,
         is_initial_backfill: bool,
-    ) -> AppResult<SyncStatusEvent> {
-        self.sync_account_folder(app, account_id, FolderKind::Inbox, is_initial_backfill)
+    ) -> AppResult<SyncAccountOutcome> {
+        self.sync_account_folder(account_id, FolderKind::Inbox, is_initial_backfill)
             .await
     }
 
     pub async fn sync_account_folder(
         &self,
-        app: &AppHandle,
         account_id: &str,
         folder: FolderKind,
         is_initial_backfill: bool,
-    ) -> AppResult<SyncStatusEvent> {
+    ) -> AppResult<SyncAccountOutcome> {
         let _lock = self.lock_account(account_id).await;
-        let _ = app.emit("sync:status", status(account_id, "syncing", None));
-        let result = self
-            .run_sync(app, account_id, folder, is_initial_backfill)
-            .await;
+        self.events
+            .on_sync_status(&status(account_id, "syncing", None));
+        let result = self.run_sync(account_id, folder, is_initial_backfill).await;
         if let Err(error) = &result {
             let message = error.to_string();
             if let Err(e) = self.db.update_account_error(account_id, Some(&message)) {
                 tracing::warn!("无法保存同步错误: {e}");
             }
-            let _ = app.emit("sync:status", status(account_id, "error", Some(message)));
+            self.events
+                .on_sync_status(&status(account_id, "error", Some(message)));
         }
         result
     }
 
+    pub(crate) async fn connection_permit(&self) -> AppResult<tokio::sync::SemaphorePermit<'_>> {
+        self.permits
+            .acquire()
+            .await
+            .map_err(|_| AppError::Internal("同步服务已停止".into()))
+    }
     async fn run_sync(
         &self,
-        app: &AppHandle,
         id: &str,
         folder: FolderKind,
         is_initial_backfill: bool,
-    ) -> AppResult<SyncStatusEvent> {
-        let _permit = self
-            .permits
-            .acquire()
-            .await
-            .map_err(|_| AppError::Internal("同步服务已停止".into()))?;
+    ) -> AppResult<SyncAccountOutcome> {
+        let _permit = self.connection_permit().await?;
+        self.stagger().await;
         let account = self.account(id)?;
         let mut cursor = self
             .db
@@ -168,6 +177,7 @@ impl SyncManager {
             proxy,
             prev_uid_validity: cursor.uid_validity,
             prev_last_uid: cursor.last_uid,
+            max_cid_expand_bytes: self.policy.max_cid_expand_bytes,
             max_messages: settings.max_messages_per_account,
         })
         .await?;
@@ -175,8 +185,11 @@ impl SyncManager {
             // An unavailable optional folder must not erase cached mail or advance its cursor.
             let mut event = status(id, "idle", None);
             event.synced_at = cursor.last_sync_at;
-            let _ = app.emit("sync:status", &event);
-            return Ok(event);
+            self.events.on_sync_status(&event);
+            return Ok(SyncAccountOutcome {
+                status: event,
+                new_otps: vec![],
+            });
         };
         if res.uid_validity_changed {
             self.db.clear_account_folder_messages(id, folder)?;
@@ -200,14 +213,16 @@ impl SyncManager {
         let mut event = status(id, "idle", None);
         event.synced_at = Some(now);
         event.new_count = new_ids.len() as u32;
-        let _ = app.emit("sync:status", &event);
-        let _ = app.emit(
-            "mail:updated",
-            serde_json::json!({"accountId": id, "folder":folder, "newCount": event.new_count}),
-        );
-        if !should_emit_otps(folder, backfill, res.uid_validity_changed) {
-            return Ok(event);
+        self.events.on_sync_status(&event);
+        self.events.on_mail_updated(id, folder, event.new_count);
+        if !account.notify_enabled || !should_emit_otps(folder, backfill, res.uid_validity_changed)
+        {
+            return Ok(SyncAccountOutcome {
+                status: event,
+                new_otps: vec![],
+            });
         }
+        let mut new_otps = Vec::new();
         // IMAP may return bodies out of order. Leave the most recent arrival on the clipboard.
         res.messages.sort_unstable_by_key(|m| m.uid);
         for msg in res.messages {
@@ -220,9 +235,16 @@ impl SyncManager {
             } else {
                 msg.from_name
             };
-            let mut otp = NewOtpEvent {
+            let key = make_dedup_key(msg.message_id.as_deref(), msg.uid_validity, msg.uid);
+            if !self.db.try_mark_notified(id, &key, now)? {
+                continue;
+            }
+            let otp = NewOtpEvent {
                 auto_copied: false,
-                message_id: msg.id,
+                local_message_id: msg.id,
+                message_id: msg.message_id,
+                uid_validity: msg.uid_validity,
+                uid: msg.uid,
                 account_id: account.id.clone(),
                 account_label: account.label.clone(),
                 account_color: account.color.clone(),
@@ -231,56 +253,41 @@ impl SyncManager {
                 otp_code: code,
                 date_ts: msg.date_ts,
             };
-            if settings.auto_copy_otp {
-                otp.auto_copied = app.clipboard().write_text(&otp.otp_code).is_ok();
-                if !otp.auto_copied {
-                    tracing::warn!("无法自动复制验证码");
-                }
-            }
-            let _ = app.emit("otp:new", &otp);
-            if settings.notify_on_otp {
-                let suffix = if otp.auto_copied {
-                    "（已自动复制）"
-                } else {
-                    ""
-                };
-                if let Err(e) = app
-                    .notification()
-                    .builder()
-                    .title(format!("新验证码 {}{suffix}", otp.otp_code))
-                    .body(format!(
-                        "[{}] {} — {}",
-                        account.label, otp.from_name, otp.subject
-                    ))
-                    .show()
-                {
-                    tracing::warn!("无法发送验证码通知: {e}");
-                }
-            }
+            self.events.on_new_otp(&otp);
+            new_otps.push(otp);
         }
-        Ok(event)
+        Ok(SyncAccountOutcome {
+            status: event,
+            new_otps,
+        })
     }
 
-    pub async fn sync_all_accounts(&self, app: &AppHandle) -> Vec<SyncStatusEvent> {
-        self.sync_folder_for_scope(app, FolderKind::Inbox, None, None)
+    // Space actual starts after taking a permit, even when several queued syncs unblock together.
+    async fn stagger(&self) {
+        if self.policy.stagger_max_ms == 0 {
+            return;
+        }
+        let mut last = self.last_start.lock().await;
+        if let Some(start) = *last {
+            let max = self.policy.stagger_max_ms;
+            let delay = rand::thread_rng().gen_range(self.policy.stagger_min_ms.min(max)..=max);
+            tokio::time::sleep_until(start + Duration::from_millis(delay)).await;
+        }
+        *last = Some(tokio::time::Instant::now());
+    }
+    pub async fn sync_all_accounts(&self) -> AppResult<SyncBatchOutcome> {
+        self.sync_folder_for_scope(FolderKind::Inbox, None, None)
             .await
     }
 
     pub async fn sync_folder_for_scope(
         &self,
-        app: &AppHandle,
         folder: FolderKind,
         account_id: Option<&str>,
         providers: Option<&[ProviderKind]>,
-    ) -> Vec<SyncStatusEvent> {
-        let accounts = match self.db.list_account_records() {
-            Ok(accounts) => accounts,
-            Err(e) => {
-                tracing::error!("无法获取邮箱列表: {e}");
-                return Vec::new();
-            }
-        };
-        join_all(
+    ) -> AppResult<SyncBatchOutcome> {
+        let accounts = self.db.list_account_records()?;
+        let outcomes = join_all(
             accounts
                 .into_iter()
                 .filter(|a| {
@@ -290,28 +297,46 @@ impl SyncManager {
                             .is_none_or(|group| group.is_empty() || group.contains(&a.provider))
                 })
                 .map(|a| async move {
-                    self.sync_account_folder(app, &a.id, folder, false)
+                    self.sync_account_folder(&a.id, folder, false)
                         .await
-                        .unwrap_or_else(|err| status(&a.id, "error", Some(err.to_string())))
+                        .unwrap_or_else(|err| SyncAccountOutcome {
+                            status: status(&a.id, "error", Some(err.to_string())),
+                            new_otps: vec![],
+                        })
                 }),
         )
-        .await
+        .await;
+        let mut batch = SyncBatchOutcome::default();
+        for outcome in outcomes {
+            batch.statuses.push(outcome.status);
+            batch.new_otps.extend(outcome.new_otps);
+        }
+        Ok(batch)
     }
 
-    pub fn start_polling_loop(self: Arc<Self>, app: AppHandle) {
-        tauri::async_runtime::spawn(async move {
-            tokio::time::sleep(Duration::from_secs(2)).await;
-            self.sync_all_accounts(&app).await;
+    pub fn next_poll_delay(&self) -> Duration {
+        compute_jittered_interval(
+            self.db
+                .get_settings_view()
+                .unwrap_or_default()
+                .poll_interval_sec,
+            self.policy.jitter_ratio,
+        )
+    }
+
+    pub async fn polling_loop(self: Arc<Self>) {
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        loop {
+            if let Err(err) = self.sync_all_accounts().await {
+                tracing::warn!("Polling failed: {err}");
+            }
             loop {
-                let settings = self.db.get_settings_view().unwrap_or_default();
                 tokio::select! {
-                    _ = self.poll_wakeup.notified() => continue,
-                    _ = tokio::time::sleep(Duration::from_secs(settings.poll_interval_sec)) => {
-                        self.sync_all_accounts(&app).await;
-                    }
+                    _ = self.poll_wakeup.notified()=>continue,
+                    _ = tokio::time::sleep(self.next_poll_delay())=>break,
                 }
             }
-        });
+        }
     }
 
     pub fn notify_settings_changed(&self) {
@@ -337,7 +362,11 @@ mod tests {
 
     #[tokio::test]
     async fn locks_serialize_only_the_same_account() {
-        let manager = SyncManager::new(Arc::new(Database::open_in_memory().unwrap()));
+        let manager = SyncEngine::new(
+            Arc::new(Database::open_in_memory(Arc::new(crate::vault::MemoryVault)).unwrap()),
+            Arc::new(crate::events::NoopEventSink),
+            SyncPolicy::desktop(),
+        );
         let guard = manager.lock_account("a").await;
         let _other = manager.lock_account("b").await;
         let first = manager.accounts.lock().await["a"].upgrade().unwrap();
@@ -349,5 +378,21 @@ mod tests {
         tokio::time::timeout(Duration::from_millis(100), manager.poll_wakeup.notified())
             .await
             .unwrap();
+    }
+
+    #[tokio::test]
+    async fn mobile_limits() {
+        let policy = SyncPolicy::mobile();
+        for _ in 0..1000 {
+            let delay = compute_jittered_interval(60, policy.jitter_ratio);
+            assert!((Duration::from_secs(48)..=Duration::from_secs(72)).contains(&delay));
+        }
+        let manager = SyncEngine::new(
+            Arc::new(Database::open_in_memory(Arc::new(crate::vault::MemoryVault)).unwrap()),
+            Arc::new(crate::events::NoopEventSink),
+            policy,
+        );
+        let _two = manager.permits.try_acquire_many(2).unwrap();
+        assert!(manager.permits.try_acquire().is_err());
     }
 }

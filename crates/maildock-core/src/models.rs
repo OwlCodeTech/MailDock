@@ -1,3 +1,4 @@
+pub use crate::push::PushRelayMode;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
@@ -20,7 +21,7 @@ impl FolderKind {
         }
     }
 
-    pub fn from_str(s: &str) -> Self {
+    pub fn from_db(s: &str) -> Self {
         match s.to_ascii_lowercase().as_str() {
             "junk" => Self::Junk,
             "sent" => Self::Sent,
@@ -52,7 +53,7 @@ impl MailCategory {
         }
     }
 
-    pub fn from_str(s: &str) -> Self {
+    pub fn from_db(s: &str) -> Self {
         match s.to_ascii_lowercase().as_str() {
             "otp" => Self::Otp,
             "security" => Self::Security,
@@ -107,7 +108,7 @@ impl ProviderKind {
         }
     }
 
-    pub fn from_str(s: &str) -> Self {
+    pub fn from_db(s: &str) -> Self {
         match s.to_ascii_lowercase().as_str() {
             "gmail" => Self::Gmail,
             "qq" => Self::Qq,
@@ -154,7 +155,7 @@ impl AuthType {
         }
     }
 
-    pub fn from_str(s: &str) -> Self {
+    pub fn from_db(s: &str) -> Self {
         match s.to_ascii_lowercase().as_str() {
             "oauth2" => Self::OAuth2,
             _ => Self::Password,
@@ -177,7 +178,7 @@ impl ProxyProtocol {
         }
     }
 
-    pub fn from_str(s: &str) -> Self {
+    pub fn from_db(s: &str) -> Self {
         match s.to_ascii_lowercase().as_str() {
             "socks5" => Self::Socks5,
             _ => Self::Http,
@@ -202,7 +203,7 @@ impl ThemeMode {
         }
     }
 
-    pub fn from_str(s: &str) -> Self {
+    pub fn from_db(s: &str) -> Self {
         match s.to_ascii_lowercase().as_str() {
             "light" => Self::Light,
             "dark" => Self::Dark,
@@ -211,7 +212,7 @@ impl ThemeMode {
     }
 }
 
-/// Sensitive credentials encrypted via Windows DPAPI before hitting SQLite.
+/// Sensitive credentials encrypted via the platform vault before hitting SQLite.
 /// NEVER serialize or return this struct over Tauri IPC.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -229,7 +230,7 @@ pub enum AccountSecret {
     },
 }
 
-/// Internal account record including DPAPI ciphertext blob.
+/// Internal account record including vault ciphertext blob.
 #[derive(Debug, Clone)]
 pub struct AccountRecord {
     pub id: String,
@@ -250,6 +251,7 @@ pub struct AccountRecord {
     pub last_error: Option<String>,
     pub enabled: bool,
     pub created_at: i64,
+    pub notify_enabled: bool,
 }
 
 /// Frontend-safe account view. Never exposes secrets.
@@ -276,6 +278,8 @@ pub struct AccountSummary {
     pub unread_count: u32,
     pub otp_count: u32,
     pub created_at: i64,
+    #[serde(default = "default_true")]
+    pub notify_enabled: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -294,6 +298,8 @@ pub struct CreateAccountInput {
     pub oauth_session_id: Option<String>,
     pub oauth_client_id: Option<String>,
     pub use_proxy: bool,
+    #[serde(default = "default_true")]
+    pub notify_enabled: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -310,6 +316,7 @@ pub struct UpdateAccountInput {
     pub oauth_client_id: Option<String>,
     pub use_proxy: Option<bool>,
     pub enabled: Option<bool>,
+    pub notify_enabled: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -323,7 +330,7 @@ pub struct TestConnectionInput {
     pub auth_type: AuthType,
     pub password: Option<String>,
     pub oauth_session_id: Option<String>,
-    /// Optionally test an already saved account using its stored DPAPI secret
+    /// Optionally test an already saved account using its stored secret
     pub existing_account_id: Option<String>,
     pub use_proxy: bool,
 }
@@ -337,8 +344,9 @@ pub struct TestConnectionResult {
     pub latency_ms: u64,
 }
 
-/// Decrypted runtime proxy configuration (internal only).
-#[derive(Debug, Clone)]
+/// Decrypted proxy. Only serialize inside encrypted transfers.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ProxyConfig {
     pub enabled: bool,
     pub protocol: ProxyProtocol,
@@ -370,6 +378,20 @@ pub struct AppSettingsView {
     pub start_minimized: bool,
     pub close_to_tray: bool,
     pub outlook_default_client_id: Option<String>,
+    #[serde(default)]
+    pub push_relay_enabled: bool,
+    #[serde(default)]
+    pub push_relay_mode: PushRelayMode,
+    #[serde(default)]
+    pub push_relay_url: Option<String>,
+    #[serde(default)]
+    pub push_relay_has_token: bool,
+    #[serde(default)]
+    pub push_device_token: Option<String>,
+    #[serde(default = "default_true")]
+    pub push_e2ee_enabled: bool,
+    #[serde(default)]
+    pub push_e2ee_has_key: bool,
 }
 
 fn default_true() -> bool {
@@ -394,6 +416,13 @@ impl Default for AppSettingsView {
             start_minimized: true,
             close_to_tray: true,
             outlook_default_client_id: None,
+            push_relay_enabled: false,
+            push_relay_mode: PushRelayMode::Disabled,
+            push_relay_url: None,
+            push_relay_has_token: false,
+            push_device_token: None,
+            push_e2ee_enabled: true,
+            push_e2ee_has_key: false,
         }
     }
 }
@@ -417,6 +446,20 @@ pub struct UpdateSettingsInput {
     pub start_minimized: Option<bool>,
     pub close_to_tray: Option<bool>,
     pub outlook_default_client_id: Option<String>,
+    #[serde(default)]
+    pub push_relay_enabled: Option<bool>,
+    #[serde(default)]
+    pub push_relay_mode: Option<PushRelayMode>,
+    #[serde(default)]
+    pub push_relay_url: Option<String>,
+    #[serde(default)]
+    pub push_relay_token: Option<String>,
+    #[serde(default)]
+    pub push_device_token: Option<String>,
+    #[serde(default)]
+    pub push_e2ee_enabled: Option<bool>,
+    #[serde(default)]
+    pub push_e2ee_key_b64: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -516,7 +559,10 @@ pub struct SyncStatusEvent {
 #[serde(rename_all = "camelCase")]
 pub struct NewOtpEvent {
     pub auto_copied: bool,
-    pub message_id: String,
+    pub local_message_id: String,
+    pub message_id: Option<String>,
+    pub uid_validity: u32,
+    pub uid: u32,
     pub account_id: String,
     pub account_label: String,
     pub account_color: String,

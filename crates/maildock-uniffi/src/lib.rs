@@ -1,0 +1,367 @@
+uniffi::setup_scaffolding!();
+
+mod types;
+use chrono::Utc;
+use maildock_core::{
+    db::{Database, DbOptions},
+    error::{AppError, AppResult},
+    events::NoopEventSink,
+    mail::{
+        oauth_outlook::{self, PendingOAuthStore},
+        otp::parse_https_url,
+    },
+    models::{AccountSecret, ProviderKind},
+    push,
+    service::{self, MailService},
+    sync::{SyncEngine, SyncPolicy},
+    transfer,
+    vault::SecretVault,
+};
+use std::{path::Path, sync::Arc};
+use tokio::runtime::{Builder, Runtime};
+pub use types::*;
+
+#[derive(Debug, thiserror::Error, uniffi::Error)]
+pub enum FfiError {
+    #[error("{message}")]
+    MailDock { message: String },
+    #[error("Vault error: {message}")]
+    Vault { message: String },
+}
+impl From<AppError> for FfiError {
+    fn from(err: AppError) -> Self {
+        match err {
+            AppError::Crypto(message) => Self::Vault { message },
+            e => Self::MailDock {
+                message: e.to_string(),
+            },
+        }
+    }
+}
+impl From<uniffi::UnexpectedUniFFICallbackError> for FfiError {
+    fn from(_: uniffi::UnexpectedUniFFICallbackError) -> Self {
+        Self::Vault {
+            message: "Vault callback failed".into(),
+        }
+    }
+}
+
+#[uniffi::export(callback_interface)]
+pub trait ForeignSecretVault: Send + Sync {
+    fn seal(&self, plaintext: Vec<u8>) -> Result<String, FfiError>;
+    fn unseal(&self, sealed: String) -> Result<Vec<u8>, FfiError>;
+}
+struct ForeignVault(Box<dyn ForeignSecretVault>);
+impl SecretVault for ForeignVault {
+    fn seal(&self, plaintext: &[u8]) -> AppResult<String> {
+        self.0
+            .seal(plaintext.to_vec())
+            .map_err(|e| AppError::Crypto(e.to_string()))
+    }
+    fn unseal(&self, sealed: &str) -> AppResult<Vec<u8>> {
+        self.0
+            .unseal(sealed.into())
+            .map_err(|e| AppError::Crypto(e.to_string()))
+    }
+}
+
+fn provider_scope(providers: Option<Vec<FfiProviderKind>>) -> Option<Vec<ProviderKind>> {
+    providers.map(|v| v.into_iter().map(Into::into).collect())
+}
+
+/// Blocking facade. Call from Dispatchers.IO, including network and transfer operations.
+#[derive(uniffi::Object)]
+pub struct MailDockCore {
+    runtime: Runtime,
+    service: MailService,
+}
+
+#[uniffi::export]
+impl MailDockCore {
+    #[uniffi::constructor]
+    pub fn new(db_path: String, vault: Box<dyn ForeignSecretVault>) -> Result<Arc<Self>, FfiError> {
+        let runtime = Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .map_err(AppError::from)?;
+        let db = Arc::new(Database::open_with_options(
+            Path::new(&db_path),
+            Arc::new(ForeignVault(vault)),
+            DbOptions {
+                mobile_low_memory: true,
+            },
+        )?);
+        let sync_manager = Arc::new(SyncEngine::new(
+            db.clone(),
+            Arc::new(NoopEventSink),
+            SyncPolicy::mobile(),
+        ));
+        Ok(Arc::new(Self {
+            runtime,
+            service: MailService {
+                db,
+                sync_manager,
+                oauth_store: Arc::new(PendingOAuthStore::default()),
+            },
+        }))
+    }
+
+    pub fn list_accounts(&self) -> Result<Vec<FfiAccountSummary>, FfiError> {
+        Ok(self
+            .service
+            .db
+            .list_account_summaries()?
+            .into_iter()
+            .map(Into::into)
+            .collect())
+    }
+    pub fn create_account(
+        &self,
+        input: FfiCreateAccountInput,
+    ) -> Result<FfiAccountSummary, FfiError> {
+        Ok(service::create_account(&self.service, input.into())?.into())
+    }
+    pub fn update_account(
+        &self,
+        input: FfiUpdateAccountInput,
+    ) -> Result<FfiAccountSummary, FfiError> {
+        Ok(self
+            .runtime
+            .block_on(service::update_account(&self.service, input.into()))?
+            .into())
+    }
+    pub fn delete_account(&self, account_id: String) -> Result<(), FfiError> {
+        Ok(self
+            .runtime
+            .block_on(service::delete_account(&self.service, account_id))?)
+    }
+    pub fn test_connection(
+        &self,
+        input: FfiTestConnectionInput,
+    ) -> Result<FfiTestConnectionResult, FfiError> {
+        Ok(self
+            .runtime
+            .block_on(service::test_connection(&self.service, input.into()))?
+            .into())
+    }
+    pub fn begin_outlook_oauth(
+        &self,
+        client_id: String,
+        tenant: String,
+        redirect_uri: String,
+    ) -> Result<FfiOutlookOAuthRequest, FfiError> {
+        Ok(oauth_outlook::begin_outlook_pkce(&client_id, &tenant, &redirect_uri)?.into())
+    }
+    pub fn complete_outlook_oauth(
+        &self,
+        request: FfiOutlookOAuthRequest,
+        callback_url: String,
+        use_proxy: bool,
+    ) -> Result<FfiOAuthStartResult, FfiError> {
+        let proxy = self.service.sync_manager.proxy(use_proxy)?;
+        let (secret, email_hint) = self.runtime.block_on(oauth_outlook::complete_outlook_pkce(
+            &request.into(),
+            &callback_url,
+            proxy.as_ref(),
+        ))?;
+        let AccountSecret::OAuth2 { expires_at, .. } = secret else {
+            return Err(AppError::OAuth("Invalid OAuth response".into()).into());
+        };
+        let session_id = self.service.oauth_store.insert(secret);
+        Ok(FfiOAuthStartResult {
+            session_id,
+            email_hint,
+            expires_at,
+        })
+    }
+    pub fn list_messages(
+        &self,
+        filter: FfiMessageFilter,
+    ) -> Result<Vec<FfiMessageSummary>, FfiError> {
+        Ok(self
+            .service
+            .db
+            .list_messages(&filter.into())?
+            .into_iter()
+            .map(Into::into)
+            .collect())
+    }
+    pub fn get_message_detail(
+        &self,
+        message_id: String,
+        load_remote_images: bool,
+        dark_mode: bool,
+    ) -> Result<FfiMessageDetail, FfiError> {
+        Ok(service::get_message_detail(
+            &self.service,
+            message_id,
+            load_remote_images,
+            Some(dark_mode),
+        )?
+        .into())
+    }
+    pub fn mark_message_read(&self, message_id: String, is_read: bool) -> Result<(), FfiError> {
+        Ok(self.service.db.mark_message_read(&message_id, is_read)?)
+    }
+    pub fn mark_all_read(
+        &self,
+        account_id: Option<String>,
+        providers: Option<Vec<FfiProviderKind>>,
+        folder: Option<FfiFolderKind>,
+    ) -> Result<(), FfiError> {
+        Ok(self.service.db.mark_all_read_scoped(
+            account_id.as_deref(),
+            provider_scope(providers).as_deref(),
+            folder.map(Into::into),
+        )?)
+    }
+    pub fn get_folder_counts(
+        &self,
+        account_id: Option<String>,
+        providers: Option<Vec<FfiProviderKind>>,
+    ) -> Result<FfiFolderCounts, FfiError> {
+        Ok(self
+            .service
+            .db
+            .get_folder_counts(account_id.as_deref(), provider_scope(providers).as_deref())?
+            .into())
+    }
+    pub fn sync_account_folder(
+        &self,
+        account_id: String,
+        folder: FfiFolderKind,
+    ) -> Result<FfiSyncOutcome, FfiError> {
+        Ok(self
+            .runtime
+            .block_on(self.service.sync_manager.sync_account_folder(
+                &account_id,
+                folder.into(),
+                false,
+            ))?
+            .into())
+    }
+    pub fn sync_all_inbox(&self) -> Result<FfiSyncBatchOutcome, FfiError> {
+        Ok(self
+            .runtime
+            .block_on(self.service.sync_manager.sync_all_accounts())?
+            .into())
+    }
+    pub fn sync_folder_for_scope(
+        &self,
+        folder: FfiFolderKind,
+        account_id: Option<String>,
+        providers: Option<Vec<FfiProviderKind>>,
+    ) -> Result<FfiSyncBatchOutcome, FfiError> {
+        Ok(self
+            .runtime
+            .block_on(self.service.sync_manager.sync_folder_for_scope(
+                folder.into(),
+                account_id.as_deref(),
+                provider_scope(providers).as_deref(),
+            ))?
+            .into())
+    }
+    pub fn next_jittered_poll_delay_ms(&self) -> u64 {
+        self.service.sync_manager.next_poll_delay().as_millis() as u64
+    }
+    pub fn get_settings(&self) -> Result<FfiAppSettingsView, FfiError> {
+        Ok(self.service.db.get_settings_view()?.into())
+    }
+    pub fn update_settings(
+        &self,
+        input: FfiUpdateSettingsInput,
+    ) -> Result<FfiAppSettingsView, FfiError> {
+        Ok(self.service.db.update_settings(&input.into())?.into())
+    }
+    pub fn get_or_create_push_e2ee_key(&self) -> Result<String, FfiError> {
+        Ok(self.service.db.ensure_push_e2ee_key()?)
+    }
+    pub fn regenerate_push_e2ee_key(&self) -> Result<String, FfiError> {
+        Ok(self.service.db.regenerate_push_e2ee_key()?)
+    }
+    pub fn open_and_dedup_push_message(
+        &self,
+        raw_json: String,
+    ) -> Result<Option<FfiPushOtpPayload>, FfiError> {
+        Ok(
+            push::open_and_dedup_push_message(&self.service.db, &raw_json, Utc::now().timestamp())?
+                .map(Into::into),
+        )
+    }
+    pub fn try_mark_notified(
+        &self,
+        account_id: String,
+        dedup_key: String,
+    ) -> Result<bool, FfiError> {
+        Ok(self
+            .service
+            .db
+            .try_mark_notified(&account_id, &dedup_key, Utc::now().timestamp())?)
+    }
+    pub fn export_encrypted_config(&self, input: FfiExportConfigInput) -> Result<String, FfiError> {
+        Ok(transfer::export_from_database(
+            &self.service.db,
+            &input.into(),
+        )?)
+    }
+    pub fn encode_transfer_qr_chunks(
+        &self,
+        sealed_json: String,
+        max_chunk_chars: u32,
+    ) -> Result<Vec<String>, FfiError> {
+        Ok(transfer::encode_qr_chunks(
+            &sealed_json,
+            max_chunk_chars as usize,
+        )?)
+    }
+    pub fn decode_transfer_qr_chunks(&self, chunks: Vec<String>) -> Result<String, FfiError> {
+        Ok(transfer::decode_qr_chunks(&chunks)?)
+    }
+    pub fn import_encrypted_config(
+        &self,
+        sealed_json: String,
+        passphrase: String,
+        update_existing: bool,
+    ) -> Result<FfiImportReport, FfiError> {
+        Ok(transfer::import_into_database(
+            &self.service.db,
+            &sealed_json,
+            &passphrase,
+            update_existing.into(),
+        )?
+        .into())
+    }
+    pub fn parse_https_url_safe(&self, raw: String) -> Option<String> {
+        parse_https_url(&raw).map(Into::into)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    struct Vault;
+    impl ForeignSecretVault for Vault {
+        fn seal(&self, plaintext: Vec<u8>) -> Result<String, FfiError> {
+            Ok(serde_json::to_string(&plaintext).unwrap())
+        }
+        fn unseal(&self, sealed: String) -> Result<Vec<u8>, FfiError> {
+            Ok(serde_json::from_str(&sealed).unwrap())
+        }
+    }
+
+    #[test]
+    fn mobile_facade_and_vault_callback() -> Result<(), FfiError> {
+        let core = MailDockCore::new(":memory:".into(), Box::new(Vault))?;
+        assert!(core.sync_all_inbox()?.statuses.is_empty());
+        let key = core.get_or_create_push_e2ee_key()?;
+        assert_eq!(key, core.get_or_create_push_e2ee_key()?);
+        assert!(core.get_settings()?.push_e2ee_has_key);
+        assert!(core
+            .parse_https_url_safe("javascript:alert(0)".into())
+            .is_none());
+        assert!(core.try_mark_notified("a".into(), "mid:test".into())?);
+        assert!(!core.try_mark_notified("a".into(), "mid:test".into())?);
+        Ok(())
+    }
+}

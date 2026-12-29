@@ -1,7 +1,6 @@
 use crate::error::{AppError, AppResult};
 use base64::{engine::general_purpose::STANDARD, Engine};
-use serde::{de::DeserializeOwned, Serialize};
-use zeroize::Zeroizing;
+use maildock_core::vault::SecretVault;
 
 #[cfg(windows)]
 fn transform(input: &[u8], decrypt: bool) -> AppResult<Vec<u8>> {
@@ -105,15 +104,15 @@ pub fn unprotect_from_base64(input: &str) -> AppResult<Vec<u8>> {
     )
 }
 
-pub fn protect_json<T: Serialize>(value: &T) -> AppResult<String> {
-    let mut bytes = Zeroizing::new(Vec::new());
-    serde_json::to_writer(&mut *bytes, value)?;
-    protect_to_base64(&bytes)
-}
+pub struct DpapiVault;
 
-pub fn unprotect_json<T: DeserializeOwned>(input: &str) -> AppResult<T> {
-    let bytes = Zeroizing::new(unprotect_from_base64(input)?);
-    serde_json::from_slice(&bytes).map_err(|_| AppError::Crypto("Invalid protected JSON".into()))
+impl SecretVault for DpapiVault {
+    fn seal(&self, plaintext: &[u8]) -> AppResult<String> {
+        protect_to_base64(plaintext)
+    }
+    fn unseal(&self, sealed: &str) -> AppResult<Vec<u8>> {
+        unprotect_from_base64(sealed)
+    }
 }
 
 #[cfg(test)]
@@ -143,7 +142,40 @@ mod tests {
     #[test]
     fn json_round_trip() {
         let value = serde_json::json!({"password":"密码"});
-        let sealed = protect_json(&value).unwrap();
-        assert_eq!(unprotect_json::<serde_json::Value>(&sealed).unwrap(), value);
+        let sealed = maildock_core::vault::seal_json(&DpapiVault, &value).unwrap();
+        assert_eq!(
+            maildock_core::vault::unseal_json::<serde_json::Value>(&DpapiVault, &sealed).unwrap(),
+            value
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn legacy_dpapi_json_and_stored_proxy_survive_reopen() -> AppResult<()> {
+        use maildock_core::{
+            db::Database,
+            models::{AccountSecret, UpdateSettingsInput},
+            vault::unseal_json,
+        };
+        use std::sync::Arc;
+        let legacy = protect_to_base64(br#"{"kind":"password","password":"legacy"}"#)?;
+        let secret: AccountSecret = unseal_json(&DpapiVault, &legacy)?;
+        assert!(matches!(secret,AccountSecret::Password{password} if password=="legacy"));
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("maildock.db");
+        let db = Database::open(&path, Arc::new(DpapiVault))?;
+        db.update_settings(&UpdateSettingsInput {
+            proxy_password: Some("proxy".into()),
+            ..Default::default()
+        })?;
+        let key = db.ensure_push_e2ee_key()?;
+        drop(db);
+        let reopened = Database::open(&path, Arc::new(DpapiVault))?;
+        assert_eq!(
+            reopened.get_proxy_config()?.password.as_deref(),
+            Some("proxy")
+        );
+        assert_eq!(reopened.ensure_push_e2ee_key()?, key);
+        Ok(())
     }
 }

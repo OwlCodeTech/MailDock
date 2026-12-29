@@ -28,7 +28,7 @@ pub fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
                 let app = app.clone();
                 let manager = app.state::<AppState>().sync_manager.clone();
                 tauri::async_runtime::spawn(async move {
-                    manager.sync_all_accounts(&app).await;
+                    let _ = manager.sync_all_accounts().await;
                 });
             }
             "quit" => app.exit(0),

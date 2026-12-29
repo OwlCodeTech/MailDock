@@ -46,7 +46,7 @@ pub fn classify_mail(
 }
 
 // Reject ambiguous input before URL parsing can strip controls or normalize an empty authority.
-pub(crate) fn parse_https_url(raw: &str) -> Option<Url> {
+pub fn parse_https_url(raw: &str) -> Option<Url> {
     let (scheme, rest) = raw.split_once("://")?;
     let authority = rest.split(['/', '?', '#']).next()?;
     if !scheme.eq_ignore_ascii_case("https")
