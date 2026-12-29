@@ -26,7 +26,19 @@ try {
     foreach ($abi in $Abis) { $targets += @('-t', $abi) }
     $ndkArgs = @('ndk') + $targets + @('--platform', '26', '-o', $jni, 'build', '--manifest-path', $manifest, '--lib')
     if ($Release) { $ndkArgs += '--release' }
-    & cargo @ndkArgs
+    # Enforce 16 KB ELF LOAD/RELRO page alignment required on Android 15+/Pixel 9 & 10 devices.
+    $alignFlags = '-C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,-z,common-page-size=16384'
+    if ($Release) { $alignFlags = "$alignFlags -C strip=symbols" }
+    $prevAarch64 = $env:CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS
+    $prevX8664 = $env:CARGO_TARGET_X86_64_LINUX_ANDROID_RUSTFLAGS
+    $env:CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS = if ($prevAarch64) { "$prevAarch64 $alignFlags" } else { $alignFlags }
+    $env:CARGO_TARGET_X86_64_LINUX_ANDROID_RUSTFLAGS = if ($prevX8664) { "$prevX8664 $alignFlags" } else { $alignFlags }
+    try {
+        & cargo @ndkArgs
+    } finally {
+        $env:CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS = $prevAarch64
+        $env:CARGO_TARGET_X86_64_LINUX_ANDROID_RUSTFLAGS = $prevX8664
+    }
     if ($LASTEXITCODE) { throw 'Android Rust build failed' }
     if (!$SkipBindgen) {
         $library = "$jni/$($Abis[0])/libmaildock_uniffi.so"

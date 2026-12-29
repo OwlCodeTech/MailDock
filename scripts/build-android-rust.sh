@@ -39,6 +39,10 @@ manifest=crates/maildock-uniffi/Cargo.toml
 jni=android/app/src/main/jniLibs
 targets=()
 for abi in "${abis[@]}"; do targets+=(-t "$abi"); done
+align_flags="-C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,-z,common-page-size=16384"
+if (( ${#profile[@]} )); then align_flags="$align_flags -C strip=symbols"; fi
+CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="${CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS:+${CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS} }${align_flags}" \
+CARGO_TARGET_X86_64_LINUX_ANDROID_RUSTFLAGS="${CARGO_TARGET_X86_64_LINUX_ANDROID_RUSTFLAGS:+${CARGO_TARGET_X86_64_LINUX_ANDROID_RUSTFLAGS} }${align_flags}" \
 cargo ndk "${targets[@]}" --platform 26 -o "$jni" build --manifest-path "$manifest" --lib "${profile[@]}"
 if $bindgen; then
     cargo run --manifest-path "$manifest" --bin uniffi-bindgen -- generate \
