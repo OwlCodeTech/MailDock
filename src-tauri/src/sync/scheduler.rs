@@ -163,18 +163,26 @@ impl SyncManager {
             if !new_ids.remove(&msg.id) {
                 continue;
             }
+            if is_initial_backfill {
+                continue;
+            }
+            let from_name = if msg.from_name.trim().is_empty() {
+                msg.from_email
+            } else {
+                msg.from_name
+            };
             let otp = NewOtpEvent {
                 message_id: msg.id,
                 account_id: account.id.clone(),
                 account_label: account.label.clone(),
                 account_color: account.color.clone(),
-                from_name: msg.from_name,
+                from_name,
                 subject: msg.subject,
                 otp_code: code,
                 date_ts: msg.date_ts,
             };
             let _ = app.emit("otp:new", &otp);
-            if !is_initial_backfill && settings.notify_on_otp {
+            if settings.notify_on_otp {
                 if let Err(e) = app
                     .notification()
                     .builder()
