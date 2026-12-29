@@ -1,0 +1,17 @@
+name = "maildock-push-relay"
+main = "src/index.js"
+compatibility_date = "2025-01-01"
+
+# Configure sensitive values via `wrangler secret put <NAME>`:
+#
+# Required:
+#   RELAY_TOKEN            - Shared Bearer token checked against MailDock Desktop requests
+#
+# Optional (required when channel == "fcm"):
+#   FCM_PROJECT_ID         - Firebase project ID (e.g. my-maildock-project)
+#   FCM_CLIENT_EMAIL       - Firebase service account client_email
+#   FCM_PRIVATE_KEY        - Firebase service account PEM private_key (PKCS#8)
+#
+# Optional (required when forwarding channel == "webhook" or "ntfy"):
+#   WEBHOOK_FORWARD_URL    - Upstream HTTPS webhook or ntfy topic URL
+#   WEBHOOK_FORWARD_TOKEN  - Optional Bearer token sent to WEBHOOK_FORWARD_URL

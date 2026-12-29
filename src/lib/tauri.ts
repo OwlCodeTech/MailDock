@@ -4,8 +4,11 @@ import type {
   AccountSummary,
   AppSettingsView,
   CreateAccountInput,
+  ExportConfigInput,
+  ExportConfigOutput,
   FolderCounts,
   FolderKind,
+  ImportReport,
   MailUpdatedEvent,
   MessageDetail,
   MessageFilter,
@@ -176,6 +179,36 @@ export async function updateSettings(
   input: UpdateSettingsInput
 ): Promise<AppSettingsView> {
   return invoke<AppSettingsView>("update_settings", { input });
+}
+
+export async function exportEncryptedConfig(
+  input: ExportConfigInput
+): Promise<ExportConfigOutput> {
+  return invoke<ExportConfigOutput>("export_encrypted_config", { input });
+}
+
+export async function importEncryptedConfig(
+  sealedJson: string,
+  passphrase: string,
+  updateExisting: boolean
+): Promise<ImportReport> {
+  return invoke<ImportReport>("import_encrypted_config", {
+    sealedJson,
+    passphrase,
+    updateExisting,
+  });
+}
+
+export async function getOrCreatePushE2eeKey(): Promise<string> {
+  return invoke<string>("get_or_create_push_e2ee_key");
+}
+
+export async function regeneratePushE2eeKey(): Promise<string> {
+  return invoke<string>("regenerate_push_e2ee_key");
+}
+
+export async function testPushRelay(): Promise<void> {
+  return invoke<void>("test_push_relay");
 }
 
 export async function copyToClipboard(text: string): Promise<void> {

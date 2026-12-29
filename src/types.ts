@@ -27,6 +27,28 @@ export type ProxyProtocol = "http" | "socks5";
 
 export type ThemeMode = "system" | "light" | "dark";
 
+export type PushRelayMode = "disabled" | "webhook" | "ntfy" | "fcmRelay";
+
+export interface ExportConfigInput {
+  accountIds: string[] | null;
+  includeProxy: boolean;
+  includePushPairing: boolean;
+  passphrase: string;
+}
+
+export interface ExportConfigOutput {
+  sealedJson: string;
+  qrChunks: string[];
+}
+
+export interface ImportReport {
+  added: number;
+  updated: number;
+  skipped: number;
+  proxyImported: boolean;
+  pushPairingImported: boolean;
+}
+
 export interface AccountSummary {
   id: string;
   provider: ProviderKind;
@@ -48,6 +70,7 @@ export interface AccountSummary {
   unreadCount: number;
   otpCount: number;
   createdAt: number;
+  notifyEnabled: boolean;
 }
 
 export interface CreateAccountInput {
@@ -63,6 +86,7 @@ export interface CreateAccountInput {
   oauthSessionId?: string | null;
   oauthClientId?: string | null;
   useProxy: boolean;
+  notifyEnabled?: boolean;
 }
 
 export interface UpdateAccountInput {
@@ -77,6 +101,7 @@ export interface UpdateAccountInput {
   oauthClientId?: string | null;
   useProxy?: boolean | null;
   enabled?: boolean | null;
+  notifyEnabled?: boolean | null;
 }
 
 export interface TestConnectionInput {
@@ -115,6 +140,13 @@ export interface AppSettingsView {
   launchOnStartup: boolean;
   startMinimized: boolean;
   outlookDefaultClientId: string | null;
+  pushRelayEnabled: boolean;
+  pushRelayMode: PushRelayMode;
+  pushRelayUrl: string | null;
+  pushRelayHasToken: boolean;
+  pushDeviceToken: string | null;
+  pushE2eeEnabled: boolean;
+  pushE2eeHasKey: boolean;
 }
 
 export interface UpdateSettingsInput {
@@ -134,6 +166,14 @@ export interface UpdateSettingsInput {
   launchOnStartup?: boolean | null;
   startMinimized?: boolean | null;
   outlookDefaultClientId?: string | null;
+  pushRelayEnabled?: boolean | null;
+  pushRelayMode?: PushRelayMode | null;
+  pushRelayUrl?: string | null;
+  /** Set to "" to clear token, non-empty string to update, null/undefined to keep existing */
+  pushRelayToken?: string | null;
+  pushDeviceToken?: string | null;
+  pushE2eeEnabled?: boolean | null;
+  pushE2eeKeyB64?: string | null;
 }
 
 export interface MessageSummary {
@@ -220,7 +260,12 @@ export type ViewScope =
   | { kind: "provider"; groupId: ProviderGroupId; providers: ProviderKind[] }
   | { kind: "account"; accountId: string };
 
-export type SettingsSection = "proxy" | "sync" | "appearance";
+export type SettingsSection =
+  | "proxy"
+  | "sync"
+  | "push"
+  | "transfer"
+  | "appearance";
 
 export type ToastItem =
   | {
@@ -251,4 +296,11 @@ export const DEFAULT_SETTINGS: AppSettingsView = {
   launchOnStartup: false,
   startMinimized: true,
   outlookDefaultClientId: null,
+  pushRelayEnabled: false,
+  pushRelayMode: "disabled",
+  pushRelayUrl: null,
+  pushRelayHasToken: false,
+  pushDeviceToken: null,
+  pushE2eeEnabled: true,
+  pushE2eeHasKey: false,
 };

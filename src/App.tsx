@@ -1102,6 +1102,25 @@ export default function App() {
     setSettingsModalOpen(true);
   };
 
+  const handleDataImported = useCallback(async () => {
+    if (!isTauriRuntime()) return;
+    try {
+      const [latestSettings] = await Promise.all([
+        getSettings(),
+        refreshAccounts(),
+        refreshFolderCounts(),
+        refreshMessages(),
+      ]);
+      setSettings(latestSettings);
+    } catch {
+      await Promise.all([
+        refreshAccounts(),
+        refreshFolderCounts(),
+        refreshMessages(),
+      ]);
+    }
+  }, [refreshAccounts, refreshFolderCounts, refreshMessages]);
+
   return (
     <div
       className={`flex h-screen w-screen overflow-hidden bg-zinc-50 text-zinc-900 dark:bg-zinc-950 dark:text-zinc-100 ${
@@ -1296,12 +1315,17 @@ export default function App() {
         isOpen={settingsModalOpen}
         initialSection={settingsSection}
         settings={settings}
+        accounts={accounts}
         onClose={() => setSettingsModalOpen(false)}
         onSaved={(updated) => {
           setSettings(updated);
           setSettingsModalOpen(false);
           pushToast({ kind: "success", title: "设置已保存" });
         }}
+        onSettingsUpdated={(updated) => {
+          setSettings(updated);
+        }}
+        onDataImported={handleDataImported}
       />
 
       {/* Floating Toasts & Live OTP Alerts */}

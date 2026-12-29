@@ -91,8 +91,9 @@ export function AccountModal({
   const [oauthAuthorizing, setOauthAuthorizing] = useState(false);
   const [showAzureGuide, setShowAzureGuide] = useState(false);
 
-  // Proxy & enabled
+  // Proxy, notifications & enabled
   const [useProxy, setUseProxy] = useState(false);
+  const [notifyEnabled, setNotifyEnabled] = useState(true);
   const [enabled, setEnabled] = useState(true);
 
   // Connection testing & save/delete state
@@ -149,6 +150,7 @@ export function AccountModal({
       );
       setOauthTenant("consumers");
       setUseProxy(editingAccount.useProxy);
+      setNotifyEnabled(editingAccount.notifyEnabled ?? true);
       setEnabled(editingAccount.enabled);
     } else {
       const startProvider = initialPreset ?? "gmail";
@@ -163,6 +165,7 @@ export function AccountModal({
       setOauthClientId(settings.outlookDefaultClientId ?? "");
       setOauthTenant("consumers");
       setUseProxy(meta.preferProxy && settings.proxyEnabled);
+      setNotifyEnabled(true);
       setEnabled(true);
     }
   }, [isOpen, editingAccount, initialPreset, settings]);
@@ -355,6 +358,7 @@ export function AccountModal({
               : null,
           useProxy,
           enabled,
+          notifyEnabled,
         });
         onSaved(updated, false);
       } else {
@@ -374,6 +378,7 @@ export function AccountModal({
               ? oauthClientId.trim()
               : null,
           useProxy,
+          notifyEnabled,
         });
         onSaved(created, true);
       }
@@ -906,6 +911,34 @@ export function AccountModal({
                 <span
                   className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-xs transition-transform dark:bg-zinc-950 ${
                     useProxy ? "translate-x-4.5" : "translate-x-1"
+                  }`}
+                />
+              </button>
+            </label>
+
+            <label className="flex cursor-pointer items-center justify-between gap-3 border-t border-zinc-200/70 pt-2.5 dark:border-zinc-800/70">
+              <div>
+                <div className="text-xs font-medium text-zinc-800 dark:text-zinc-200">
+                  接收此邮箱的验证码通知
+                </div>
+                <div className="mt-0.5 text-[11px] text-zinc-500 dark:text-zinc-400">
+                  收到新验证码时弹出桌面提醒，并在开启协同推送时转发到手机端
+                </div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={notifyEnabled}
+                onClick={() => setNotifyEnabled((prev) => !prev)}
+                className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+                  notifyEnabled
+                    ? "bg-emerald-600 dark:bg-emerald-500"
+                    : "bg-zinc-300 dark:bg-zinc-700"
+                }`}
+              >
+                <span
+                  className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-xs transition-transform ${
+                    notifyEnabled ? "translate-x-4.5" : "translate-x-1"
                   }`}
                 />
               </button>

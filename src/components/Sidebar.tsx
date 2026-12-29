@@ -15,6 +15,7 @@ import {
   Settings,
   Shield,
   ShieldAlert,
+  Smartphone,
   Sun,
 } from "lucide-react";
 import { PROVIDER_GROUPS } from "../lib/format";
@@ -650,6 +651,25 @@ export function Sidebar({
             </span>
           ) : (
             <Shield className="h-3 w-3 shrink-0 opacity-50" />
+          )}
+        </button>
+
+        {/* Sync to Phone quick entry */}
+        <button
+          type="button"
+          onClick={() => onOpenSettings("transfer")}
+          title="通过二维码或 .mdock 文件加密同步到手机端"
+          className="flex w-full items-center justify-between gap-2 rounded-lg border border-zinc-200/80 bg-white px-2.5 py-1.5 text-left text-xs text-zinc-700 transition-colors hover:bg-zinc-100 hover:text-zinc-950 dark:border-zinc-800 dark:bg-zinc-900/80 dark:text-zinc-300 dark:hover:bg-zinc-800/80 dark:hover:text-zinc-100"
+        >
+          <span className="flex min-w-0 items-center gap-1.5">
+            <Smartphone className="h-3.5 w-3.5 shrink-0 text-zinc-500 dark:text-zinc-400" />
+            <span className="truncate font-medium">同步到手机</span>
+          </span>
+          {settings.pushRelayEnabled && (
+            <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-500/12 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300">
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+              <span>推送开</span>
+            </span>
           )}
         </button>
 

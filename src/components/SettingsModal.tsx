@@ -1,30 +1,45 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   AlertCircle,
+  BellRing,
   Globe,
   Loader2,
   Monitor,
   Moon,
   Palette,
+  QrCode,
   RefreshCw,
   ShieldCheck,
   Sun,
   X,
 } from "lucide-react";
-import { formatError, updateSettings } from "../lib/tauri";
+import {
+  formatError,
+  getSettings,
+  testPushRelay,
+  updateSettings,
+} from "../lib/tauri";
+import { PushRelayPanel } from "./PushRelayPanel";
+import { TransferPanel } from "./TransferPanel";
 import type {
+  AccountSummary,
   AppSettingsView,
   ProxyProtocol,
+  PushRelayMode,
   SettingsSection,
   ThemeMode,
+  UpdateSettingsInput,
 } from "../types";
 
 interface SettingsModalProps {
   isOpen: boolean;
   initialSection: SettingsSection;
   settings: AppSettingsView;
+  accounts: AccountSummary[];
   onClose: () => void;
   onSaved: (settings: AppSettingsView) => void;
+  onSettingsUpdated?: (settings: AppSettingsView) => void;
+  onDataImported: () => Promise<void>;
 }
 
 const POLL_PRESETS = [30, 60, 120, 300] as const;
@@ -34,8 +49,11 @@ export function SettingsModal({
   isOpen,
   initialSection,
   settings,
+  accounts,
   onClose,
   onSaved,
+  onSettingsUpdated,
+  onDataImported,
 }: SettingsModalProps) {
   const [section, setSection] = useState<SettingsSection>(initialSection);
 
@@ -61,6 +79,30 @@ export function SettingsModal({
   );
   const [autoCopyOtp, setAutoCopyOtp] = useState(settings.autoCopyOtp);
 
+  // Push Relay fields
+  const [pushRelayEnabled, setPushRelayEnabled] = useState(
+    settings.pushRelayEnabled
+  );
+  const [pushRelayMode, setPushRelayMode] = useState<PushRelayMode>(
+    settings.pushRelayMode
+  );
+  const [pushRelayUrl, setPushRelayUrl] = useState(
+    settings.pushRelayUrl ?? ""
+  );
+  const [pushRelayToken, setPushRelayToken] = useState("");
+  const [clearPushRelayToken, setClearPushRelayToken] = useState(false);
+  const [pushDeviceToken, setPushDeviceToken] = useState(
+    settings.pushDeviceToken ?? ""
+  );
+  const [pushE2eeEnabled, setPushE2eeEnabled] = useState(
+    settings.pushE2eeEnabled
+  );
+  const [testingPush, setTestingPush] = useState(false);
+  const [pushTestFeedback, setPushTestFeedback] = useState<{
+    ok: boolean;
+    message: string;
+  } | null>(null);
+
   // Appearance & System fields
   const [theme, setTheme] = useState<ThemeMode>(settings.theme);
   const [notifyOnOtp, setNotifyOnOtp] = useState(settings.notifyOnOtp);
@@ -77,75 +119,114 @@ export function SettingsModal({
 
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const wasOpenRef = useRef(false);
 
-  useEffect(() => {
-    if (!isOpen) return;
-    setSection(initialSection);
-    setProxyEnabled(settings.proxyEnabled);
-    setProxyProtocol(settings.proxyProtocol);
-    setProxyHost(settings.proxyHost);
-    setProxyPort(String(settings.proxyPort));
-    setProxyUsername(settings.proxyUsername ?? "");
+  const syncDraftFromSettings = (next: AppSettingsView) => {
+    setProxyEnabled(next.proxyEnabled);
+    setProxyProtocol(next.proxyProtocol);
+    setProxyHost(next.proxyHost);
+    setProxyPort(String(next.proxyPort));
+    setProxyUsername(next.proxyUsername ?? "");
     setProxyPassword("");
     setClearProxyPassword(false);
-    setPollIntervalSec(String(settings.pollIntervalSec));
-    setMaxMessages(String(settings.maxMessagesPerAccount));
-    setAutoCopyOtp(settings.autoCopyOtp);
-    setTheme(settings.theme);
-    setNotifyOnOtp(settings.notifyOnOtp);
-    setCloseToTray(settings.closeToTray);
-    setLaunchOnStartup(settings.launchOnStartup);
-    setStartMinimized(settings.startMinimized);
-    setOutlookDefaultClientId(settings.outlookDefaultClientId ?? "");
-    setError(null);
+    setPollIntervalSec(String(next.pollIntervalSec));
+    setMaxMessages(String(next.maxMessagesPerAccount));
+    setAutoCopyOtp(next.autoCopyOtp);
+    setPushRelayEnabled(next.pushRelayEnabled);
+    setPushRelayMode(next.pushRelayMode);
+    setPushRelayUrl(next.pushRelayUrl ?? "");
+    setPushRelayToken("");
+    setClearPushRelayToken(false);
+    setPushDeviceToken(next.pushDeviceToken ?? "");
+    setPushE2eeEnabled(next.pushE2eeEnabled);
+    setTheme(next.theme);
+    setNotifyOnOtp(next.notifyOnOtp);
+    setCloseToTray(next.closeToTray);
+    setLaunchOnStartup(next.launchOnStartup);
+    setStartMinimized(next.startMinimized);
+    setOutlookDefaultClientId(next.outlookDefaultClientId ?? "");
+  };
+
+  useEffect(() => {
+    if (isOpen && !wasOpenRef.current) {
+      setSection(initialSection);
+      syncDraftFromSettings(settings);
+      setError(null);
+      setPushTestFeedback(null);
+    }
+    wasOpenRef.current = isOpen;
   }, [isOpen, initialSection, settings]);
 
   useEffect(() => {
     if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !saving) {
+      if (e.key === "Escape" && !saving && !testingPush) {
         onClose();
       }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isOpen, saving, onClose]);
+  }, [isOpen, saving, testingPush, onClose]);
 
   if (!isOpen) return null;
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError(null);
-
+  const buildUpdatePayload = ():
+    | { ok: true; payload: UpdateSettingsInput }
+    | { ok: false; section: SettingsSection; message: string } => {
     const parsedProxyPort = Number.parseInt(proxyPort, 10);
     if (
       !Number.isInteger(parsedProxyPort) ||
       parsedProxyPort < 1 ||
       parsedProxyPort > 65535
     ) {
-      setSection("proxy");
-      setError("代理端口必须为 1 ~ 65535 之间的整数。");
-      return;
+      return {
+        ok: false,
+        section: "proxy",
+        message: "代理端口必须为 1 ~ 65535 之间的整数。",
+      };
     }
 
     if (proxyEnabled && !proxyHost.trim()) {
-      setSection("proxy");
-      setError("开启代理时必须填写代理服务器地址。");
-      return;
+      return {
+        ok: false,
+        section: "proxy",
+        message: "开启代理时必须填写代理服务器地址。",
+      };
     }
 
     const parsedPoll = Number.parseInt(pollIntervalSec, 10);
     if (!Number.isInteger(parsedPoll) || parsedPoll < 15 || parsedPoll > 3600) {
-      setSection("sync");
-      setError("自动轮询间隔必须在 15 ~ 3600 秒之间。");
-      return;
+      return {
+        ok: false,
+        section: "sync",
+        message: "自动轮询间隔必须在 15 ~ 3600 秒之间。",
+      };
     }
 
     const parsedMax = Number.parseInt(maxMessages, 10);
     if (!Number.isInteger(parsedMax) || parsedMax < 10 || parsedMax > 200) {
-      setSection("sync");
-      setError("单邮箱最大缓存邮件数必须在 10 ~ 200 之间。");
-      return;
+      return {
+        ok: false,
+        section: "sync",
+        message: "单邮箱最大缓存邮件数必须在 10 ~ 200 之间。",
+      };
+    }
+
+    if (pushRelayEnabled) {
+      if (pushRelayMode === "disabled") {
+        return {
+          ok: false,
+          section: "push",
+          message: "启用协同推送时请选择一个推送通道模式。",
+        };
+      }
+      if (!pushRelayUrl.trim()) {
+        return {
+          ok: false,
+          section: "push",
+          message: "启用协同推送时请填写中继或 ntfy HTTPS 地址。",
+        };
+      }
     }
 
     const nextProxyPassword = clearProxyPassword
@@ -154,9 +235,15 @@ export function SettingsModal({
         ? proxyPassword
         : null;
 
-    setSaving(true);
-    try {
-      const updated = await updateSettings({
+    const nextPushRelayToken = clearPushRelayToken
+      ? ""
+      : pushRelayToken.length > 0
+        ? pushRelayToken
+        : null;
+
+    return {
+      ok: true,
+      payload: {
         proxyEnabled,
         proxyProtocol,
         proxyHost: proxyHost.trim() || "127.0.0.1",
@@ -172,7 +259,30 @@ export function SettingsModal({
         launchOnStartup,
         startMinimized,
         outlookDefaultClientId: outlookDefaultClientId.trim(),
-      });
+        pushRelayEnabled,
+        pushRelayMode,
+        pushRelayUrl: pushRelayUrl.trim(),
+        pushRelayToken: nextPushRelayToken,
+        pushDeviceToken: pushDeviceToken.trim(),
+        pushE2eeEnabled,
+      },
+    };
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+
+    const built = buildUpdatePayload();
+    if (!built.ok) {
+      setSection(built.section);
+      setError(built.message);
+      return;
+    }
+
+    setSaving(true);
+    try {
+      const updated = await updateSettings(built.payload);
       onSaved(updated);
     } catch (err) {
       setError(formatError(err));
@@ -181,16 +291,99 @@ export function SettingsModal({
     }
   };
 
+  const handleSaveAndTestPush = async () => {
+    setError(null);
+    setPushTestFeedback(null);
+
+    if (!pushRelayEnabled) {
+      setPushTestFeedback({
+        ok: false,
+        message: "请先开启「启用桌面端协同推送」，再发送测试推送。",
+      });
+      return;
+    }
+    if (pushRelayMode === "disabled") {
+      setPushTestFeedback({
+        ok: false,
+        message: "请先选择推送通道模式（FCM 中继 / ntfy / 自定义 Webhook）。",
+      });
+      return;
+    }
+    if (!pushRelayUrl.trim()) {
+      setPushTestFeedback({
+        ok: false,
+        message: "请先填写 HTTPS 中继地址或 ntfy Topic 地址。",
+      });
+      return;
+    }
+
+    const built = buildUpdatePayload();
+    if (!built.ok) {
+      setPushTestFeedback({ ok: false, message: built.message });
+      return;
+    }
+
+    setTestingPush(true);
+    try {
+      const updated = await updateSettings(built.payload);
+      setProxyPassword("");
+      setClearProxyPassword(false);
+      setPushRelayToken("");
+      setClearPushRelayToken(false);
+      onSettingsUpdated?.(updated);
+
+      await testPushRelay();
+      try {
+        const refreshed = await getSettings();
+        onSettingsUpdated?.(refreshed);
+      } catch {
+        // Keep previously returned updated settings
+      }
+      setPushTestFeedback({
+        ok: true,
+        message:
+          "配置已保存，加密测试推送（验证码 000000）已成功发出，请检查手机端通知。",
+      });
+    } catch (err) {
+      setPushTestFeedback({
+        ok: false,
+        message: `测试推送失败：${formatError(err)}`,
+      });
+    } finally {
+      setTestingPush(false);
+    }
+  };
+
+  const handleKeyChanged = async () => {
+    try {
+      const refreshed = await getSettings();
+      onSettingsUpdated?.(refreshed);
+    } catch {
+      // Non-fatal
+    }
+  };
+
+  const handleDataImported = async () => {
+    await onDataImported();
+    try {
+      const refreshed = await getSettings();
+      syncDraftFromSettings(refreshed);
+      onSettingsUpdated?.(refreshed);
+    } catch {
+      // Non-fatal
+    }
+  };
+
   return (
     <div
       className="fixed inset-0 z-40 flex items-center justify-center bg-zinc-950/45 p-4 backdrop-blur-[2px]"
       onMouseDown={(e) => {
-        if (e.target === e.currentTarget && !saving) {
+        if (e.target === e.currentTarget && !saving && !testingPush) {
           onClose();
         }
       }}
     >
-      <div className="flex max-h-[88vh] w-full max-w-[540px] flex-col overflow-hidden rounded-2xl border border-zinc-200/90 bg-white shadow-2xl dark:border-zinc-800 dark:bg-zinc-900">
+      <div className="flex max-h-[88vh] w-full max-w-[660px] flex-col overflow-hidden rounded-2xl border border-zinc-200/90 bg-white shadow-2xl dark:border-zinc-800 dark:bg-zinc-900">
         {/* Header */}
         <div className="flex shrink-0 items-center justify-between border-b border-zinc-200/80 px-5 py-4 dark:border-zinc-800">
           <div>
@@ -198,13 +391,13 @@ export function SettingsModal({
               偏好设置
             </h2>
             <p className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">
-              配置全局网络代理、后台轮询策略与桌面外观
+              配置全局代理、收信策略、协同推送、多端加密同步与桌面外观
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            disabled={saving}
+            disabled={saving || testingPush}
             className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-zinc-700 disabled:opacity-40 dark:hover:bg-zinc-800 dark:hover:text-zinc-200"
           >
             <X className="h-4 w-4" />
@@ -212,11 +405,13 @@ export function SettingsModal({
         </div>
 
         {/* Section Tabs */}
-        <div className="flex shrink-0 gap-1 border-b border-zinc-200/75 bg-zinc-50/70 px-5 py-2 dark:border-zinc-800 dark:bg-zinc-950/50">
+        <div className="flex shrink-0 gap-1 overflow-x-auto border-b border-zinc-200/75 bg-zinc-50/70 px-5 py-2 dark:border-zinc-800 dark:bg-zinc-950/50">
           {(
             [
               { id: "proxy", label: "网络代理", Icon: Globe },
               { id: "sync", label: "收信与缓存", Icon: RefreshCw },
+              { id: "push", label: "协同推送", Icon: BellRing },
+              { id: "transfer", label: "多端同步", Icon: QrCode },
               { id: "appearance", label: "外观与桌面行为", Icon: Palette },
             ] as const
           ).map(({ id, label, Icon }) => {
@@ -226,7 +421,7 @@ export function SettingsModal({
                 key={id}
                 type="button"
                 onClick={() => setSection(id)}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
+                className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
                   active
                     ? "bg-white text-zinc-950 shadow-2xs ring-1 ring-zinc-200/80 dark:bg-zinc-800 dark:text-zinc-50 dark:ring-zinc-700"
                     : "text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100"
@@ -523,6 +718,38 @@ export function SettingsModal({
             </div>
           )}
 
+          {section === "push" && (
+            <PushRelayPanel
+              settings={settings}
+              pushRelayEnabled={pushRelayEnabled}
+              setPushRelayEnabled={setPushRelayEnabled}
+              pushRelayMode={pushRelayMode}
+              setPushRelayMode={setPushRelayMode}
+              pushRelayUrl={pushRelayUrl}
+              setPushRelayUrl={setPushRelayUrl}
+              pushRelayToken={pushRelayToken}
+              setPushRelayToken={setPushRelayToken}
+              clearPushRelayToken={clearPushRelayToken}
+              setClearPushRelayToken={setClearPushRelayToken}
+              pushDeviceToken={pushDeviceToken}
+              setPushDeviceToken={setPushDeviceToken}
+              pushE2eeEnabled={pushE2eeEnabled}
+              setPushE2eeEnabled={setPushE2eeEnabled}
+              testingPush={testingPush}
+              testFeedback={pushTestFeedback}
+              onSaveAndTest={handleSaveAndTestPush}
+              onKeyChanged={handleKeyChanged}
+              onOpenTransferTab={() => setSection("transfer")}
+            />
+          )}
+
+          {section === "transfer" && (
+            <TransferPanel
+              accounts={accounts}
+              onDataImported={handleDataImported}
+            />
+          )}
+
           {section === "appearance" && (
             <div className="space-y-4">
               {/* Theme Mode */}
@@ -706,23 +933,35 @@ export function SettingsModal({
 
         {/* Footer */}
         <div className="flex shrink-0 items-center justify-end gap-2 border-t border-zinc-200/80 bg-zinc-50/70 px-5 py-3.5 dark:border-zinc-800 dark:bg-zinc-950/60">
-          <button
-            type="button"
-            onClick={onClose}
-            disabled={saving}
-            className="inline-flex h-8.5 items-center rounded-lg px-3 text-xs font-medium text-zinc-600 transition-colors hover:bg-zinc-200/60 hover:text-zinc-900 disabled:opacity-50 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
-          >
-            取消
-          </button>
-          <button
-            type="submit"
-            form="settings-modal-form"
-            disabled={saving}
-            className="inline-flex h-8.5 items-center gap-1.5 rounded-lg bg-zinc-900 px-4 text-xs font-medium text-white shadow-2xs transition-colors hover:bg-zinc-800 disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200"
-          >
-            {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-            <span>保存设置</span>
-          </button>
+          {section === "transfer" ? (
+            <button
+              type="button"
+              onClick={onClose}
+              className="inline-flex h-8.5 items-center rounded-lg bg-zinc-900 px-4 text-xs font-medium text-white shadow-2xs transition-colors hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200"
+            >
+              关闭
+            </button>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={onClose}
+                disabled={saving || testingPush}
+                className="inline-flex h-8.5 items-center rounded-lg px-3 text-xs font-medium text-zinc-600 transition-colors hover:bg-zinc-200/60 hover:text-zinc-900 disabled:opacity-50 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+              >
+                取消
+              </button>
+              <button
+                type="submit"
+                form="settings-modal-form"
+                disabled={saving || testingPush}
+                className="inline-flex h-8.5 items-center gap-1.5 rounded-lg bg-zinc-900 px-4 text-xs font-medium text-white shadow-2xs transition-colors hover:bg-zinc-800 disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200"
+              >
+                {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                <span>保存设置</span>
+              </button>
+            </>
+          )}
         </div>
       </div>
     </div>
