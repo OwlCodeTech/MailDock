@@ -115,6 +115,15 @@ pub fn mark_message_read(
 }
 
 #[tauri::command]
+pub fn mark_message_starred(
+    state: State<'_, AppState>,
+    message_id: String,
+    is_starred: bool,
+) -> AppResult<()> {
+    state.db.mark_message_starred(&message_id, is_starred)
+}
+
+#[tauri::command]
 pub fn mark_all_read(
     state: State<'_, AppState>,
     account_id: Option<String>,

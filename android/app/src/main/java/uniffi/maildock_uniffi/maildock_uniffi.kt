@@ -798,6 +798,8 @@ internal open class UniffiVTableCallbackInterfaceForeignSecretVault(
 
 
 
+
+
 // A JNA Library to expose the extern-C FFI definitions.
 // This is an implementation detail which will be called internally by the public API.
 
@@ -855,6 +857,8 @@ internal interface UniffiLib : Library {
     fun uniffi_maildock_uniffi_fn_method_maildockcore_mark_all_read(`ptr`: Pointer,`accountId`: RustBuffer.ByValue,`providers`: RustBuffer.ByValue,`folder`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
     fun uniffi_maildock_uniffi_fn_method_maildockcore_mark_message_read(`ptr`: Pointer,`messageId`: RustBuffer.ByValue,`isRead`: Byte,uniffi_out_err: UniffiRustCallStatus,
+    ): Unit
+    fun uniffi_maildock_uniffi_fn_method_maildockcore_mark_message_starred(`ptr`: Pointer,`messageId`: RustBuffer.ByValue,`isStarred`: Byte,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
     fun uniffi_maildock_uniffi_fn_method_maildockcore_next_jittered_poll_delay_ms(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus,
     ): Long
@@ -1024,6 +1028,8 @@ internal interface UniffiLib : Library {
     ): Short
     fun uniffi_maildock_uniffi_checksum_method_maildockcore_mark_message_read(
     ): Short
+    fun uniffi_maildock_uniffi_checksum_method_maildockcore_mark_message_starred(
+    ): Short
     fun uniffi_maildock_uniffi_checksum_method_maildockcore_next_jittered_poll_delay_ms(
     ): Short
     fun uniffi_maildock_uniffi_checksum_method_maildockcore_open_and_dedup_push_message(
@@ -1115,6 +1121,9 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_maildock_uniffi_checksum_method_maildockcore_mark_message_read() != 63115.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_maildock_uniffi_checksum_method_maildockcore_mark_message_starred() != 63166.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_maildock_uniffi_checksum_method_maildockcore_next_jittered_poll_delay_ms() != 40695.toShort()) {
@@ -1619,6 +1628,8 @@ public interface MailDockCoreInterface {
 
     fun `markMessageRead`(`messageId`: kotlin.String, `isRead`: kotlin.Boolean)
 
+    fun `markMessageStarred`(`messageId`: kotlin.String, `isStarred`: kotlin.Boolean)
+
     fun `nextJitteredPollDelayMs`(): kotlin.ULong
 
     fun `openAndDedupPushMessage`(`rawJson`: kotlin.String): FfiPushOtpPayload?
@@ -1935,6 +1946,18 @@ open class MailDockCore: Disposable, AutoCloseable, MailDockCoreInterface {
     uniffiRustCallWithError(FfiException) { _status ->
     UniffiLib.INSTANCE.uniffi_maildock_uniffi_fn_method_maildockcore_mark_message_read(
         it, FfiConverterString.lower(`messageId`),FfiConverterBoolean.lower(`isRead`),_status)
+}
+    }
+
+
+
+
+    @Throws(FfiException::class)override fun `markMessageStarred`(`messageId`: kotlin.String, `isStarred`: kotlin.Boolean)
+        =
+    callWithPointer {
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.INSTANCE.uniffi_maildock_uniffi_fn_method_maildockcore_mark_message_starred(
+        it, FfiConverterString.lower(`messageId`),FfiConverterBoolean.lower(`isStarred`),_status)
 }
     }
 
@@ -2497,7 +2520,11 @@ data class FfiFolderCounts (
     var `junk`: kotlin.UInt,
     var `junkUnread`: kotlin.UInt,
     var `sent`: kotlin.UInt,
-    var `drafts`: kotlin.UInt
+    var `drafts`: kotlin.UInt,
+    var `trash`: kotlin.UInt,
+    var `trashUnread`: kotlin.UInt,
+    var `allUnread`: kotlin.UInt,
+    var `starred`: kotlin.UInt
 ) {
 
     companion object
@@ -2515,6 +2542,10 @@ public object FfiConverterTypeFfiFolderCounts: FfiConverterRustBuffer<FfiFolderC
             FfiConverterUInt.read(buf),
             FfiConverterUInt.read(buf),
             FfiConverterUInt.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterUInt.read(buf),
         )
     }
 
@@ -2524,7 +2555,11 @@ public object FfiConverterTypeFfiFolderCounts: FfiConverterRustBuffer<FfiFolderC
             FfiConverterUInt.allocationSize(value.`junk`) +
             FfiConverterUInt.allocationSize(value.`junkUnread`) +
             FfiConverterUInt.allocationSize(value.`sent`) +
-            FfiConverterUInt.allocationSize(value.`drafts`)
+            FfiConverterUInt.allocationSize(value.`drafts`) +
+            FfiConverterUInt.allocationSize(value.`trash`) +
+            FfiConverterUInt.allocationSize(value.`trashUnread`) +
+            FfiConverterUInt.allocationSize(value.`allUnread`) +
+            FfiConverterUInt.allocationSize(value.`starred`)
     )
 
     override fun write(value: FfiFolderCounts, buf: ByteBuffer) {
@@ -2534,6 +2569,10 @@ public object FfiConverterTypeFfiFolderCounts: FfiConverterRustBuffer<FfiFolderC
             FfiConverterUInt.write(value.`junkUnread`, buf)
             FfiConverterUInt.write(value.`sent`, buf)
             FfiConverterUInt.write(value.`drafts`, buf)
+            FfiConverterUInt.write(value.`trash`, buf)
+            FfiConverterUInt.write(value.`trashUnread`, buf)
+            FfiConverterUInt.write(value.`allUnread`, buf)
+            FfiConverterUInt.write(value.`starred`, buf)
     }
 }
 
@@ -2650,6 +2689,8 @@ data class FfiMessageFilter (
     var `category`: FfiMailCategory?,
     var `search`: kotlin.String?,
     var `otpOnly`: kotlin.Boolean?,
+    var `unreadOnly`: kotlin.Boolean?,
+    var `starredOnly`: kotlin.Boolean?,
     var `limit`: kotlin.UInt?,
     var `offset`: kotlin.UInt?
 ) {
@@ -2669,6 +2710,8 @@ public object FfiConverterTypeFfiMessageFilter: FfiConverterRustBuffer<FfiMessag
             FfiConverterOptionalTypeFfiMailCategory.read(buf),
             FfiConverterOptionalString.read(buf),
             FfiConverterOptionalBoolean.read(buf),
+            FfiConverterOptionalBoolean.read(buf),
+            FfiConverterOptionalBoolean.read(buf),
             FfiConverterOptionalUInt.read(buf),
             FfiConverterOptionalUInt.read(buf),
         )
@@ -2681,6 +2724,8 @@ public object FfiConverterTypeFfiMessageFilter: FfiConverterRustBuffer<FfiMessag
             FfiConverterOptionalTypeFfiMailCategory.allocationSize(value.`category`) +
             FfiConverterOptionalString.allocationSize(value.`search`) +
             FfiConverterOptionalBoolean.allocationSize(value.`otpOnly`) +
+            FfiConverterOptionalBoolean.allocationSize(value.`unreadOnly`) +
+            FfiConverterOptionalBoolean.allocationSize(value.`starredOnly`) +
             FfiConverterOptionalUInt.allocationSize(value.`limit`) +
             FfiConverterOptionalUInt.allocationSize(value.`offset`)
     )
@@ -2692,6 +2737,8 @@ public object FfiConverterTypeFfiMessageFilter: FfiConverterRustBuffer<FfiMessag
             FfiConverterOptionalTypeFfiMailCategory.write(value.`category`, buf)
             FfiConverterOptionalString.write(value.`search`, buf)
             FfiConverterOptionalBoolean.write(value.`otpOnly`, buf)
+            FfiConverterOptionalBoolean.write(value.`unreadOnly`, buf)
+            FfiConverterOptionalBoolean.write(value.`starredOnly`, buf)
             FfiConverterOptionalUInt.write(value.`limit`, buf)
             FfiConverterOptionalUInt.write(value.`offset`, buf)
     }
@@ -2718,6 +2765,7 @@ data class FfiMessageSummary (
     var `otpCode`: kotlin.String?,
     var `otpConfidence`: kotlin.UByte,
     var `isReadLocal`: kotlin.Boolean,
+    var `isStarred`: kotlin.Boolean,
     var `hasHtml`: kotlin.Boolean,
     var `fetchedAt`: kotlin.Long
 ) {
@@ -2750,6 +2798,7 @@ public object FfiConverterTypeFfiMessageSummary: FfiConverterRustBuffer<FfiMessa
             FfiConverterUByte.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
             FfiConverterLong.read(buf),
         )
     }
@@ -2773,6 +2822,7 @@ public object FfiConverterTypeFfiMessageSummary: FfiConverterRustBuffer<FfiMessa
             FfiConverterOptionalString.allocationSize(value.`otpCode`) +
             FfiConverterUByte.allocationSize(value.`otpConfidence`) +
             FfiConverterBoolean.allocationSize(value.`isReadLocal`) +
+            FfiConverterBoolean.allocationSize(value.`isStarred`) +
             FfiConverterBoolean.allocationSize(value.`hasHtml`) +
             FfiConverterLong.allocationSize(value.`fetchedAt`)
     )
@@ -2796,6 +2846,7 @@ public object FfiConverterTypeFfiMessageSummary: FfiConverterRustBuffer<FfiMessa
             FfiConverterOptionalString.write(value.`otpCode`, buf)
             FfiConverterUByte.write(value.`otpConfidence`, buf)
             FfiConverterBoolean.write(value.`isReadLocal`, buf)
+            FfiConverterBoolean.write(value.`isStarred`, buf)
             FfiConverterBoolean.write(value.`hasHtml`, buf)
             FfiConverterLong.write(value.`fetchedAt`, buf)
     }
@@ -3535,7 +3586,8 @@ enum class FfiFolderKind {
     INBOX,
     JUNK,
     SENT,
-    DRAFTS;
+    DRAFTS,
+    TRASH;
     companion object
 }
 

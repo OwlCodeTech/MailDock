@@ -81,6 +81,7 @@ pub fn run() {
             commands::list_messages,
             commands::get_message_detail,
             commands::mark_message_read,
+            commands::mark_message_starred,
             commands::mark_all_read,
             commands::sync_folder_now,
             commands::sync_provider_group_now,

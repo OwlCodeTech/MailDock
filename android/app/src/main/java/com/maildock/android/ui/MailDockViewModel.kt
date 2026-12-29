@@ -208,6 +208,8 @@ class MailDockViewModel(application: Application) : AndroidViewModel(application
                     category = state.category,
                     search = state.searchQuery.trim().takeIf { it.isNotEmpty() },
                     otpOnly = null,
+                    unreadOnly = null,
+                    starredOnly = null,
                     limit = MailDockRepository.PAGE_SIZE.toUInt(),
                     offset = offset.toUInt(),
                 )
@@ -253,6 +255,8 @@ class MailDockViewModel(application: Application) : AndroidViewModel(application
                     category = null,
                     search = null,
                     otpOnly = true,
+                    unreadOnly = null,
+                    starredOnly = null,
                     limit = MailDockRepository.PAGE_SIZE.toUInt(),
                     offset = offset.toUInt(),
                 )

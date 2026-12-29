@@ -214,6 +214,19 @@ fn matches_name(folder: FolderKind, name: &str) -> bool {
             "已发送",
         ],
         FolderKind::Drafts => &["drafts", "draft", "[gmail]/drafts", "&g0l6P3ux-", "草稿箱"],
+        FolderKind::Trash => &[
+            "trash",
+            "deleted",
+            "deleted items",
+            "deleted messages",
+            "[gmail]/trash",
+            "[gmail]/bin",
+            "bin",
+            "&XfJSIJZk-",
+            "已删除",
+            "已删除邮件",
+            "废纸篓",
+        ],
     };
     aliases.iter().any(|alias| name.eq_ignore_ascii_case(alias))
 }
@@ -223,9 +236,12 @@ fn matches_attribute(folder: FolderKind, attr: &NameAttribute<'_>) -> bool {
         NameAttribute::Junk => folder == FolderKind::Junk,
         NameAttribute::Sent => folder == FolderKind::Sent,
         NameAttribute::Drafts => folder == FolderKind::Drafts,
-        NameAttribute::Extension(value) => value
-            .trim_start_matches('\\')
-            .eq_ignore_ascii_case(folder.as_str()),
+        NameAttribute::Trash => folder == FolderKind::Trash,
+        NameAttribute::Extension(value) => {
+            let norm = value.trim_start_matches('\\');
+            norm.eq_ignore_ascii_case(folder.as_str())
+                || (folder == FolderKind::Trash && norm.eq_ignore_ascii_case("deleted"))
+        }
         _ => false,
     }
 }
@@ -639,6 +655,7 @@ mod tests {
             (FolderKind::Junk, "\\Junk", "[Gmail]/Spam"),
             (FolderKind::Sent, "\\Sent", "Sent Items"),
             (FolderKind::Drafts, "\\Drafts", "Draft"),
+            (FolderKind::Trash, "\\Trash", "[Gmail]/Trash"),
         ] {
             let list =
                 format!("* LIST () \"/\" \"{alias}\"\r\n* LIST ({attr}) \"/\" \"Localized\"\r\n");
@@ -668,22 +685,82 @@ mod tests {
         for (folder, names) in [
             (
                 FolderKind::Junk,
-                ["[Gmail]/Spam", "&V4NXPpCuTvY-", "垃圾邮件"],
+                ["[Gmail]/Spam", "&V4NXPpCuTvY-", "垃圾邮件"].as_slice(),
             ),
             (
                 FolderKind::Sent,
-                ["[Gmail]/Sent Mail", "&XfJT0ZAB-", "已发送"],
+                ["[Gmail]/Sent Mail", "&XfJT0ZAB-", "已发送"].as_slice(),
             ),
             (
                 FolderKind::Drafts,
-                ["[Gmail]/Drafts", "&g0l6P3ux-", "草稿箱"],
+                ["[Gmail]/Drafts", "&g0l6P3ux-", "草稿箱"].as_slice(),
+            ),
+            (
+                FolderKind::Trash,
+                [
+                    "Trash",
+                    "Deleted",
+                    "Deleted Items",
+                    "Deleted Messages",
+                    "[Gmail]/Trash",
+                    "[Gmail]/Bin",
+                    "Bin",
+                    "&XfJSIJZk-",
+                    "已删除",
+                    "已删除邮件",
+                    "废纸篓",
+                ]
+                .as_slice(),
             ),
         ] {
             for name in names {
-                assert!(matches_name(folder, name));
+                assert!(matches_name(folder, name), "{folder:?} should match {name}");
             }
             assert!(!matches_name(folder, "INBOX"));
         }
+    }
+
+    #[tokio::test]
+    async fn trash_discovery_aliases_and_missing_silent_empty() {
+        for (list_line, expected_mailbox) in [
+            ("* LIST (\\Trash) \"/\" \"ServerBin\"\r\n", "ServerBin"),
+            ("* LIST () \"/\" \"&XfJSIJZk-\"\r\n", "&XfJSIJZk-"),
+            ("* LIST () \"/\" \"[Gmail]/Trash\"\r\n", "[Gmail]/Trash"),
+            ("* LIST () \"/\" \"已删除邮件\"\r\n", "已删除邮件"),
+        ] {
+            let examine_cmd: &'static str =
+                Box::leak(format!("EXAMINE \"{expected_mailbox}\"").into_boxed_str());
+            let result = mock_folder(
+                FolderKind::Trash,
+                None,
+                None,
+                vec![
+                    ("LIST \"\" *", list_line.into()),
+                    (examine_cmd, "* 1 EXISTS\r\n* OK [UIDVALIDITY 7] valid\r\n".into()),
+                    ("FETCH 1:1 (UID INTERNALDATE BODY.PEEK[])", body(11)),
+                ],
+            )
+            .await;
+            assert_eq!(result.resolved_mailbox.as_deref(), Some(expected_mailbox));
+            assert_eq!(result.messages.len(), 1);
+            assert_eq!(result.messages[0].folder, FolderKind::Trash);
+            assert_eq!(result.messages[0].id, "acct:trash:7:11");
+        }
+
+        // Missing Trash folder on server returns silent empty result with no error.
+        let missing = mock_folder(
+            FolderKind::Trash,
+            None,
+            None,
+            vec![(
+                "LIST \"\" *",
+                "* LIST (\\Noselect \\Trash) \"/\" \"Trash\"\r\n* LIST () \"/\" \"INBOX\"\r\n"
+                    .into(),
+            )],
+        )
+        .await;
+        assert!(missing.resolved_mailbox.is_none());
+        assert!(missing.messages.is_empty());
     }
 
     #[tokio::test]

@@ -20,7 +20,7 @@ macro_rules! ffi_enum {
     }
 }
 
-ffi_enum!(FfiFolderKind, FolderKind, Inbox, Junk, Sent, Drafts);
+ffi_enum!(FfiFolderKind, FolderKind, Inbox, Junk, Sent, Drafts, Trash);
 ffi_enum!(
     FfiMailCategory,
     MailCategory,
@@ -160,6 +160,8 @@ pub struct FfiMessageFilter {
     pub category: Option<FfiMailCategory>,
     pub search: Option<String>,
     pub otp_only: Option<bool>,
+    pub unread_only: Option<bool>,
+    pub starred_only: Option<bool>,
     pub limit: Option<u32>,
     pub offset: Option<u32>,
 }
@@ -174,6 +176,8 @@ impl From<FfiMessageFilter> for MessageFilter {
             category: value.category.map(Into::into),
             search: value.search,
             otp_only: value.otp_only,
+            unread_only: value.unread_only,
+            starred_only: value.starred_only,
             limit: value.limit,
             offset: value.offset,
         }
@@ -392,6 +396,7 @@ pub struct FfiMessageSummary {
     pub otp_code: Option<String>,
     pub otp_confidence: u8,
     pub is_read_local: bool,
+    pub is_starred: bool,
     pub has_html: bool,
     pub fetched_at: i64,
 }
@@ -416,6 +421,7 @@ impl From<MessageSummary> for FfiMessageSummary {
             otp_code: value.otp_code,
             otp_confidence: value.otp_confidence,
             is_read_local: value.is_read_local,
+            is_starred: value.is_starred,
             has_html: value.has_html,
             fetched_at: value.fetched_at,
         }
@@ -474,6 +480,10 @@ pub struct FfiFolderCounts {
     pub junk_unread: u32,
     pub sent: u32,
     pub drafts: u32,
+    pub trash: u32,
+    pub trash_unread: u32,
+    pub all_unread: u32,
+    pub starred: u32,
 }
 impl From<FolderCounts> for FfiFolderCounts {
     fn from(value: FolderCounts) -> Self {
@@ -484,6 +494,10 @@ impl From<FolderCounts> for FfiFolderCounts {
             junk_unread: value.junk_unread,
             sent: value.sent,
             drafts: value.drafts,
+            trash: value.trash,
+            trash_unread: value.trash_unread,
+            all_unread: value.all_unread,
+            starred: value.starred,
         }
     }
 }

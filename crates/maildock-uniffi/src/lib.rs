@@ -204,6 +204,16 @@ impl MailDockCore {
     pub fn mark_message_read(&self, message_id: String, is_read: bool) -> Result<(), FfiError> {
         Ok(self.service.db.mark_message_read(&message_id, is_read)?)
     }
+    pub fn mark_message_starred(
+        &self,
+        message_id: String,
+        is_starred: bool,
+    ) -> Result<(), FfiError> {
+        Ok(self
+            .service
+            .db
+            .mark_message_starred(&message_id, is_starred)?)
+    }
     pub fn mark_all_read(
         &self,
         account_id: Option<String>,
@@ -362,6 +372,31 @@ mod tests {
             .is_none());
         assert!(core.try_mark_notified("a".into(), "mid:test".into())?);
         assert!(!core.try_mark_notified("a".into(), "mid:test".into())?);
+        let counts = core.get_folder_counts(None, None)?;
+        assert_eq!(
+            (
+                counts.trash,
+                counts.trash_unread,
+                counts.all_unread,
+                counts.starred
+            ),
+            (0, 0, 0, 0)
+        );
+        assert!(core
+            .list_messages(FfiMessageFilter {
+                account_id: None,
+                providers: None,
+                folder: Some(FfiFolderKind::Trash),
+                category: None,
+                search: None,
+                otp_only: None,
+                unread_only: Some(true),
+                starred_only: Some(true),
+                limit: None,
+                offset: None,
+            })?
+            .is_empty());
+        assert!(core.mark_message_starred("missing".into(), true).is_err());
         Ok(())
     }
 }

@@ -355,7 +355,7 @@ mod tests {
             assert!(!should_emit_otps(folder, true, false));
             assert!(!should_emit_otps(folder, false, true));
         }
-        for folder in [FolderKind::Sent, FolderKind::Drafts] {
+        for folder in [FolderKind::Sent, FolderKind::Drafts, FolderKind::Trash] {
             assert!(!should_emit_otps(folder, false, false));
         }
     }

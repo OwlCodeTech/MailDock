@@ -83,6 +83,7 @@ const MESSAGE_COLUMNS: &str = "(
  fetched_at INTEGER NOT NULL, is_read_local INTEGER NOT NULL DEFAULT 0,
  folder TEXT NOT NULL DEFAULT 'inbox', category TEXT NOT NULL DEFAULT 'general',
  has_action_link INTEGER NOT NULL DEFAULT 0,
+ is_starred INTEGER NOT NULL DEFAULT 0,
  UNIQUE(account_id,folder,uid_validity,uid)
 );";
 
@@ -90,7 +91,9 @@ const INDEXES: &str = "
 CREATE INDEX IF NOT EXISTS messages_date ON messages(date_ts DESC,id DESC);
 CREATE INDEX IF NOT EXISTS messages_account_folder_date ON messages(account_id,folder,date_ts DESC,id DESC);
 CREATE INDEX IF NOT EXISTS messages_folder_date ON messages(folder,date_ts DESC,id DESC);
-CREATE INDEX IF NOT EXISTS messages_otp ON messages(folder,date_ts DESC,id DESC) WHERE otp_code IS NOT NULL;";
+CREATE INDEX IF NOT EXISTS messages_otp ON messages(folder,date_ts DESC,id DESC) WHERE otp_code IS NOT NULL;
+CREATE INDEX IF NOT EXISTS messages_starred ON messages(date_ts DESC,id DESC) WHERE is_starred=1;
+CREATE INDEX IF NOT EXISTS messages_unread ON messages(date_ts DESC,id DESC) WHERE is_read_local=0;";
 
 fn migrate_messages(tx: &rusqlite::Transaction<'_>) -> rusqlite::Result<()> {
     tx.execute_batch(&format!(
@@ -113,6 +116,8 @@ fn migrate_messages(tx: &rusqlite::Transaction<'_>) -> rusqlite::Result<()> {
             FROM messages;
             DROP TABLE messages;
             ALTER TABLE messages_new RENAME TO messages;")?;
+    } else if !columns.iter().any(|name| name == "is_starred") {
+        tx.execute_batch("ALTER TABLE messages ADD COLUMN is_starred INTEGER NOT NULL DEFAULT 0;")?;
     }
     tx.execute_batch(INDEXES)
 }
@@ -506,7 +511,7 @@ impl Database {
         let tx = conn.transaction()?;
         let mut inserted = Vec::new();
         {
-            // Refresh the existing row in place, retaining its original id and local read flag.
+            // Refresh the existing row in place, retaining its original id, local read flag, and starred flag.
             let mut update = tx.prepare("UPDATE messages SET message_id=?4,subject=?5,from_name=?6,from_email=?7,
                 to_raw=?8,date_ts=?9,snippet=?10,text_body=?11,html_body=?12,otp_code=?13,otp_confidence=?14,
                 fetched_at=?15,category=?16,has_action_link=?17
@@ -558,7 +563,7 @@ impl Database {
     ) -> AppResult<usize> {
         Ok(self.lock()?.execute(
             "DELETE FROM messages WHERE id IN (SELECT id FROM messages
-            WHERE account_id=?1 AND folder=?2 ORDER BY date_ts DESC,id DESC LIMIT -1 OFFSET ?3)",
+            WHERE account_id=?1 AND folder=?2 AND is_starred=0 ORDER BY date_ts DESC,id DESC LIMIT -1 OFFSET ?3)",
             params![account_id, folder.as_str(), keep],
         )?)
     }
@@ -569,7 +574,7 @@ impl Database {
         folder: FolderKind,
     ) -> AppResult<usize> {
         Ok(self.lock()?.execute(
-            "DELETE FROM messages WHERE account_id=?1 AND folder=?2",
+            "DELETE FROM messages WHERE account_id=?1 AND folder=?2 AND is_starred=0",
             params![account_id, folder.as_str()],
         )?)
     }
@@ -595,10 +600,12 @@ impl Database {
                 )
             });
         let mut args = vec![
-            filter.folder.unwrap_or_default().as_str().to_owned().into(),
+            filter.folder.map(|f| f.as_str().to_owned()).into(),
             filter.otp_only.unwrap_or(false).into(),
             search.into(),
             filter.category.map(|c| c.as_str().to_owned()).into(),
+            filter.unread_only.unwrap_or(false).into(),
+            filter.starred_only.unwrap_or(false).into(),
         ];
         let scope = account_scope(
             filter.account_id.as_deref(),
@@ -609,11 +616,13 @@ impl Database {
         args.push(filter.offset.unwrap_or_default().into());
         let sql = format!(
             r"SELECT {SUMMARY} FROM messages m JOIN accounts a ON a.id=m.account_id
-            WHERE m.folder=?1 AND (NOT ?2 OR m.otp_code IS NOT NULL)
+            WHERE (?1 IS NULL OR m.folder=?1) AND (NOT ?2 OR m.otp_code IS NOT NULL)
             AND (?3 IS NULL OR m.subject LIKE ?3 ESCAPE '\' OR m.from_name LIKE ?3 ESCAPE '\'
             OR m.from_email LIKE ?3 ESCAPE '\' OR m.snippet LIKE ?3 ESCAPE '\'
             OR m.text_body LIKE ?3 ESCAPE '\' OR m.otp_code LIKE ?3 ESCAPE '\')
-            AND (?4 IS NULL OR m.category=?4) {scope}
+            AND (?4 IS NULL OR m.category=?4)
+            AND (NOT ?5 OR m.is_read_local=0)
+            AND (NOT ?6 OR m.is_starred=1) {scope}
             ORDER BY m.date_ts DESC,m.id DESC LIMIT ? OFFSET ?"
         );
         let conn = self.lock()?;
@@ -648,6 +657,13 @@ impl Database {
         )
     }
 
+    pub fn mark_message_starred(&self, id: &str, starred: bool) -> AppResult<()> {
+        self.modify(
+            "UPDATE messages SET is_starred=?2 WHERE id=?1",
+            params![id, starred],
+        )
+    }
+
     pub fn mark_all_read(&self, account_id: Option<&str>) -> AppResult<()> {
         self.mark_all_read_scoped(account_id, None, None)
     }
@@ -658,10 +674,10 @@ impl Database {
         providers: Option<&[ProviderKind]>,
         folder: Option<FolderKind>,
     ) -> AppResult<()> {
-        let mut args = vec![folder.unwrap_or_default().as_str().to_owned().into()];
+        let mut args = vec![folder.map(|f| f.as_str().to_owned()).into()];
         let scope = account_scope(account_id, providers, &mut args);
         self.lock()?.execute(
-            &format!("UPDATE messages SET is_read_local=1 WHERE folder=?1 AND account_id IN (SELECT a.id FROM accounts a WHERE 1 {scope})"),
+            &format!("UPDATE messages SET is_read_local=1 WHERE (?1 IS NULL OR folder=?1) AND account_id IN (SELECT a.id FROM accounts a WHERE 1 {scope})"),
             params_from_iter(args),
         )?;
         Ok(())
@@ -681,7 +697,11 @@ impl Database {
             count(*) FILTER (WHERE m.folder='junk'),
             count(*) FILTER (WHERE m.folder='junk' AND m.is_read_local=0),
             count(*) FILTER (WHERE m.folder='sent'),
-            count(*) FILTER (WHERE m.folder='drafts')
+            count(*) FILTER (WHERE m.folder='drafts'),
+            count(*) FILTER (WHERE m.folder='trash'),
+            count(*) FILTER (WHERE m.folder='trash' AND m.is_read_local=0),
+            count(*) FILTER (WHERE m.is_read_local=0),
+            count(*) FILTER (WHERE m.is_starred=1)
             FROM messages m JOIN accounts a ON a.id=m.account_id WHERE 1 {scope}"
         );
         Ok(self
@@ -694,6 +714,10 @@ impl Database {
                     junk_unread: row.get(3)?,
                     sent: row.get(4)?,
                     drafts: row.get(5)?,
+                    trash: row.get(6)?,
+                    trash_unread: row.get(7)?,
+                    all_unread: row.get(8)?,
+                    starred: row.get(9)?,
                 })
             })?)
     }
@@ -931,7 +955,7 @@ fn settings(conn: &Connection) -> AppResult<(AppSettingsView, Option<String>)> {
 }
 
 const SUMMARY:&str = "m.id,m.account_id,m.folder,m.category,m.has_action_link,a.label,a.color,a.email,a.provider,m.uid,m.subject,m.from_name,
-    m.from_email,m.date_ts,m.snippet,m.otp_code,m.otp_confidence,m.is_read_local,m.html_body IS NOT NULL AS has_html,m.fetched_at";
+    m.from_email,m.date_ts,m.snippet,m.otp_code,m.otp_confidence,m.is_read_local,m.is_starred,m.html_body IS NOT NULL AS has_html,m.fetched_at";
 
 fn summary(row: &Row<'_>) -> rusqlite::Result<MessageSummary> {
     Ok(MessageSummary {
@@ -953,6 +977,7 @@ fn summary(row: &Row<'_>) -> rusqlite::Result<MessageSummary> {
         otp_code: row.get("otp_code")?,
         otp_confidence: row.get("otp_confidence")?,
         is_read_local: row.get("is_read_local")?,
+        is_starred: row.get("is_starred")?,
         has_html: row.get("has_html")?,
         fetched_at: row.get("fetched_at")?,
     })
@@ -1023,9 +1048,16 @@ mod tests {
     fn migrates_v1_and_reopens_without_overwriting_cursors() -> AppResult<()> {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("mail.db");
+        let sealed = seal_json(
+            &MemoryVault,
+            &AccountSecret::Password {
+                password: "v1-app-password".into(),
+            },
+        )?;
         {
             let db = Database::open(&path, Arc::new(MemoryVault))?;
             let mut a = record("a");
+            a.secret_dpapi_b64 = sealed.clone();
             a.uid_validity = Some(8);
             a.last_uid = Some(42);
             a.last_sync_at = Some(99);
@@ -1048,6 +1080,9 @@ mod tests {
                     ('other','a',41,8,NULL,'Hi','n','e','to',9,'s',NULL,NULL,NULL,0,99,0);")?;
         }
         let db = Database::open(&path, Arc::new(MemoryVault))?;
+        let migrated_account = db.get_account("a")?.unwrap();
+        assert_eq!(migrated_account.secret_dpapi_b64, sealed);
+        assert!(migrated_account.notify_enabled);
         let state = db
             .get_account_folder_state("a", FolderKind::Inbox)?
             .unwrap();
@@ -1058,7 +1093,7 @@ mod tests {
         let old = db.get_message_detail("old")?.unwrap();
         assert_eq!(old.summary.folder, FolderKind::Inbox);
         assert_eq!(old.summary.category, MailCategory::Otp);
-        assert!(old.summary.is_read_local && !old.summary.has_action_link);
+        assert!(old.summary.is_read_local && !old.summary.is_starred && !old.summary.has_action_link);
         assert_eq!(old.summary.otp_code.as_deref(), Some("012345"));
         assert_eq!(old.text_body.as_deref(), Some("body"));
         assert_eq!(old.html_body.as_deref(), Some("<b>hi</b>"));
@@ -1082,7 +1117,15 @@ mod tests {
         db.update_account_sync_state("a", 8, 45, 111)?;
         drop(db);
         let db = Database::open(&path, Arc::new(MemoryVault))?;
-        assert_eq!(db.list_messages(&MessageFilter::default())?.len(), 2);
+        assert_eq!(
+            db.list_messages(&MessageFilter {
+                folder: Some(FolderKind::Inbox),
+                ..Default::default()
+            })?
+            .len(),
+            2
+        );
+        assert_eq!(db.list_messages(&MessageFilter::default())?.len(), 3);
         assert_eq!(
             db.get_account_folder_state("a", FolderKind::Inbox)?
                 .unwrap()
@@ -1126,6 +1169,7 @@ mod tests {
         }
         let mut filter = MessageFilter {
             providers: Some(group.to_vec()),
+            folder: Some(FolderKind::Inbox),
             ..Default::default()
         };
         let inbox = db.list_messages(&filter)?;
@@ -1460,6 +1504,203 @@ mod tests {
         account.notify_enabled = true;
         db.update_account(&account)?;
         assert_eq!(open_and_dedup_push_message(&db, &raw, 2)?, Some(otp));
+        Ok(())
+    }
+
+    #[test]
+    fn migrates_v2_without_is_starred_and_preserves_sealed_secrets() -> AppResult<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("mail_v2.db");
+        let sealed = seal_json(
+            &MemoryVault,
+            &AccountSecret::Password {
+                password: "app-password-v2".into(),
+            },
+        )?;
+        {
+            let db = Database::open(&path, Arc::new(MemoryVault))?;
+            let mut a = record("acct_v2");
+            a.secret_dpapi_b64 = sealed.clone();
+            db.insert_account(&a)?;
+            db.upsert_messages(&[message("acct_v2", 10)])?;
+            db.mark_message_read("acct_v210", true)?;
+            // Simulate a V2 database that already has folder/category/has_action_link but lacks is_starred.
+            db.lock()?.execute_batch(
+                "DROP INDEX IF EXISTS messages_starred;
+                DROP INDEX IF EXISTS messages_unread;
+                ALTER TABLE messages DROP COLUMN is_starred;",
+            )?;
+        }
+        let db = Database::open(&path, Arc::new(MemoryVault))?;
+        let acct = db.get_account("acct_v2")?.unwrap();
+        assert_eq!(acct.secret_dpapi_b64, sealed);
+        let detail = db.get_message_detail("acct_v210")?.unwrap();
+        assert!(detail.summary.is_read_local);
+        assert!(!detail.summary.is_starred);
+        db.mark_message_starred("acct_v210", true)?;
+        assert!(db.get_message_detail("acct_v210")?.unwrap().summary.is_starred);
+        Ok(())
+    }
+
+    #[test]
+    fn starred_prune_protection_and_upsert_preservation() -> AppResult<()> {
+        let db = database()?;
+        let msgs: Vec<_> = (1..=5).map(|uid| message("a", uid)).collect();
+        assert_eq!(db.upsert_messages(&msgs)?.len(), 5);
+
+        // Star the oldest two messages (uid 1 and 2) and mark uid 1 as read.
+        db.mark_message_starred("a1", true)?;
+        db.mark_message_starred("a2", true)?;
+        db.mark_message_read("a1", true)?;
+
+        // Prune Inbox keeping 2 unstarred messages: uid 3 should be pruned, uid 4 & 5 + starred uid 1 & 2 remain.
+        let pruned = db.prune_account_folder_messages("a", FolderKind::Inbox, 2)?;
+        assert_eq!(pruned, 1);
+
+        let remaining = db.list_messages(&MessageFilter {
+            account_id: Some("a".into()),
+            folder: Some(FolderKind::Inbox),
+            ..Default::default()
+        })?;
+        let remaining_ids: Vec<_> = remaining.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(remaining_ids, vec!["a5", "a4", "a2", "a1"]);
+
+        // Re-upserting existing messages must preserve both is_read_local and is_starred.
+        let mut refreshed = message("a", 1);
+        refreshed.id = "different-id".into();
+        refreshed.subject = "Updated Subject".into();
+        assert!(db.upsert_messages(&[refreshed])?.is_empty());
+        let detail = db.get_message_detail("a1")?.unwrap();
+        assert_eq!(detail.summary.subject, "Updated Subject");
+        assert!(detail.summary.is_read_local);
+        assert!(detail.summary.is_starred);
+
+        // UIDVALIDITY reset clear_account_folder_messages also protects starred messages.
+        assert_eq!(db.clear_account_folder_messages("a", FolderKind::Inbox)?, 2);
+        let after_clear = db.list_messages(&MessageFilter {
+            account_id: Some("a".into()),
+            folder: Some(FolderKind::Inbox),
+            ..Default::default()
+        })?;
+        let after_clear_ids: Vec<_> = after_clear.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(after_clear_ids, vec!["a2", "a1"]);
+        Ok(())
+    }
+
+    #[test]
+    fn cross_folder_quick_views_trash_and_scoped_counts() -> AppResult<()> {
+        let db = Database::open_in_memory(Arc::new(MemoryVault))?;
+        let netease = [ProviderKind::Netease163, ProviderKind::Netease126];
+        for (id, provider) in [
+            ("n163", ProviderKind::Netease163),
+            ("n126", ProviderKind::Netease126),
+            ("gmail", ProviderKind::Gmail),
+            ("qq", ProviderKind::Qq),
+        ] {
+            db.insert_account(&AccountRecord {
+                provider,
+                ..record(id)
+            })?;
+        }
+
+        // Same UID (42) in Inbox vs Trash on n163 must coexist without collision.
+        let mut inbox_163 = message("n163", 42);
+        inbox_163.id = "n163:inbox:42".into();
+        inbox_163.folder = FolderKind::Inbox;
+        let mut trash_163 = message("n163", 42);
+        trash_163.id = "n163:trash:42".into();
+        trash_163.folder = FolderKind::Trash;
+        let mut junk_126 = message("n126", 10);
+        junk_126.id = "n126:junk:10".into();
+        junk_126.folder = FolderKind::Junk;
+        let mut sent_126 = message("n126", 11);
+        sent_126.id = "n126:sent:11".into();
+        sent_126.folder = FolderKind::Sent;
+        let mut gmail_trash = message("gmail", 7);
+        gmail_trash.id = "gmail:trash:7".into();
+        gmail_trash.folder = FolderKind::Trash;
+        let mut qq_inbox = message("qq", 8);
+        qq_inbox.id = "qq:inbox:8".into();
+        qq_inbox.folder = FolderKind::Inbox;
+
+        assert_eq!(
+            db.upsert_messages(&[
+                inbox_163,
+                trash_163,
+                junk_126,
+                sent_126,
+                gmail_trash,
+                qq_inbox,
+            ])?
+            .len(),
+            6
+        );
+
+        // Mark sent_126 as read, star inbox_163 + trash_163 + gmail_trash.
+        db.mark_message_read("n126:sent:11", true)?;
+        db.mark_message_starred("n163:inbox:42", true)?;
+        db.mark_message_starred("n163:trash:42", true)?;
+        db.mark_message_starred("gmail:trash:7", true)?;
+
+        // Global counts across all accounts.
+        let all_counts = db.get_folder_counts(None, None)?;
+        assert_eq!(all_counts.inbox, 2);
+        assert_eq!(all_counts.inbox_unread, 2);
+        assert_eq!(all_counts.junk, 1);
+        assert_eq!(all_counts.junk_unread, 1);
+        assert_eq!(all_counts.sent, 1);
+        assert_eq!(all_counts.drafts, 0);
+        assert_eq!(all_counts.trash, 2);
+        assert_eq!(all_counts.trash_unread, 2);
+        assert_eq!(all_counts.all_unread, 5);
+        assert_eq!(all_counts.starred, 3);
+
+        // Provider group (163 + 126) counts exclude Gmail and QQ.
+        let netease_counts = db.get_folder_counts(None, Some(&netease))?;
+        assert_eq!(netease_counts.inbox, 1);
+        assert_eq!(netease_counts.inbox_unread, 1);
+        assert_eq!(netease_counts.junk, 1);
+        assert_eq!(netease_counts.junk_unread, 1);
+        assert_eq!(netease_counts.sent, 1);
+        assert_eq!(netease_counts.trash, 1);
+        assert_eq!(netease_counts.trash_unread, 1);
+        assert_eq!(netease_counts.all_unread, 3);
+        assert_eq!(netease_counts.starred, 2);
+
+        // Cross-folder All Unread quick view scoped to 163+126.
+        let netease_unread = db.list_messages(&MessageFilter {
+            providers: Some(netease.to_vec()),
+            folder: None,
+            unread_only: Some(true),
+            ..Default::default()
+        })?;
+        assert_eq!(netease_unread.len(), 3);
+        assert!(netease_unread
+            .iter()
+            .all(|m| netease.contains(&m.provider) && !m.is_read_local));
+
+        // Cross-folder Starred quick view scoped to 163+126.
+        let netease_starred = db.list_messages(&MessageFilter {
+            providers: Some(netease.to_vec()),
+            folder: None,
+            starred_only: Some(true),
+            ..Default::default()
+        })?;
+        assert_eq!(netease_starred.len(), 2);
+        assert!(netease_starred
+            .iter()
+            .all(|m| netease.contains(&m.provider) && m.is_starred));
+
+        // Folder-scoped Trash view on n163 returns only the Trash copy of UID 42.
+        let trash_list = db.list_messages(&MessageFilter {
+            account_id: Some("n163".into()),
+            folder: Some(FolderKind::Trash),
+            ..Default::default()
+        })?;
+        assert_eq!(trash_list.len(), 1);
+        assert_eq!(trash_list[0].id, "n163:trash:42");
+        assert_eq!(trash_list[0].folder, FolderKind::Trash);
+        assert!(trash_list[0].is_starred);
         Ok(())
     }
 }

@@ -45,12 +45,22 @@ CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="${CARGO_TARGET_AARCH64_LINUX_ANDRO
 CARGO_TARGET_X86_64_LINUX_ANDROID_RUSTFLAGS="${CARGO_TARGET_X86_64_LINUX_ANDROID_RUSTFLAGS:+${CARGO_TARGET_X86_64_LINUX_ANDROID_RUSTFLAGS} }${align_flags}" \
 cargo ndk "${targets[@]}" --platform 26 -o "$jni" build --manifest-path "$manifest" --lib "${profile[@]}"
 if $bindgen; then
+    # Release Android .so is stripped (-C strip=symbols), which removes ELF .symtab needed by uniffi-bindgen.
+    # Build the unstripped host cdylib instead so bindgen always reads complete UniFFI metadata.
+    cargo build --manifest-path "$manifest" --lib
+    target_dir="${CARGO_TARGET_DIR:-target}"
+    case "$(uname -s)" in
+        Darwin*) host_lib="$target_dir/debug/libmaildock_uniffi.dylib" ;;
+        MINGW*|MSYS*|CYGWIN*) host_lib="$target_dir/debug/maildock_uniffi.dll" ;;
+        *) host_lib="$target_dir/debug/libmaildock_uniffi.so" ;;
+    esac
+    [[ -f "$host_lib" ]] || { echo "Host UniFFI library not found at $host_lib" >&2; exit 1; }
     cargo run --manifest-path "$manifest" --bin uniffi-bindgen -- generate \
-        --library "$jni/${abis[0]}/libmaildock_uniffi.so" --language kotlin --out-dir android/app/src/main/java --no-format
+        --library "$host_lib" --language kotlin --out-dir android/app/src/main/java --no-format
     # UniFFI 0.28 emits Throwable.message twice for errors with a message field.
     file=android/app/src/main/java/uniffi/maildock_uniffi/maildock_uniffi.kt
     sed -e '/^[[:space:]]*override val message$/d' -e '/^[[:space:]]*get() = "message=/d' \
-        -e 's/val `message`: kotlin.String/override val `message`: kotlin.String/' \
+        -e 's/^\([[:space:]]*\)val `message`: kotlin\.String/\1override val `message`: kotlin.String/' \
         -e 's/[[:space:]]*$//' "$file" > "$file.tmp"
     mv "$file.tmp" "$file"
 fi

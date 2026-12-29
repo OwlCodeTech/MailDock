@@ -75,7 +75,7 @@ class MailDockRepository internal constructor(
         io { completeOutlookOauth(request, callbackUrl, useProxy) }
 
     suspend fun listMessages(
-        filter: FfiMessageFilter = FfiMessageFilter(null, null, null, null, null, null, null, null),
+        filter: FfiMessageFilter = FfiMessageFilter(null, null, null, null, null, null, null, null, null, null),
     ) = io { listMessages(filter.copy(limit = filter.limit ?: PAGE_SIZE.toUInt())) }
 
     suspend fun getMessageDetail(messageId: String, loadRemoteImages: Boolean = false, darkMode: Boolean = false) =
@@ -83,6 +83,11 @@ class MailDockRepository internal constructor(
 
     suspend fun markMessageRead(messageId: String, isRead: Boolean = true) = io {
         markMessageRead(messageId, isRead)
+        refreshMail()
+    }
+
+    suspend fun markMessageStarred(messageId: String, isStarred: Boolean) = io {
+        markMessageStarred(messageId, isStarred)
         refreshMail()
     }
 

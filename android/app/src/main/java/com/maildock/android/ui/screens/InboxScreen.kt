@@ -354,6 +354,7 @@ private fun FolderSwitcherStrip(
                 FfiFolderKind.JUNK -> counts?.junkUnread?.toInt() ?: 0
                 FfiFolderKind.SENT -> counts?.sent?.toInt() ?: 0
                 FfiFolderKind.DRAFTS -> counts?.drafts?.toInt() ?: 0
+                FfiFolderKind.TRASH -> counts?.trashUnread?.toInt() ?: 0
             }
             val labelText = if (badgeCount > 0) "${folderLabel(folder)} ($badgeCount)" else folderLabel(folder)
             Surface(

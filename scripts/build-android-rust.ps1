@@ -41,14 +41,20 @@ try {
     }
     if ($LASTEXITCODE) { throw 'Android Rust build failed' }
     if (!$SkipBindgen) {
-        $library = "$jni/$($Abis[0])/libmaildock_uniffi.so"
+        # Release Android .so is stripped (-C strip=symbols), which removes ELF .symtab needed by uniffi-bindgen.
+        # Build the unstripped host cdylib instead so bindgen always reads complete UniFFI metadata.
+        cargo build --manifest-path $manifest --lib
+        if ($LASTEXITCODE) { throw 'Host UniFFI library build failed' }
+        $targetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { 'target' }
+        $library = "$targetDir/debug/maildock_uniffi.dll"
+        if (!(Test-Path $library)) { throw "Host UniFFI library not found at $library" }
         cargo run --manifest-path $manifest --bin uniffi-bindgen -- generate --library $library --language kotlin --out-dir android/app/src/main/java --no-format
         if ($LASTEXITCODE) { throw 'Kotlin binding generation failed' }
         # UniFFI 0.28 emits Throwable.message twice for errors with a message field.
         $file = 'android/app/src/main/java/uniffi/maildock_uniffi/maildock_uniffi.kt'
         $lines = Get-Content -Encoding UTF8 $file | ForEach-Object {
             if ($_ -notmatch '^\s*(override val message$|get\(\) = "message=)') {
-                $_.TrimEnd().Replace('val `message`: kotlin.String', 'override val `message`: kotlin.String')
+                $_.TrimEnd() -replace '^(\s*)val `message`: kotlin\.String', '$1override val `message`: kotlin.String'
             }
         }
         [IO.File]::WriteAllText((Resolve-Path $file), (($lines -join "`n").TrimEnd() + "`n"), [Text.UTF8Encoding]::new($false))

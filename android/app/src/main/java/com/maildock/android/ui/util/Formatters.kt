@@ -110,6 +110,7 @@ fun folderLabel(folder: FfiFolderKind): String = when (folder) {
     FfiFolderKind.JUNK -> "垃圾箱"
     FfiFolderKind.SENT -> "已发送"
     FfiFolderKind.DRAFTS -> "草稿箱"
+    FfiFolderKind.TRASH -> "回收站"
 }
 
 fun categoryLabel(category: FfiMailCategory?): String = when (category) {
