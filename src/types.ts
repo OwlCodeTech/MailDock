@@ -1,0 +1,215 @@
+export type ProviderKind = "gmail" | "qq" | "163" | "126" | "outlook" | "custom";
+
+export type AuthType = "password" | "oauth2";
+
+export type ProxyProtocol = "http" | "socks5";
+
+export type ThemeMode = "system" | "light" | "dark";
+
+export interface AccountSummary {
+  id: string;
+  provider: ProviderKind;
+  label: string;
+  color: string;
+  email: string;
+  imapHost: string;
+  imapPort: number;
+  useTls: boolean;
+  authType: AuthType;
+  useProxy: boolean;
+  enabled: boolean;
+  hasSecret: boolean;
+  oauthConnected: boolean;
+  oauthClientId: string | null;
+  lastSyncAt: number | null;
+  lastError: string | null;
+  messageCount: number;
+  unreadCount: number;
+  otpCount: number;
+  createdAt: number;
+}
+
+export interface CreateAccountInput {
+  provider: ProviderKind;
+  label: string;
+  color: string;
+  email: string;
+  imapHost?: string | null;
+  imapPort?: number | null;
+  useTls?: boolean | null;
+  authType: AuthType;
+  password?: string | null;
+  oauthSessionId?: string | null;
+  oauthClientId?: string | null;
+  useProxy: boolean;
+}
+
+export interface UpdateAccountInput {
+  id: string;
+  label?: string | null;
+  color?: string | null;
+  imapHost?: string | null;
+  imapPort?: number | null;
+  useTls?: boolean | null;
+  password?: string | null;
+  oauthSessionId?: string | null;
+  oauthClientId?: string | null;
+  useProxy?: boolean | null;
+  enabled?: boolean | null;
+}
+
+export interface TestConnectionInput {
+  provider: ProviderKind;
+  email: string;
+  imapHost?: string | null;
+  imapPort?: number | null;
+  useTls?: boolean | null;
+  authType: AuthType;
+  password?: string | null;
+  oauthSessionId?: string | null;
+  existingAccountId?: string | null;
+  useProxy: boolean;
+}
+
+export interface TestConnectionResult {
+  ok: boolean;
+  message: string;
+  inboxTotal: number | null;
+  latencyMs: number;
+}
+
+export interface AppSettingsView {
+  proxyEnabled: boolean;
+  proxyProtocol: ProxyProtocol;
+  proxyHost: string;
+  proxyPort: number;
+  proxyUsername: string | null;
+  proxyHasPassword: boolean;
+  pollIntervalSec: number;
+  maxMessagesPerAccount: number;
+  theme: ThemeMode;
+  notifyOnOtp: boolean;
+  closeToTray: boolean;
+  outlookDefaultClientId: string | null;
+}
+
+export interface UpdateSettingsInput {
+  proxyEnabled?: boolean | null;
+  proxyProtocol?: ProxyProtocol | null;
+  proxyHost?: string | null;
+  proxyPort?: number | null;
+  proxyUsername?: string | null;
+  /** Set to "" to clear password, non-empty string to update, null/undefined to keep existing */
+  proxyPassword?: string | null;
+  pollIntervalSec?: number | null;
+  maxMessagesPerAccount?: number | null;
+  theme?: ThemeMode | null;
+  notifyOnOtp?: boolean | null;
+  closeToTray?: boolean | null;
+  outlookDefaultClientId?: string | null;
+}
+
+export interface MessageSummary {
+  id: string;
+  accountId: string;
+  accountLabel: string;
+  accountColor: string;
+  accountEmail: string;
+  provider: ProviderKind;
+  uid: number;
+  subject: string;
+  fromName: string;
+  fromEmail: string;
+  dateTs: number;
+  snippet: string;
+  otpCode: string | null;
+  otpConfidence: number;
+  isReadLocal: boolean;
+  hasHtml: boolean;
+  fetchedAt: number;
+}
+
+export interface MessageDetail {
+  summary: MessageSummary;
+  toRaw: string;
+  messageId: string | null;
+  textBody: string | null;
+  sanitizedHtml: string | null;
+  hasRemoteImages: boolean;
+  remoteImagesLoaded: boolean;
+}
+
+export interface MessageFilter {
+  accountId?: string | null;
+  search?: string | null;
+  otpOnly?: boolean | null;
+  limit?: number | null;
+  offset?: number | null;
+}
+
+export interface OAuthStartResult {
+  sessionId: string;
+  emailHint: string | null;
+  expiresAt: number;
+}
+
+export type SyncStateKind = "syncing" | "idle" | "error";
+
+export interface SyncStatusEvent {
+  accountId: string;
+  state: SyncStateKind;
+  error: string | null;
+  syncedAt: number | null;
+  newCount: number;
+}
+
+export interface MailUpdatedEvent {
+  accountId: string;
+  newCount: number;
+}
+
+export interface NewOtpEvent {
+  messageId: string;
+  accountId: string;
+  accountLabel: string;
+  accountColor: string;
+  fromName: string;
+  subject: string;
+  otpCode: string;
+  dateTs: number;
+}
+
+export type ViewScope =
+  | { kind: "all" }
+  | { kind: "otp" }
+  | { kind: "account"; accountId: string };
+
+export type SettingsSection = "proxy" | "sync" | "appearance";
+
+export type ToastItem =
+  | {
+      id: string;
+      kind: "success" | "info" | "error";
+      title: string;
+      description?: string;
+    }
+  | {
+      id: string;
+      kind: "otp";
+      otp: NewOtpEvent;
+    };
+
+export const DEFAULT_SETTINGS: AppSettingsView = {
+  proxyEnabled: false,
+  proxyProtocol: "http",
+  proxyHost: "127.0.0.1",
+  proxyPort: 7890,
+  proxyUsername: null,
+  proxyHasPassword: false,
+  pollIntervalSec: 60,
+  maxMessagesPerAccount: 30,
+  theme: "system",
+  notifyOnOtp: true,
+  closeToTray: true,
+  outlookDefaultClientId: null,
+};
