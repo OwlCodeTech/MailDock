@@ -1,0 +1,7 @@
+/app/src/main/jniLibs/**/*.so
+/local.properties
+/.gradle/
+/.kotlin/
+**/build/
+/app/google-services.json
+*.log
