@@ -1,6 +1,211 @@
 use super::sanitizer::html_to_plain_text;
+use crate::models::{ActionLink, MailCategory};
 use regex::Regex;
 use std::sync::LazyLock;
+use url::Url;
+
+pub fn classify_mail(
+    subject: &str,
+    text_body: Option<&str>,
+    html_body: Option<&str>,
+    has_otp: bool,
+) -> MailCategory {
+    static SECURITY: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"(?i)异地登录|新设备登录|安全提醒|安全警告|密码已修改|密码重置|两步验证|异常登录|账号安全",
+            r"|security alert|new sign[ -]?in|new device|password (?:changed|reset)|suspicious login|two[ -]factor|unauthorized"
+        )).unwrap()
+    });
+    static BILLING: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"(?i)账单|发票|扣款|付款成功|支付成功|续费|订阅|收据|消费通知",
+            r"|\b(?:invoice|receipt|payment|billing|subscription|charged|renewal)s?\b"
+        ))
+        .unwrap()
+    });
+    static ORDER: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"(?i)订单|已发货|物流|快递|签收|包裹|order confirmed|shipped|tracking|delivery|shipment"
+        ).unwrap()
+    });
+    if has_otp {
+        return MailCategory::Otp;
+    }
+    let html = html_body.map(html_to_plain_text);
+    let fields = [Some(subject), text_body, html.as_deref()];
+    for (pattern, category) in [
+        (&*SECURITY, MailCategory::Security),
+        (&*BILLING, MailCategory::Billing),
+        (&*ORDER, MailCategory::Order),
+    ] {
+        if fields.into_iter().flatten().any(|s| pattern.is_match(s)) {
+            return category;
+        }
+    }
+    MailCategory::General
+}
+
+// Reject ambiguous input before URL parsing can strip controls or normalize an empty authority.
+pub(crate) fn parse_https_url(raw: &str) -> Option<Url> {
+    let (scheme, rest) = raw.split_once("://")?;
+    let authority = rest.split(['/', '?', '#']).next()?;
+    if !scheme.eq_ignore_ascii_case("https")
+        || authority.is_empty()
+        || authority.contains('@')
+        || raw.contains(['\\', '\u{fffd}', '<', '>', '"'])
+        || raw.chars().any(|c| c.is_control() || c.is_whitespace())
+    {
+        return None;
+    }
+    let url = Url::parse(raw).ok()?;
+    let host = url.domain()?;
+    let domain = host.strip_suffix('.').unwrap_or(host);
+    if url.scheme() != "https"
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || domain.len() > 253
+        || domain.split('.').any(|part| {
+            part.is_empty()
+                || part.len() > 63
+                || part.starts_with('-')
+                || part.ends_with('-')
+                || !part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        })
+    {
+        return None;
+    }
+    Some(url)
+}
+
+static ACTION: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r"(?i)验证|确认|激活|立即登录|点击登录|重置密码|授权|完成注册",
+        r"|(?:^|[^a-z])(?:verify|verification|confirm(?:ation)?|activat(?:e|ion)|(?:sign|log)[\s_-]?in",
+        r"|magic[\s_-]?link|reset[\s_-]?password|password[\s_-]?reset|authenticate|approve)(?:[^a-z]|$)"
+    )).unwrap()
+});
+static FOOTER: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r"(?i)unsubscribe|privacy|terms|policy|help|support|twitter|facebook|linkedin|instagram",
+        r"|退订|取消订阅|隐私|条款|帮助中心|\.(?:png|jpe?g|gif|svg|ico|webp)(?:$|[?#/])"
+    ))
+    .unwrap()
+});
+
+fn nearby_text<'a>(before: &'a str, after: &'a str) -> &'a str {
+    let before = before.trim_end();
+    let before = &before[before.char_indices().rev().nth(79).map_or(0, |(i, _)| i)..];
+    if ACTION.is_match(before) || FOOTER.is_match(before) {
+        return before;
+    }
+    // Also recognize "Click here to sign in", without looking into the next link or sentence.
+    let after = &after[..after.char_indices().nth(60).map_or(after.len(), |(i, _)| i)];
+    let phrase = after
+        .split(['<', '\n', '.', '。', '!', '！'])
+        .next()
+        .unwrap_or_default()
+        .trim();
+    if phrase.to_ascii_lowercase().starts_with("to ")
+        || ["完成", "进行", "即可"]
+            .iter()
+            .any(|prefix| phrase.starts_with(prefix))
+    {
+        return phrase;
+    }
+    before
+}
+
+fn add_action(links: &mut Vec<ActionLink>, raw: &str, label: &str, context: &str) {
+    if FOOTER.is_match(raw) || FOOTER.is_match(label) || links.iter().any(|l| l.url == raw) {
+        return;
+    }
+    let Some(url) = parse_https_url(raw) else {
+        return;
+    };
+    let Some(domain) = url.host_str() else { return };
+    let direct = ACTION.is_match(label);
+    let contextual =
+        !FOOTER.is_match(context) && (ACTION.is_match(url.path()) || ACTION.is_match(context));
+    if FOOTER.is_match(domain) || !(direct || contextual) {
+        return;
+    }
+    let label = if label.trim().is_empty() || label.contains("://") {
+        "验证/登录链接".to_owned()
+    } else {
+        label.trim().chars().take(32).collect()
+    };
+    links.push(ActionLink {
+        label,
+        url: raw.to_owned(),
+        domain: domain.to_owned(),
+    });
+}
+
+pub fn extract_action_links(
+    subject: &str,
+    text_body: Option<&str>,
+    html_body: Option<&str>,
+) -> Vec<ActionLink> {
+    static ANCHOR: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r#"<a href="([^"]*)">([^<]*)</a>"#).unwrap());
+    static PLAIN: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r#"(?i)https://[^\s<>"'，。！？、]+"#).unwrap());
+    let mut links = Vec::new();
+    if let Some(html) = html_body {
+        // Parse HTML first. Only match normalized anchors, never scripts, comments or image sources.
+        let clean = ammonia::Builder::default()
+            .tags(["a"].into())
+            .generic_attributes(Default::default())
+            .tag_attributes([("a", ["href"].into())].into())
+            .link_rel(None)
+            .clean(html)
+            .to_string();
+        for capture in ANCHOR.captures_iter(&clean) {
+            let href = capture[1]
+                .replace("&quot;", "\"")
+                .replace("&nbsp;", "\u{a0}")
+                .replace("&amp;", "&");
+            let label = mail_parser::decoders::html::html_to_text(&capture[2]);
+            let anchor = capture.get(0).unwrap();
+            let before = &clean[..anchor.start()];
+            let nearby = before.rsplit('>').next().unwrap_or_default();
+            add_action(
+                &mut links,
+                &href,
+                &label,
+                nearby_text(nearby, &clean[anchor.end()..]),
+            );
+            if links.len() == 3 {
+                return links;
+            }
+        }
+    }
+    if let Some(text) = text_body {
+        let text = text.trim();
+        let mut previous = 0;
+        for found in PLAIN.find_iter(text) {
+            let before = &text[previous..found.start()];
+            previous = found.end();
+            let nearby = nearby_text(before, &text[found.end()..]);
+            // A colon may introduce an action ("Verify:...") or embed HTTPS in another scheme.
+            if before.chars().last().is_some_and(|ch| match ch {
+                ':' => !ACTION.is_match(before.split_whitespace().next_back().unwrap_or_default()),
+                _ => !ch.is_whitespace() && !"(<[【：".contains(ch),
+            }) {
+                continue;
+            }
+            let raw = found
+                .as_str()
+                .trim_end_matches(['.', ',', ';', ')', ']', '】', '）']);
+            let context = if text == raw { subject } else { nearby };
+            add_action(&mut links, raw, "", context);
+            if links.len() == 3 {
+                break;
+            }
+        }
+    }
+    links
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OtpMatch {
@@ -120,6 +325,121 @@ pub fn extract_otp(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn categories_in_both_languages() {
+        for (cn, en, category) in [
+            ("验证码", "Login code", MailCategory::Otp),
+            ("新设备登录", "Security alert", MailCategory::Security),
+            ("发票", "Your receipt", MailCategory::Billing),
+            ("已发货", "Order confirmed", MailCategory::Order),
+            ("周会安排", "Meeting notes", MailCategory::General),
+        ] {
+            let otp = category == MailCategory::Otp;
+            assert_eq!(classify_mail(cn, None, None, otp), category);
+            assert_eq!(classify_mail("", Some(en), None, otp), category);
+            assert_eq!(
+                classify_mail("", None, Some(&format!("<p>{en}</p>")), otp),
+                category
+            );
+        }
+        assert_eq!(
+            classify_mail("Security alert", Some("Invoice"), None, true),
+            MailCategory::Otp
+        );
+    }
+
+    #[test]
+    fn magic_links_and_entities() {
+        let html = r#"<a CLASS='cta' HREF='https://EXAMPLE.org/t?a=1&amp;b=2'> <strong>Sign in</strong> </a>
+            <a href="https://EXAMPLE.org/t?a=1&amp;b=2">Magic link</a>
+            请确认邮箱 <a href="https://mail.test/t">点击这里</a>"#;
+        let links = extract_action_links(
+            "",
+            Some("Verify: https://mail.test/verify?x=1.\nhttps://mail.test/activate"),
+            Some(html),
+        );
+        assert_eq!(links.len(), 3);
+        assert_eq!(
+            links[0],
+            ActionLink {
+                label: "Sign in".into(),
+                url: "https://EXAMPLE.org/t?a=1&b=2".into(),
+                domain: "example.org".into()
+            }
+        );
+        assert_eq!(links[1].label, "点击这里");
+        assert_eq!(links[2].url, "https://mail.test/verify?x=1");
+        assert_eq!(
+            extract_action_links("", Some("重置密码：https://id.test/a"), None).len(),
+            1
+        );
+        assert_eq!(
+            extract_action_links("", Some("https://id.test/reset-password"), None).len(),
+            1
+        );
+    }
+
+    #[test]
+    fn surrounding_action_and_bounded_label() {
+        let html = format!(
+            "<a href='https://example.org/c'>{}</a> to verify your email.",
+            "点击这里".repeat(10)
+        );
+        let links = extract_action_links("", None, Some(&html));
+        assert_eq!(links.len(), 1);
+        assert_eq!(links[0].label.chars().count(), 32);
+        assert_eq!(
+            extract_action_links("", Some("https://example.org/token 即可完成注册"), None).len(),
+            1
+        );
+    }
+
+    #[test]
+    fn rejects_unsafe_and_footer_links() {
+        for bad in [
+            "http://example.org/verify",
+            "javascript:alert(1)",
+            "data:text/html,verify",
+            "https://127.0.0.1/verify",
+            "https://[::1]/verify",
+            "https://0x7f000001/verify",
+            "https://user@example.org/verify",
+            "https://bad..example.org/verify",
+            "https://@example.org",
+            "https:///verify",
+            "https://example.org/a b",
+            "https://example.org/a&#10;b",
+            "https://example.org/a&#9;b",
+            "https://example.org/unsubscribe",
+            "https://example.org/privacy",
+            "https://example.org/PIXEL.GIF?id=2",
+            "https://support.example.org/",
+        ] {
+            assert!(
+                extract_action_links("Verify", None, Some(&format!("<a href='{bad}'>Verify</a>")))
+                    .is_empty(),
+                "{bad}"
+            );
+        }
+        let html = r#"<a href="https://example.org/verify">取消订阅</a>
+            <img src='https://example.org/verify.png'><script><a href='https://x.org'>Verify</a></script>
+            <a href="https://example.org">Home</a>"#;
+        assert!(extract_action_links("Verify", None, Some(html)).is_empty());
+        for text in [
+            "http://id.test/verify",
+            "javascript:https://id.test/verify",
+            "data:https://id.test/verify",
+            "https://id.test/verify.svg",
+            "Unsubscribe: https://id.test/verify",
+        ] {
+            assert!(
+                extract_action_links("Verify", Some(text), None).is_empty(),
+                "{text}"
+            );
+        }
+    }
+
     macro_rules! example {
         ($name:ident,$subject:expr,$body:expr,$expected:expr) => {
             #[test]

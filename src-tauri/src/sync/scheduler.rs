@@ -6,7 +6,10 @@ use crate::{
         imap_client::{fetch_latest_messages, ImapFetchParams},
         oauth_outlook::{is_token_expiring, refresh_outlook_token},
     },
-    models::{AccountRecord, AccountSecret, NewOtpEvent, ProxyConfig, SyncStatusEvent},
+    models::{
+        AccountRecord, AccountSecret, FolderKind, NewOtpEvent, ProviderKind, ProxyConfig,
+        SyncStatusEvent,
+    },
 };
 use chrono::Utc;
 use futures::future::join_all;
@@ -16,6 +19,7 @@ use std::{
     time::Duration,
 };
 use tauri::{AppHandle, Emitter};
+use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_notification::NotificationExt;
 use tokio::sync::{Mutex, Notify, OwnedMutexGuard, Semaphore};
 
@@ -24,6 +28,10 @@ pub struct SyncManager {
     accounts: Mutex<HashMap<String, Weak<Mutex<()>>>>,
     permits: Semaphore,
     poll_wakeup: Arc<Notify>,
+}
+
+fn should_emit_otps(folder: FolderKind, backfill: bool, cursor_reset: bool) -> bool {
+    !backfill && !cursor_reset && matches!(folder, FolderKind::Inbox | FolderKind::Junk)
 }
 
 fn status(id: &str, state: &str, error: Option<String>) -> SyncStatusEvent {
@@ -95,9 +103,22 @@ impl SyncManager {
         account_id: &str,
         is_initial_backfill: bool,
     ) -> AppResult<SyncStatusEvent> {
+        self.sync_account_folder(app, account_id, FolderKind::Inbox, is_initial_backfill)
+            .await
+    }
+
+    pub async fn sync_account_folder(
+        &self,
+        app: &AppHandle,
+        account_id: &str,
+        folder: FolderKind,
+        is_initial_backfill: bool,
+    ) -> AppResult<SyncStatusEvent> {
         let _lock = self.lock_account(account_id).await;
         let _ = app.emit("sync:status", status(account_id, "syncing", None));
-        let result = self.run_sync(app, account_id, is_initial_backfill).await;
+        let result = self
+            .run_sync(app, account_id, folder, is_initial_backfill)
+            .await;
         if let Err(error) = &result {
             let message = error.to_string();
             if let Err(e) = self.db.update_account_error(account_id, Some(&message)) {
@@ -112,6 +133,7 @@ impl SyncManager {
         &self,
         app: &AppHandle,
         id: &str,
+        folder: FolderKind,
         is_initial_backfill: bool,
     ) -> AppResult<SyncStatusEvent> {
         let _permit = self
@@ -120,10 +142,22 @@ impl SyncManager {
             .await
             .map_err(|_| AppError::Internal("同步服务已停止".into()))?;
         let account = self.account(id)?;
+        let mut cursor = self
+            .db
+            .get_account_folder_state(id, folder)?
+            .unwrap_or_default();
+        if folder == FolderKind::Inbox {
+            cursor.uid_validity = cursor.uid_validity.or(account.uid_validity);
+            cursor.last_uid = cursor.last_uid.or(account.last_uid);
+            cursor.last_sync_at = cursor.last_sync_at.or(account.last_sync_at);
+        }
+        let backfill = is_initial_backfill || cursor.last_sync_at.is_none();
         let settings = self.db.get_settings_view()?;
         let proxy = self.proxy(account.use_proxy)?;
         let auth = self.stored_secret(&account, proxy.as_ref()).await?.into();
-        let res = fetch_latest_messages(&ImapFetchParams {
+        let mut res = fetch_latest_messages(&ImapFetchParams {
+            folder,
+            cached_remote_mailbox: cursor.remote_mailbox,
             account_id: account.id.clone(),
             provider: account.provider,
             email: account.email,
@@ -132,13 +166,20 @@ impl SyncManager {
             use_tls: account.use_tls,
             auth,
             proxy,
-            prev_uid_validity: account.uid_validity,
-            prev_last_uid: account.last_uid,
+            prev_uid_validity: cursor.uid_validity,
+            prev_last_uid: cursor.last_uid,
             max_messages: settings.max_messages_per_account,
         })
         .await?;
+        let Some(mailbox) = res.resolved_mailbox.as_deref() else {
+            // An unavailable optional folder must not erase cached mail or advance its cursor.
+            let mut event = status(id, "idle", None);
+            event.synced_at = cursor.last_sync_at;
+            let _ = app.emit("sync:status", &event);
+            return Ok(event);
+        };
         if res.uid_validity_changed {
-            self.db.clear_account_messages(id)?;
+            self.db.clear_account_folder_messages(id, folder)?;
         }
         let mut new_ids: HashSet<_> = self
             .db
@@ -146,24 +187,32 @@ impl SyncManager {
             .into_iter()
             .collect();
         self.db
-            .prune_account_messages(id, settings.max_messages_per_account)?;
+            .prune_account_folder_messages(id, folder, settings.max_messages_per_account)?;
         let now = Utc::now().timestamp();
-        self.db
-            .update_account_sync_state(id, res.uid_validity, res.last_uid, now)?;
+        self.db.update_account_folder_state(
+            id,
+            folder,
+            Some(mailbox),
+            Some(res.uid_validity),
+            res.last_uid,
+            now,
+        )?;
         let mut event = status(id, "idle", None);
         event.synced_at = Some(now);
         event.new_count = new_ids.len() as u32;
         let _ = app.emit("sync:status", &event);
         let _ = app.emit(
             "mail:updated",
-            serde_json::json!({"accountId": id, "newCount": event.new_count}),
+            serde_json::json!({"accountId": id, "folder":folder, "newCount": event.new_count}),
         );
+        if !should_emit_otps(folder, backfill, res.uid_validity_changed) {
+            return Ok(event);
+        }
+        // IMAP may return bodies out of order. Leave the most recent arrival on the clipboard.
+        res.messages.sort_unstable_by_key(|m| m.uid);
         for msg in res.messages {
             let Some(code) = msg.otp_code else { continue };
             if !new_ids.remove(&msg.id) {
-                continue;
-            }
-            if is_initial_backfill {
                 continue;
             }
             let from_name = if msg.from_name.trim().is_empty() {
@@ -171,7 +220,8 @@ impl SyncManager {
             } else {
                 msg.from_name
             };
-            let otp = NewOtpEvent {
+            let mut otp = NewOtpEvent {
+                auto_copied: false,
                 message_id: msg.id,
                 account_id: account.id.clone(),
                 account_label: account.label.clone(),
@@ -181,12 +231,23 @@ impl SyncManager {
                 otp_code: code,
                 date_ts: msg.date_ts,
             };
+            if settings.auto_copy_otp {
+                otp.auto_copied = app.clipboard().write_text(&otp.otp_code).is_ok();
+                if !otp.auto_copied {
+                    tracing::warn!("无法自动复制验证码");
+                }
+            }
             let _ = app.emit("otp:new", &otp);
             if settings.notify_on_otp {
+                let suffix = if otp.auto_copied {
+                    "（已自动复制）"
+                } else {
+                    ""
+                };
                 if let Err(e) = app
                     .notification()
                     .builder()
-                    .title(format!("新验证码 {}", otp.otp_code))
+                    .title(format!("新验证码 {}{suffix}", otp.otp_code))
                     .body(format!(
                         "[{}] {} — {}",
                         account.label, otp.from_name, otp.subject
@@ -201,6 +262,17 @@ impl SyncManager {
     }
 
     pub async fn sync_all_accounts(&self, app: &AppHandle) -> Vec<SyncStatusEvent> {
+        self.sync_folder_for_scope(app, FolderKind::Inbox, None, None)
+            .await
+    }
+
+    pub async fn sync_folder_for_scope(
+        &self,
+        app: &AppHandle,
+        folder: FolderKind,
+        account_id: Option<&str>,
+        providers: Option<&[ProviderKind]>,
+    ) -> Vec<SyncStatusEvent> {
         let accounts = match self.db.list_account_records() {
             Ok(accounts) => accounts,
             Err(e) => {
@@ -211,9 +283,14 @@ impl SyncManager {
         join_all(
             accounts
                 .into_iter()
-                .filter(|a| a.enabled)
+                .filter(|a| {
+                    a.enabled
+                        && account_id.is_none_or(|id| a.id == id)
+                        && providers
+                            .is_none_or(|group| group.is_empty() || group.contains(&a.provider))
+                })
                 .map(|a| async move {
-                    self.sync_account(app, &a.id, a.last_sync_at.is_none())
+                    self.sync_account_folder(app, &a.id, folder, false)
                         .await
                         .unwrap_or_else(|err| status(&a.id, "error", Some(err.to_string())))
                 }),
@@ -245,6 +322,18 @@ impl SyncManager {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn otp_events_only_for_incoming_incremental_syncs() {
+        for folder in [FolderKind::Inbox, FolderKind::Junk] {
+            assert!(should_emit_otps(folder, false, false));
+            assert!(!should_emit_otps(folder, true, false));
+            assert!(!should_emit_otps(folder, false, true));
+        }
+        for folder in [FolderKind::Sent, FolderKind::Drafts] {
+            assert!(!should_emit_otps(folder, false, false));
+        }
+    }
 
     #[tokio::test]
     async fn locks_serialize_only_the_same_account() {

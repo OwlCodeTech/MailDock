@@ -1,3 +1,4 @@
+pub mod autostart;
 pub mod commands;
 pub mod crypto;
 pub mod db;
@@ -23,9 +24,25 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .setup(|app| {
+            if std::env::args().any(|arg| arg == "--minimized") {
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.hide();
+                }
+            }
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&dir)?;
             let db = Arc::new(Database::open(&dir.join("maildock.db"))?);
+            #[cfg(windows)]
+            match autostart::read_autostart() {
+                Ok(enabled) if db.get_settings_view()?.launch_on_startup != enabled => {
+                    db.update_settings(&models::UpdateSettingsInput {
+                        launch_on_startup: Some(enabled),
+                        ..Default::default()
+                    })?;
+                }
+                Err(e) => tracing::warn!("无法读取启动项，保留本地设置: {e}"),
+                _ => {}
+            }
             let sync_manager = Arc::new(SyncManager::new(db.clone()));
             app.manage(AppState {
                 db,
@@ -61,6 +78,10 @@ pub fn run() {
             commands::get_message_detail,
             commands::mark_message_read,
             commands::mark_all_read,
+            commands::sync_folder_now,
+            commands::sync_provider_group_now,
+            commands::get_folder_counts,
+            commands::open_external_url,
             commands::sync_account_now,
             commands::sync_all_now,
             commands::get_settings,
