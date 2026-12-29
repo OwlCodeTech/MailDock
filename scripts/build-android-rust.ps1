@@ -22,9 +22,11 @@ try {
 
     $manifest = 'crates/maildock-uniffi/Cargo.toml'
     $jni = 'android/app/src/main/jniLibs'
-    $targets = foreach ($abi in $Abis) { '-t'; $abi }
-    $cargoProfile = if ($Release) { @('--release') } else { @() }
-    cargo ndk @targets --platform 26 -o $jni build --manifest-path $manifest --lib @cargoProfile
+    $targets = @()
+    foreach ($abi in $Abis) { $targets += @('-t', $abi) }
+    $ndkArgs = @('ndk') + $targets + @('--platform', '26', '-o', $jni, 'build', '--manifest-path', $manifest, '--lib')
+    if ($Release) { $ndkArgs += '--release' }
+    & cargo @ndkArgs
     if ($LASTEXITCODE) { throw 'Android Rust build failed' }
     if (!$SkipBindgen) {
         $library = "$jni/$($Abis[0])/libmaildock_uniffi.so"
