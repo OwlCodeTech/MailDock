@@ -3,7 +3,7 @@ use crate::{
     error::{AppError, AppResult},
     models::*,
 };
-use rusqlite::{params, Connection, OptionalExtension, Row};
+use rusqlite::{params, params_from_iter, types::Value, Connection, OptionalExtension, Row};
 use std::{
     path::Path,
     sync::{Mutex, MutexGuard},
@@ -13,6 +13,14 @@ use zeroize::Zeroizing;
 
 pub struct Database {
     conn: Mutex<Connection>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct AccountFolderState {
+    pub remote_mailbox: Option<String>,
+    pub uid_validity: Option<u32>,
+    pub last_uid: Option<u32>,
+    pub last_sync_at: Option<i64>,
 }
 
 #[derive(Debug, Clone)]
@@ -33,20 +41,82 @@ CREATE TABLE IF NOT EXISTS accounts (
  uid_validity INTEGER, last_uid INTEGER, last_sync_at INTEGER, last_error TEXT,
  enabled INTEGER NOT NULL, created_at INTEGER NOT NULL
 );
-CREATE TABLE IF NOT EXISTS messages (
+CREATE TABLE IF NOT EXISTS account_folders (
+ account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+ folder TEXT NOT NULL, remote_mailbox TEXT, uid_validity INTEGER,
+ last_uid INTEGER, last_sync_at INTEGER, PRIMARY KEY(account_id, folder)
+);
+INSERT OR IGNORE INTO account_folders(account_id,folder,remote_mailbox,uid_validity,last_uid,last_sync_at)
+ SELECT id,'inbox','INBOX',uid_validity,last_uid,last_sync_at FROM accounts;
+CREATE TABLE IF NOT EXISTS settings (
+ id INTEGER PRIMARY KEY CHECK(id=1), view_json TEXT NOT NULL, proxy_password_dpapi_b64 TEXT
+);";
+
+const MESSAGE_COLUMNS: &str = "(
  id TEXT PRIMARY KEY NOT NULL, account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
  uid INTEGER NOT NULL, uid_validity INTEGER NOT NULL, message_id TEXT, subject TEXT NOT NULL,
  from_name TEXT NOT NULL, from_email TEXT NOT NULL, to_raw TEXT NOT NULL, date_ts INTEGER NOT NULL,
  snippet TEXT NOT NULL, text_body TEXT, html_body TEXT, otp_code TEXT, otp_confidence INTEGER NOT NULL,
  fetched_at INTEGER NOT NULL, is_read_local INTEGER NOT NULL DEFAULT 0,
- UNIQUE(account_id,uid_validity,uid)
-);
-CREATE INDEX IF NOT EXISTS messages_date ON messages(date_ts DESC,id DESC);
-CREATE INDEX IF NOT EXISTS messages_account_date ON messages(account_id,date_ts DESC,id DESC);
-CREATE INDEX IF NOT EXISTS messages_otp ON messages(date_ts DESC,id DESC) WHERE otp_code IS NOT NULL;
-CREATE TABLE IF NOT EXISTS settings (
- id INTEGER PRIMARY KEY CHECK(id=1), view_json TEXT NOT NULL, proxy_password_dpapi_b64 TEXT
+ folder TEXT NOT NULL DEFAULT 'inbox', category TEXT NOT NULL DEFAULT 'general',
+ has_action_link INTEGER NOT NULL DEFAULT 0,
+ UNIQUE(account_id,folder,uid_validity,uid)
 );";
+
+const INDEXES: &str = "
+CREATE INDEX IF NOT EXISTS messages_date ON messages(date_ts DESC,id DESC);
+CREATE INDEX IF NOT EXISTS messages_account_folder_date ON messages(account_id,folder,date_ts DESC,id DESC);
+CREATE INDEX IF NOT EXISTS messages_folder_date ON messages(folder,date_ts DESC,id DESC);
+CREATE INDEX IF NOT EXISTS messages_otp ON messages(folder,date_ts DESC,id DESC) WHERE otp_code IS NOT NULL;";
+
+fn migrate_messages(tx: &rusqlite::Transaction<'_>) -> rusqlite::Result<()> {
+    tx.execute_batch(&format!(
+        "CREATE TABLE IF NOT EXISTS messages {MESSAGE_COLUMNS}"
+    ))?;
+    let columns = tx
+        .prepare("PRAGMA table_info(messages)")?
+        .query_map([], |row| row.get::<_, String>(1))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    if !columns.iter().any(|name| name == "folder") {
+        // Replace the old account-wide UID constraint while preserving local IDs and read flags.
+        tx.execute_batch(&format!("CREATE TABLE messages_new {MESSAGE_COLUMNS}"))?;
+        tx.execute_batch("
+            INSERT INTO messages_new(id,account_id,uid,uid_validity,message_id,subject,from_name,
+                from_email,to_raw,date_ts,snippet,text_body,html_body,otp_code,otp_confidence,
+                fetched_at,is_read_local,category)
+            SELECT id,account_id,uid,uid_validity,message_id,subject,from_name,
+                from_email,to_raw,date_ts,snippet,text_body,html_body,otp_code,otp_confidence,
+                fetched_at,is_read_local,CASE WHEN otp_code IS NOT NULL THEN 'otp' ELSE 'general' END
+            FROM messages;
+            DROP TABLE messages;
+            ALTER TABLE messages_new RENAME TO messages;")?;
+    }
+    tx.execute_batch(INDEXES)
+}
+
+// Use the same intersection of account and provider filters for reads, counts and local updates.
+fn account_scope(
+    account_id: Option<&str>,
+    providers: Option<&[ProviderKind]>,
+    args: &mut Vec<Value>,
+) -> String {
+    let mut sql = String::new();
+    if let Some(id) = account_id {
+        sql.push_str(" AND a.id=?");
+        args.push(id.to_owned().into());
+    }
+    if let Some(group) = providers.filter(|group| !group.is_empty()) {
+        sql.push_str(" AND a.provider IN (");
+        sql.push_str(&vec!["?"; group.len()].join(","));
+        sql.push(')');
+        args.extend(
+            group
+                .iter()
+                .map(|provider| Value::from(provider.as_str().to_owned())),
+        );
+    }
+    sql
+}
 
 fn account(row: &Row<'_>) -> rusqlite::Result<AccountRecord> {
     Ok(AccountRecord {
@@ -92,6 +162,7 @@ impl Database {
         conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;")?;
         let tx = conn.transaction()?;
         tx.execute_batch(SCHEMA)?;
+        migrate_messages(&tx)?;
         tx.execute(
             "INSERT OR IGNORE INTO settings(id,view_json) VALUES(1,?1)",
             [serde_json::to_string(&AppSettingsView::default())?],
@@ -179,7 +250,7 @@ impl Database {
     pub fn list_account_summaries(&self) -> AppResult<Vec<AccountSummary>> {
         let conn = self.lock()?;
         let mut query = conn.prepare("SELECT a.*,count(m.id) AS total,count(CASE WHEN m.is_read_local=0 THEN 1 END) AS unread,
-            count(m.otp_code) AS codes FROM accounts a LEFT JOIN messages m ON m.account_id=a.id
+            count(m.otp_code) AS codes FROM accounts a LEFT JOIN messages m ON m.account_id=a.id AND m.folder='inbox'
             GROUP BY a.id ORDER BY a.created_at,a.id")?;
         let rows = query.query_map([], |row| {
             let a = account(row)?;
@@ -217,8 +288,55 @@ impl Database {
         last_uid: impl Into<Option<u32>>,
         synced_at: i64,
     ) -> AppResult<()> {
-        self.modify("UPDATE accounts SET uid_validity=?2,last_uid=?3,last_sync_at=?4,last_error=NULL WHERE id=?1",
-            params![id,uid_validity.into(),last_uid.into(),synced_at])
+        self.update_account_folder_state(
+            id,
+            FolderKind::Inbox,
+            Some("INBOX"),
+            uid_validity.into(),
+            last_uid.into(),
+            synced_at,
+        )
+    }
+
+    pub fn get_account_folder_state(
+        &self,
+        account_id: &str,
+        folder: FolderKind,
+    ) -> AppResult<Option<AccountFolderState>> {
+        Ok(self.lock()?.query_row(
+            "SELECT remote_mailbox,uid_validity,last_uid,last_sync_at FROM account_folders WHERE account_id=?1 AND folder=?2",
+            params![account_id, folder.as_str()],
+            |row| Ok(AccountFolderState {
+                remote_mailbox: row.get(0)?,
+                uid_validity: row.get(1)?,
+                last_uid: row.get(2)?,
+                last_sync_at: row.get(3)?,
+            }),
+        ).optional()?)
+    }
+
+    pub fn update_account_folder_state(
+        &self,
+        account_id: &str,
+        folder: FolderKind,
+        remote_mailbox: Option<&str>,
+        uid_validity: Option<u32>,
+        last_uid: Option<u32>,
+        synced_at: i64,
+    ) -> AppResult<()> {
+        let mut conn = self.lock()?;
+        let tx = conn.transaction()?;
+        tx.execute("INSERT INTO account_folders(account_id,folder,remote_mailbox,uid_validity,last_uid,last_sync_at)
+            VALUES(?1,?2,?3,?4,?5,?6) ON CONFLICT(account_id,folder) DO UPDATE SET
+            remote_mailbox=excluded.remote_mailbox,uid_validity=excluded.uid_validity,
+            last_uid=excluded.last_uid,last_sync_at=excluded.last_sync_at",
+            params![account_id,folder.as_str(),remote_mailbox,uid_validity,last_uid,synced_at])?;
+        if folder == FolderKind::Inbox {
+            tx.execute("UPDATE accounts SET uid_validity=?2,last_uid=?3,last_sync_at=?4,last_error=NULL WHERE id=?1",
+                params![account_id,uid_validity,last_uid,synced_at])?;
+        }
+        tx.commit()?;
+        Ok(())
     }
 
     pub fn update_account_error(&self, id: &str, error: Option<&str>) -> AppResult<()> {
@@ -243,11 +361,12 @@ impl Database {
         {
             // Refresh the existing row in place, retaining its original id and local read flag.
             let mut update = tx.prepare("UPDATE messages SET message_id=?4,subject=?5,from_name=?6,from_email=?7,
-                to_raw=?8,date_ts=?9,snippet=?10,text_body=?11,html_body=?12,otp_code=?13,otp_confidence=?14,fetched_at=?15
-                WHERE account_id=?1 AND uid_validity=?2 AND uid=?3")?;
+                to_raw=?8,date_ts=?9,snippet=?10,text_body=?11,html_body=?12,otp_code=?13,otp_confidence=?14,
+                fetched_at=?15,category=?16,has_action_link=?17
+                WHERE account_id=?1 AND uid_validity=?2 AND uid=?3 AND folder=?18")?;
             let mut insert = tx.prepare("INSERT INTO messages(account_id,uid_validity,uid,message_id,subject,from_name,
-                from_email,to_raw,date_ts,snippet,text_body,html_body,otp_code,otp_confidence,fetched_at,id)
-                VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16)")?;
+                from_email,to_raw,date_ts,snippet,text_body,html_body,otp_code,otp_confidence,fetched_at,category,has_action_link,folder,id)
+                VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19)")?;
             for m in messages {
                 let args = params![
                     m.account_id,
@@ -265,9 +384,12 @@ impl Database {
                     m.otp_code,
                     m.otp_confidence,
                     m.fetched_at,
+                    m.category.as_str(),
+                    m.has_action_link,
+                    m.folder.as_str(),
                     m.id
                 ];
-                if update.execute(&args[..15])? == 0 {
+                if update.execute(&args[..18])? == 0 {
                     insert.execute(args)?;
                     inserted.push(m.id.clone());
                 }
@@ -278,10 +400,30 @@ impl Database {
     }
 
     pub fn prune_account_messages(&self, id: &str, keep: u32) -> AppResult<usize> {
+        self.prune_account_folder_messages(id, FolderKind::Inbox, keep)
+    }
+
+    pub fn prune_account_folder_messages(
+        &self,
+        account_id: &str,
+        folder: FolderKind,
+        keep: u32,
+    ) -> AppResult<usize> {
         Ok(self.lock()?.execute(
             "DELETE FROM messages WHERE id IN (SELECT id FROM messages
-            WHERE account_id=?1 ORDER BY date_ts DESC,id DESC LIMIT -1 OFFSET ?2)",
-            params![id, keep],
+            WHERE account_id=?1 AND folder=?2 ORDER BY date_ts DESC,id DESC LIMIT -1 OFFSET ?3)",
+            params![account_id, folder.as_str(), keep],
+        )?)
+    }
+
+    pub fn clear_account_folder_messages(
+        &self,
+        account_id: &str,
+        folder: FolderKind,
+    ) -> AppResult<usize> {
+        Ok(self.lock()?.execute(
+            "DELETE FROM messages WHERE account_id=?1 AND folder=?2",
+            params![account_id, folder.as_str()],
         )?)
     }
 
@@ -305,26 +447,31 @@ impl Database {
                         .replace('_', r"\_")
                 )
             });
+        let mut args = vec![
+            filter.folder.unwrap_or_default().as_str().to_owned().into(),
+            filter.otp_only.unwrap_or(false).into(),
+            search.into(),
+            filter.category.map(|c| c.as_str().to_owned()).into(),
+        ];
+        let scope = account_scope(
+            filter.account_id.as_deref(),
+            filter.providers.as_deref(),
+            &mut args,
+        );
+        args.push(filter.limit.map_or(-1, i64::from).into());
+        args.push(filter.offset.unwrap_or_default().into());
         let sql = format!(
             r"SELECT {SUMMARY} FROM messages m JOIN accounts a ON a.id=m.account_id
-            WHERE (?1 IS NULL OR m.account_id=?1) AND (NOT ?2 OR m.otp_code IS NOT NULL)
+            WHERE m.folder=?1 AND (NOT ?2 OR m.otp_code IS NOT NULL)
             AND (?3 IS NULL OR m.subject LIKE ?3 ESCAPE '\' OR m.from_name LIKE ?3 ESCAPE '\'
             OR m.from_email LIKE ?3 ESCAPE '\' OR m.snippet LIKE ?3 ESCAPE '\'
             OR m.text_body LIKE ?3 ESCAPE '\' OR m.otp_code LIKE ?3 ESCAPE '\')
-            ORDER BY m.date_ts DESC,m.id DESC LIMIT ?4 OFFSET ?5"
+            AND (?4 IS NULL OR m.category=?4) {scope}
+            ORDER BY m.date_ts DESC,m.id DESC LIMIT ? OFFSET ?"
         );
         let conn = self.lock()?;
         let mut query = conn.prepare(&sql)?;
-        let rows = query.query_map(
-            params![
-                filter.account_id,
-                filter.otp_only.unwrap_or(false),
-                search,
-                filter.limit.map_or(-1, i64::from),
-                filter.offset.unwrap_or_default()
-            ],
-            summary,
-        )?;
+        let rows = query.query_map(params_from_iter(args), summary)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
@@ -355,11 +502,53 @@ impl Database {
     }
 
     pub fn mark_all_read(&self, account_id: Option<&str>) -> AppResult<()> {
+        self.mark_all_read_scoped(account_id, None, None)
+    }
+
+    pub fn mark_all_read_scoped(
+        &self,
+        account_id: Option<&str>,
+        providers: Option<&[ProviderKind]>,
+        folder: Option<FolderKind>,
+    ) -> AppResult<()> {
+        let mut args = vec![folder.unwrap_or_default().as_str().to_owned().into()];
+        let scope = account_scope(account_id, providers, &mut args);
         self.lock()?.execute(
-            "UPDATE messages SET is_read_local=1 WHERE ?1 IS NULL OR account_id=?1",
-            [account_id],
+            &format!("UPDATE messages SET is_read_local=1 WHERE folder=?1 AND account_id IN (SELECT a.id FROM accounts a WHERE 1 {scope})"),
+            params_from_iter(args),
         )?;
         Ok(())
+    }
+
+    pub fn get_folder_counts(
+        &self,
+        account_id: Option<&str>,
+        providers: Option<&[ProviderKind]>,
+    ) -> AppResult<FolderCounts> {
+        let mut args = Vec::new();
+        let scope = account_scope(account_id, providers, &mut args);
+        let sql = format!(
+            "SELECT
+            count(*) FILTER (WHERE m.folder='inbox'),
+            count(*) FILTER (WHERE m.folder='inbox' AND m.is_read_local=0),
+            count(*) FILTER (WHERE m.folder='junk'),
+            count(*) FILTER (WHERE m.folder='junk' AND m.is_read_local=0),
+            count(*) FILTER (WHERE m.folder='sent'),
+            count(*) FILTER (WHERE m.folder='drafts')
+            FROM messages m JOIN accounts a ON a.id=m.account_id WHERE 1 {scope}"
+        );
+        Ok(self
+            .lock()?
+            .query_row(&sql, params_from_iter(args), |row| {
+                Ok(FolderCounts {
+                    inbox: row.get(0)?,
+                    inbox_unread: row.get(1)?,
+                    junk: row.get(2)?,
+                    junk_unread: row.get(3)?,
+                    sent: row.get(4)?,
+                    drafts: row.get(5)?,
+                })
+            })?)
     }
 
     pub fn get_settings_view(&self) -> AppResult<AppSettingsView> {
@@ -390,6 +579,14 @@ impl Database {
     }
 
     pub fn update_settings(&self, input: &UpdateSettingsInput) -> AppResult<AppSettingsView> {
+        self.update_settings_with(input, |_| Ok(()))
+    }
+
+    pub(crate) fn update_settings_with(
+        &self,
+        input: &UpdateSettingsInput,
+        before_commit: impl FnOnce(&AppSettingsView) -> AppResult<()>,
+    ) -> AppResult<AppSettingsView> {
         let mut conn = self.lock()?;
         let tx = conn.transaction()?;
         let (mut view, mut secret) = settings(&tx)?;
@@ -423,11 +620,15 @@ impl Database {
             .clamp(10, 200);
         view.theme = input.theme.unwrap_or(view.theme);
         view.notify_on_otp = input.notify_on_otp.unwrap_or(view.notify_on_otp);
+        view.auto_copy_otp = input.auto_copy_otp.unwrap_or(view.auto_copy_otp);
+        view.launch_on_startup = input.launch_on_startup.unwrap_or(view.launch_on_startup);
+        view.start_minimized = input.start_minimized.unwrap_or(view.start_minimized);
         view.close_to_tray = input.close_to_tray.unwrap_or(view.close_to_tray);
         tx.execute(
             "UPDATE settings SET view_json=?1,proxy_password_dpapi_b64=?2 WHERE id=1",
             params![serde_json::to_string(&view)?, secret],
         )?;
+        before_commit(&view)?;
         tx.commit()?;
         Ok(view)
     }
@@ -444,11 +645,14 @@ fn settings(conn: &Connection) -> AppResult<(AppSettingsView, Option<String>)> {
     Ok((view, secret))
 }
 
-const SUMMARY:&str = "m.id,m.account_id,a.label,a.color,a.email,a.provider,m.uid,m.subject,m.from_name,
+const SUMMARY:&str = "m.id,m.account_id,m.folder,m.category,m.has_action_link,a.label,a.color,a.email,a.provider,m.uid,m.subject,m.from_name,
     m.from_email,m.date_ts,m.snippet,m.otp_code,m.otp_confidence,m.is_read_local,m.html_body IS NOT NULL AS has_html,m.fetched_at";
 
 fn summary(row: &Row<'_>) -> rusqlite::Result<MessageSummary> {
     Ok(MessageSummary {
+        folder: FolderKind::from_str(row.get_ref("folder")?.as_str()?),
+        category: MailCategory::from_str(row.get_ref("category")?.as_str()?),
+        has_action_link: row.get("has_action_link")?,
         id: row.get("id")?,
         account_id: row.get("account_id")?,
         account_label: row.get("label")?,
@@ -498,6 +702,9 @@ mod tests {
 
     fn message(account: &str, uid: u32) -> NewMessageRecord {
         NewMessageRecord {
+            folder: FolderKind::Inbox,
+            category: MailCategory::General,
+            has_action_link: false,
             id: format!("{account}{uid}"),
             account_id: account.into(),
             uid,
@@ -523,6 +730,196 @@ mod tests {
             db.insert_account(&record(id))?;
         }
         Ok(db)
+    }
+
+    #[test]
+    fn migrates_v1_and_reopens_without_overwriting_cursors() -> AppResult<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("mail.db");
+        {
+            let db = Database::open(&path)?;
+            let mut a = record("a");
+            a.uid_validity = Some(8);
+            a.last_uid = Some(42);
+            a.last_sync_at = Some(99);
+            db.insert_account(&a)?;
+            db.lock()?.execute_batch("
+                DROP TABLE account_folders;
+                DROP TABLE messages;
+                CREATE TABLE messages (
+                    id TEXT PRIMARY KEY NOT NULL, account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+                    uid INTEGER NOT NULL, uid_validity INTEGER NOT NULL, message_id TEXT, subject TEXT NOT NULL,
+                    from_name TEXT NOT NULL, from_email TEXT NOT NULL, to_raw TEXT NOT NULL, date_ts INTEGER NOT NULL,
+                    snippet TEXT NOT NULL, text_body TEXT, html_body TEXT, otp_code TEXT, otp_confidence INTEGER NOT NULL,
+                    fetched_at INTEGER NOT NULL, is_read_local INTEGER NOT NULL DEFAULT 0,
+                    UNIQUE(account_id,uid_validity,uid));
+                CREATE INDEX messages_date ON messages(date_ts DESC,id DESC);
+                INSERT INTO messages VALUES
+                    ('old','a',42,8,'mid','Login','n','e','to',10,'s','body','<b>hi</b>','012345',98,99,1),
+                    ('other','a',41,8,NULL,'Hi','n','e','to',9,'s',NULL,NULL,NULL,0,99,0);")?;
+        }
+        let db = Database::open(&path)?;
+        let state = db
+            .get_account_folder_state("a", FolderKind::Inbox)?
+            .unwrap();
+        assert_eq!(
+            (state.uid_validity, state.last_uid, state.last_sync_at),
+            (Some(8), Some(42), Some(99))
+        );
+        let old = db.get_message_detail("old")?.unwrap();
+        assert_eq!(old.summary.folder, FolderKind::Inbox);
+        assert_eq!(old.summary.category, MailCategory::Otp);
+        assert!(old.summary.is_read_local && !old.summary.has_action_link);
+        assert_eq!(old.summary.otp_code.as_deref(), Some("012345"));
+        assert_eq!(old.text_body.as_deref(), Some("body"));
+        assert_eq!(old.html_body.as_deref(), Some("<b>hi</b>"));
+        assert_eq!(
+            db.get_message_detail("other")?.unwrap().summary.category,
+            MailCategory::General
+        );
+        db.upsert_messages(&[NewMessageRecord {
+            folder: FolderKind::Junk,
+            uid_validity: 8,
+            ..message("a", 42)
+        }])?;
+        db.update_account_folder_state(
+            "a",
+            FolderKind::Junk,
+            Some("Spam"),
+            Some(8),
+            Some(50),
+            123,
+        )?;
+        db.update_account_sync_state("a", 8, 45, 111)?;
+        drop(db);
+        let db = Database::open(&path)?;
+        assert_eq!(db.list_messages(&MessageFilter::default())?.len(), 2);
+        assert_eq!(
+            db.get_account_folder_state("a", FolderKind::Inbox)?
+                .unwrap()
+                .last_uid,
+            Some(45)
+        );
+        let junk = db.get_account_folder_state("a", FolderKind::Junk)?.unwrap();
+        assert_eq!(
+            (junk.last_uid, junk.remote_mailbox.as_deref()),
+            (Some(50), Some("Spam"))
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn provider_group_and_folder_isolation() -> AppResult<()> {
+        let db = Database::open_in_memory()?;
+        let group = [ProviderKind::Netease163, ProviderKind::Netease126];
+        for provider in [group[0], group[1], ProviderKind::Qq] {
+            let id = provider.as_str();
+            db.insert_account(&AccountRecord {
+                provider,
+                ..record(id)
+            })?;
+            for folder in [
+                FolderKind::Inbox,
+                FolderKind::Junk,
+                FolderKind::Sent,
+                FolderKind::Drafts,
+            ] {
+                let mut m = message(id, 1);
+                m.id = format!("{id}:{}", folder.as_str());
+                m.folder = folder;
+                if folder == FolderKind::Junk {
+                    m.category = MailCategory::Otp;
+                    m.otp_code = Some("999999".into());
+                    m.has_action_link = true;
+                }
+                assert_eq!(db.upsert_messages(&[m])?.len(), 1);
+            }
+        }
+        let mut filter = MessageFilter {
+            providers: Some(group.to_vec()),
+            ..Default::default()
+        };
+        let inbox = db.list_messages(&filter)?;
+        assert_eq!(inbox.len(), 2);
+        assert!(inbox
+            .iter()
+            .all(|m| group.contains(&m.provider) && m.folder == FolderKind::Inbox));
+        assert!(db.list_account_summaries()?.iter().all(|a| (
+            a.message_count,
+            a.unread_count,
+            a.otp_count
+        ) == (1, 1, 0)));
+        filter.folder = Some(FolderKind::Junk);
+        filter.otp_only = Some(true);
+        filter.category = Some(MailCategory::Otp);
+        filter.search = Some("999".into());
+        filter.account_id = Some("126".into());
+        assert!(db.list_messages(&filter)?[0].has_action_link);
+        filter.category = Some(MailCategory::General);
+        assert!(db.list_messages(&filter)?.is_empty());
+        db.mark_all_read_scoped(None, Some(&group), Some(FolderKind::Junk))?;
+        let counts = db.get_folder_counts(None, Some(&group))?;
+        assert_eq!(
+            (
+                counts.inbox,
+                counts.inbox_unread,
+                counts.junk,
+                counts.junk_unread,
+                counts.sent,
+                counts.drafts
+            ),
+            (2, 2, 2, 0, 2, 2)
+        );
+        assert_eq!(db.get_folder_counts(Some("qq"), None)?.junk_unread, 1);
+        assert_eq!(db.get_folder_counts(Some("qq"), Some(&group))?.inbox, 0);
+        assert_eq!(db.get_folder_counts(None, Some(&[]))?.inbox, 3);
+        assert_eq!(
+            db.prune_account_folder_messages("126", FolderKind::Sent, 0)?,
+            1
+        );
+        assert_eq!(
+            db.clear_account_folder_messages("126", FolderKind::Drafts)?,
+            1
+        );
+        assert_eq!(db.clear_account_messages("126")?, 2);
+        Ok(())
+    }
+
+    #[test]
+    fn legacy_settings_default_and_persist_v2_fields() -> AppResult<()> {
+        let db = database()?;
+        let mut json = serde_json::to_value(AppSettingsView::default())?;
+        for key in ["autoCopyOtp", "launchOnStartup", "startMinimized"] {
+            json.as_object_mut().unwrap().remove(key);
+        }
+        db.lock()?
+            .execute("UPDATE settings SET view_json=?1", [json.to_string()])?;
+        let old = db.get_settings_view()?;
+        assert!(!old.auto_copy_otp && !old.launch_on_startup && old.start_minimized);
+        db.update_settings(&serde_json::from_value(serde_json::json!({
+            "autoCopyOtp":true, "launchOnStartup":true, "startMinimized":false
+        }))?)?;
+        let new = db.get_settings_view()?;
+        assert!(new.auto_copy_otp && new.launch_on_startup && !new.start_minimized);
+        Ok(())
+    }
+
+    #[test]
+    fn failed_startup_change_rolls_back_settings() -> AppResult<()> {
+        let db = database()?;
+        let input = UpdateSettingsInput {
+            launch_on_startup: Some(true),
+            start_minimized: Some(false),
+            ..Default::default()
+        };
+        let result = db.update_settings_with(&input, |settings| {
+            assert!(settings.launch_on_startup && !settings.start_minimized);
+            Err(AppError::Internal("Registry unavailable".into()))
+        });
+        assert!(result.is_err());
+        let settings = db.get_settings_view()?;
+        assert!(!settings.launch_on_startup && settings.start_minimized);
+        Ok(())
     }
 
     #[test]

@@ -1,9 +1,11 @@
 use crate::{
+    autostart,
     crypto::dpapi,
     error::{AppError, AppResult},
     mail::{
         imap_client::test_imap_connection,
         oauth_outlook::{run_outlook_pkce_flow, DEFAULT_TENANT},
+        otp::{extract_action_links, parse_https_url},
         proxy::validate_host,
         sanitizer::sanitize_email_html,
     },
@@ -313,6 +315,7 @@ pub fn get_message_detail(
     state: State<'_, AppState>,
     message_id: String,
     load_remote_images: bool,
+    dark_mode: Option<bool>,
 ) -> AppResult<MessageDetail> {
     let mut msg = state
         .db
@@ -320,12 +323,21 @@ pub fn get_message_detail(
         .ok_or_else(|| AppError::NotFound("邮件不存在".into()))?;
     state.db.mark_message_read(&message_id, true)?;
     msg.summary.is_read_local = true;
+    let action_links = extract_action_links(
+        &msg.summary.subject,
+        msg.text_body.as_deref(),
+        msg.html_body.as_deref(),
+    );
+    msg.summary.has_action_link = !action_links.is_empty();
+    let dark_mode = dark_mode.unwrap_or(false);
     let sanitized = msg
         .html_body
         .as_deref()
-        .map(|raw| sanitize_email_html(raw, load_remote_images));
+        .map(|raw| sanitize_email_html(raw, load_remote_images, dark_mode));
     let has_remote_images = sanitized.as_ref().is_some_and(|s| s.has_remote_images);
     Ok(MessageDetail {
+        action_links,
+        dark_reader_applied: dark_mode && sanitized.is_some(),
         summary: msg.summary,
         to_raw: msg.to_raw,
         message_id: msg.message_id,
@@ -346,8 +358,66 @@ pub fn mark_message_read(
 }
 
 #[tauri::command]
-pub fn mark_all_read(state: State<'_, AppState>, account_id: Option<String>) -> AppResult<()> {
-    state.db.mark_all_read(account_id.as_deref())
+pub fn mark_all_read(
+    state: State<'_, AppState>,
+    account_id: Option<String>,
+    providers: Option<Vec<ProviderKind>>,
+    folder: Option<FolderKind>,
+) -> AppResult<()> {
+    state
+        .db
+        .mark_all_read_scoped(account_id.as_deref(), providers.as_deref(), folder)
+}
+
+#[tauri::command]
+pub fn get_folder_counts(
+    state: State<'_, AppState>,
+    account_id: Option<String>,
+    providers: Option<Vec<ProviderKind>>,
+) -> AppResult<FolderCounts> {
+    state
+        .db
+        .get_folder_counts(account_id.as_deref(), providers.as_deref())
+}
+
+#[tauri::command]
+pub async fn sync_folder_now(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    folder: FolderKind,
+    account_id: Option<String>,
+    providers: Option<Vec<ProviderKind>>,
+) -> AppResult<Vec<SyncStatusEvent>> {
+    Ok(state
+        .sync_manager
+        .sync_folder_for_scope(&app, folder, account_id.as_deref(), providers.as_deref())
+        .await)
+}
+
+#[tauri::command]
+pub async fn sync_provider_group_now(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    providers: Vec<ProviderKind>,
+    folder: Option<FolderKind>,
+) -> AppResult<Vec<SyncStatusEvent>> {
+    sync_folder_now(
+        app,
+        state,
+        folder.unwrap_or_default(),
+        None,
+        Some(providers),
+    )
+    .await
+}
+
+#[tauri::command]
+pub fn open_external_url(app: AppHandle, url: String) -> AppResult<()> {
+    let parsed = parse_https_url(&url)
+        .ok_or_else(|| AppError::Validation("请输入有效的 HTTPS 链接".into()))?;
+    app.opener()
+        .open_url(parsed.as_str(), None::<&str>)
+        .map_err(|_| AppError::Internal("无法启动系统浏览器".into()))
 }
 
 #[tauri::command]
@@ -380,7 +450,12 @@ pub fn update_settings(
     state: State<'_, AppState>,
     input: UpdateSettingsInput,
 ) -> AppResult<AppSettingsView> {
-    let settings = state.db.update_settings(&input)?;
+    let settings = state.db.update_settings_with(&input, |settings| {
+        if input.launch_on_startup.is_some() || input.start_minimized.is_some() {
+            autostart::set_autostart(settings.launch_on_startup, settings.start_minimized)?;
+        }
+        Ok(())
+    })?;
     state.sync_manager.notify_settings_changed();
     Ok(settings)
 }

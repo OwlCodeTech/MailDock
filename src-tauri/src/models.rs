@@ -1,5 +1,87 @@
 use serde::{Deserialize, Serialize};
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FolderKind {
+    #[default]
+    Inbox,
+    Junk,
+    Sent,
+    Drafts,
+}
+
+impl FolderKind {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Inbox => "inbox",
+            Self::Junk => "junk",
+            Self::Sent => "sent",
+            Self::Drafts => "drafts",
+        }
+    }
+
+    pub fn from_str(s: &str) -> Self {
+        match s.to_ascii_lowercase().as_str() {
+            "junk" => Self::Junk,
+            "sent" => Self::Sent,
+            "drafts" => Self::Drafts,
+            _ => Self::Inbox,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MailCategory {
+    Otp,
+    Security,
+    Billing,
+    Order,
+    #[default]
+    General,
+}
+
+impl MailCategory {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Otp => "otp",
+            Self::Security => "security",
+            Self::Billing => "billing",
+            Self::Order => "order",
+            Self::General => "general",
+        }
+    }
+
+    pub fn from_str(s: &str) -> Self {
+        match s.to_ascii_lowercase().as_str() {
+            "otp" => Self::Otp,
+            "security" => Self::Security,
+            "billing" => Self::Billing,
+            "order" => Self::Order,
+            _ => Self::General,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ActionLink {
+    pub label: String,
+    pub url: String,
+    pub domain: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderCounts {
+    pub inbox: u32,
+    pub inbox_unread: u32,
+    pub junk: u32,
+    pub junk_unread: u32,
+    pub sent: u32,
+    pub drafts: u32,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ProviderKind {
@@ -280,8 +362,18 @@ pub struct AppSettingsView {
     pub max_messages_per_account: u32,
     pub theme: ThemeMode,
     pub notify_on_otp: bool,
+    #[serde(default)]
+    pub auto_copy_otp: bool,
+    #[serde(default)]
+    pub launch_on_startup: bool,
+    #[serde(default = "default_true")]
+    pub start_minimized: bool,
     pub close_to_tray: bool,
     pub outlook_default_client_id: Option<String>,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 impl Default for AppSettingsView {
@@ -297,13 +389,16 @@ impl Default for AppSettingsView {
             max_messages_per_account: 30,
             theme: ThemeMode::System,
             notify_on_otp: true,
+            auto_copy_otp: false,
+            launch_on_startup: false,
+            start_minimized: true,
             close_to_tray: true,
             outlook_default_client_id: None,
         }
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateSettingsInput {
     pub proxy_enabled: Option<bool>,
@@ -317,12 +412,18 @@ pub struct UpdateSettingsInput {
     pub max_messages_per_account: Option<u32>,
     pub theme: Option<ThemeMode>,
     pub notify_on_otp: Option<bool>,
+    pub auto_copy_otp: Option<bool>,
+    pub launch_on_startup: Option<bool>,
+    pub start_minimized: Option<bool>,
     pub close_to_tray: Option<bool>,
     pub outlook_default_client_id: Option<String>,
 }
 
 #[derive(Debug, Clone)]
 pub struct NewMessageRecord {
+    pub folder: FolderKind,
+    pub category: MailCategory,
+    pub has_action_link: bool,
     pub id: String,
     pub account_id: String,
     pub uid: u32,
@@ -344,6 +445,9 @@ pub struct NewMessageRecord {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MessageSummary {
+    pub folder: FolderKind,
+    pub category: MailCategory,
+    pub has_action_link: bool,
     pub id: String,
     pub account_id: String,
     pub account_label: String,
@@ -366,6 +470,8 @@ pub struct MessageSummary {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MessageDetail {
+    pub action_links: Vec<ActionLink>,
+    pub dark_reader_applied: bool,
     pub summary: MessageSummary,
     pub to_raw: String,
     pub message_id: Option<String>,
@@ -379,6 +485,9 @@ pub struct MessageDetail {
 #[serde(rename_all = "camelCase")]
 pub struct MessageFilter {
     pub account_id: Option<String>,
+    pub providers: Option<Vec<ProviderKind>>,
+    pub folder: Option<FolderKind>,
+    pub category: Option<MailCategory>,
     pub search: Option<String>,
     pub otp_only: Option<bool>,
     pub limit: Option<u32>,
@@ -406,6 +515,7 @@ pub struct SyncStatusEvent {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NewOtpEvent {
+    pub auto_copied: bool,
     pub message_id: String,
     pub account_id: String,
     pub account_label: String,

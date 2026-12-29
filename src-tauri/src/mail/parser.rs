@@ -1,4 +1,8 @@
-use super::{otp::extract_otp, sanitizer::html_to_plain_text};
+use super::{
+    otp::{classify_mail, extract_action_links, extract_otp},
+    sanitizer::html_to_plain_text,
+};
+use crate::models::MailCategory;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use mail_parser::{Message, MessageParser, MimeHeaders, PartType};
 use regex::Regex;
@@ -6,6 +10,8 @@ use std::{collections::HashMap, sync::LazyLock};
 
 #[derive(Debug, Clone)]
 pub struct ParsedEmail {
+    pub category: MailCategory,
+    pub has_action_link: bool,
     pub message_id: Option<String>,
     pub subject: String,
     pub from_name: String,
@@ -93,6 +99,8 @@ pub fn parse_raw_email(raw: &[u8], fallback_date_ts: i64) -> ParsedEmail {
         .take(160)
         .collect();
     ParsedEmail {
+        category: classify_mail(&subject, text_body.as_deref(), alternative, otp.is_some()),
+        has_action_link: !extract_action_links(&subject, text_body.as_deref(), html).is_empty(),
         message_id: msg.and_then(Message::message_id).map(str::to_owned),
         subject,
         from_name: from.and_then(|a| a.name()).unwrap_or_default().to_owned(),
@@ -124,6 +132,13 @@ pub fn parse_raw_email(raw: &[u8], fallback_date_ts: i64) -> ParsedEmail {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn html_magic_link_and_category() {
+        let mail = parse_raw_email(b"Subject: Security alert\r\nContent-Type: text/html\r\n\r\n<a href='https://example.com/t/1'>Confirm</a>",0);
+        assert!(mail.has_action_link);
+        assert_eq!(mail.category, MailCategory::Security);
+    }
 
     #[test]
     fn english() {

@@ -29,7 +29,27 @@ fn image_allowed(value: &str, allow: bool) -> bool {
             .is_some_and(|p| p.eq_ignore_ascii_case("data:image/"))
 }
 
-pub fn sanitize_email_html(raw_html: &str, allow_remote_images: bool) -> SanitizedHtml {
+const DARK_READER: &str = "
+    :root { color-scheme: dark; }
+    body { background: #0f1115; color: #e4e4e7; }
+    a { color: #60a5fa; }
+    blockquote { border-left-color: #3f3f46; color: #a1a1aa; }
+    hr, table, td, th { border-color: #27272a; }
+    pre, code { background: #18181b; color: #e4e4e7; }";
+
+const LIGHT_READER: &str = "
+    :root { color-scheme: light; }
+    body { background: #ffffff; color: #18181b; }
+    a { color: #1d4ed8; }
+    blockquote { border-left-color: #d4d4d8; color: #52525b; }
+    hr, table, td, th { border-color: #e4e4e7; }
+    pre, code { background: #f4f4f5; color: #18181b; }";
+
+pub fn sanitize_email_html(
+    raw_html: &str,
+    allow_remote_images: bool,
+    dark_mode: bool,
+) -> SanitizedHtml {
     static CSS_REMOTE: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r#"(?i)url\(\s*['"]?\s*(?:https?:|//)"#).unwrap());
     // Ammonia parses a fragment, so the HTML parser discards the outer body attributes.
@@ -80,8 +100,9 @@ pub fn sanitize_email_html(raw_html: &str, allow_remote_images: bool) -> Sanitiz
     } else {
         "data:"
     };
+    let theme = if dark_mode { DARK_READER } else { LIGHT_READER };
     let html = format!(
-        r#"<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src {images}; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; object-src 'none'"><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{{overflow-wrap:anywhere;font:1rem/1.5 system-ui}}img,table{{max-width:100%}}img{{height:auto}}pre{{white-space:pre-wrap}}</style></head><body>{fragment}</body></html>"#
+        r#"<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src {images}; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; object-src 'none'"><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{{overflow-wrap:anywhere;font:1rem/1.5 system-ui}}img,table{{max-width:100%}}img{{height:auto}}pre{{white-space:pre-wrap}}blockquote{{border-left:3px solid;padding-left:1em}}{theme}</style></head><body>{fragment}</body></html>"#
     );
     SanitizedHtml {
         html,
@@ -102,10 +123,34 @@ mod tests {
     use super::*;
 
     #[test]
+    fn dark_reader_preserves_csp_and_image_blocking() {
+        let raw = "<img src='https://tracker/pixel'><script>alert(1)</script>";
+        let dark = sanitize_email_html(raw, false, true);
+        assert!(
+            dark.has_remote_images
+                && !dark.html.contains("tracker")
+                && !dark.html.contains("<script")
+        );
+        for style in [
+            "color-scheme: dark",
+            "#0f1115",
+            "#60a5fa",
+            "default-src 'none'; img-src data:;",
+            "object-src 'none'",
+        ] {
+            assert!(dark.html.contains(style));
+        }
+        assert!(sanitize_email_html(raw, false, false)
+            .html
+            .contains("#ffffff"));
+    }
+
+    #[test]
     fn removes_active_content() {
         let out = sanitize_email_html(
             r#"<script>alert(1)</script><iframe></iframe><form><input></form><a href="javascript:bad()" onclick="bad()">ok</a><img onerror=bad()><a href="data:text/html,bad">x</a>"#,
             true,
+            false,
         );
         for bad in [
             "<script",
@@ -130,7 +175,7 @@ mod tests {
             r#"<table background="//tracker/z"></table>"#,
             r#"<p style="background:url('HTTPS://tracker/p')">x</p>"#,
         ] {
-            let out = sanitize_email_html(raw, false);
+            let out = sanitize_email_html(raw, false, false);
             assert!(out.has_remote_images, "{raw}");
             assert!(!out.html.contains("tracker"));
             assert!(out.html.contains("img-src data:;"));
@@ -139,19 +184,23 @@ mod tests {
 
     #[test]
     fn explicit_allow() {
-        let out = sanitize_email_html("<img src='https://tracker/img'>", true);
+        let out = sanitize_email_html("<img src='https://tracker/img'>", true, false);
         assert!(out.has_remote_images && out.html.contains("https://tracker/img"));
         assert!(out.html.contains("img-src data: https: http:"));
     }
 
     #[test]
     fn document_background_and_safe_css() {
-        let blocked =
-            sanitize_email_html("<body background='https://tracker/bg'>text</body>", false);
+        let blocked = sanitize_email_html(
+            "<body background='https://tracker/bg'>text</body>",
+            false,
+            false,
+        );
         assert!(blocked.has_remote_images && !blocked.html.contains("tracker"));
         let allowed = sanitize_email_html(
             "<p style=\"background:url('https://tracker/bg');position:fixed\">text</p>",
             true,
+            false,
         );
         assert!(allowed.has_remote_images && allowed.html.contains("https://tracker/bg"));
         assert!(!allowed.html.contains("fixed"));
@@ -159,7 +208,7 @@ mod tests {
 
     #[test]
     fn keeps_inline_images() {
-        let out = sanitize_email_html("<img src='data:image/png;base64,AABB'>", false);
+        let out = sanitize_email_html("<img src='data:image/png;base64,AABB'>", false, false);
         assert!(!out.has_remote_images);
         assert!(out.html.contains("data:image/png;base64,AABB"));
     }

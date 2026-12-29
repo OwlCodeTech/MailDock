@@ -4,11 +4,14 @@ use super::{
 };
 use crate::{
     error::{AppError, AppResult},
-    models::{AccountSecret, NewMessageRecord, ProviderKind, ProxyConfig, TestConnectionResult},
+    models::{
+        AccountSecret, FolderKind, NewMessageRecord, ProviderKind, ProxyConfig,
+        TestConnectionResult,
+    },
 };
 use async_imap::{
     error::Error,
-    imap_proto::{Response, Status},
+    imap_proto::{NameAttribute, Response, Status},
     types::{Fetch, Mailbox},
     Authenticator, Client, Session,
 };
@@ -43,6 +46,8 @@ impl From<AccountSecret> for ImapAuth {
 }
 
 pub struct ImapFetchParams {
+    pub folder: FolderKind,
+    pub cached_remote_mailbox: Option<String>,
     pub account_id: String,
     pub provider: ProviderKind,
     pub email: String,
@@ -56,7 +61,9 @@ pub struct ImapFetchParams {
     pub max_messages: u32,
 }
 
+#[derive(Default)]
 pub struct ImapSyncResult {
+    pub resolved_mailbox: Option<String>,
     pub uid_validity: u32,
     pub last_uid: Option<u32>,
     pub inbox_total: u32,
@@ -148,12 +155,12 @@ async fn connect(
     }
 }
 
-async fn open_inbox<T: Transport>(
+async fn login<T: Transport>(
     client: Client<T>,
     provider: ProviderKind,
     email: &str,
     auth: &ImapAuth,
-) -> AppResult<(Session<T>, Mailbox)> {
+) -> AppResult<Session<T>> {
     let mut session = match auth {
         ImapAuth::Password(password) => client.login(email, password).await,
         ImapAuth::XOAuth2(access_token) => {
@@ -180,11 +187,102 @@ async fn open_inbox<T: Transport>(
             .await
             .map_err(|e| diagnostic(provider, e, false))?;
     }
-    let mailbox = session
-        .examine("INBOX")
-        .await
-        .map_err(|e| diagnostic(provider, e, false))?;
-    Ok((session, mailbox))
+    Ok(session)
+}
+
+fn matches_name(folder: FolderKind, name: &str) -> bool {
+    let aliases: &[&str] = match folder {
+        FolderKind::Inbox => &["inbox"],
+        FolderKind::Junk => &[
+            "junk",
+            "spam",
+            "junk e-mail",
+            "junk email",
+            "bulk mail",
+            "[gmail]/spam",
+            "&V4NXPpCuTvY-",
+            "垃圾邮件",
+        ],
+        FolderKind::Sent => &[
+            "sent",
+            "sent messages",
+            "sent items",
+            "sent mail",
+            "[gmail]/sent mail",
+            "&XfJT0ZAB-",
+            "已发送",
+        ],
+        FolderKind::Drafts => &["drafts", "draft", "[gmail]/drafts", "&g0l6P3ux-", "草稿箱"],
+    };
+    aliases.iter().any(|alias| name.eq_ignore_ascii_case(alias))
+}
+
+fn matches_attribute(folder: FolderKind, attr: &NameAttribute<'_>) -> bool {
+    match attr {
+        NameAttribute::Junk => folder == FolderKind::Junk,
+        NameAttribute::Sent => folder == FolderKind::Sent,
+        NameAttribute::Drafts => folder == FolderKind::Drafts,
+        NameAttribute::Extension(value) => value
+            .trim_start_matches('\\')
+            .eq_ignore_ascii_case(folder.as_str()),
+        _ => false,
+    }
+}
+
+async fn resolve_mailbox<T: Transport>(
+    session: &mut Session<T>,
+    p: &ImapFetchParams,
+) -> Result<Option<(String, Mailbox)>, Error> {
+    if p.folder == FolderKind::Inbox {
+        return Ok(Some(("INBOX".into(), session.examine("INBOX").await?)));
+    }
+    if let Some(name) = &p.cached_remote_mailbox {
+        if let Ok(mailbox) = session.examine(name).await {
+            return Ok(Some((name.clone(), mailbox)));
+        }
+    }
+    let names = session
+        .list(Some(""), Some("*"))
+        .await?
+        .try_collect::<Vec<_>>()
+        .await?;
+    let mut selectable = names
+        .iter()
+        .filter(|n| !n.attributes().contains(&NameAttribute::NoSelect));
+    let candidate = selectable
+        .clone()
+        .find(|n| {
+            n.attributes()
+                .iter()
+                .any(|attr| matches_attribute(p.folder, attr))
+        })
+        .or_else(|| selectable.find(|n| matches_name(p.folder, n.name())));
+    let Some(name) = candidate.map(|n| n.name()) else {
+        return Ok(None);
+    };
+    match session.examine(name).await {
+        Ok(mailbox) => Ok(Some((name.to_owned(), mailbox))),
+        // A folder may disappear between LIST and EXAMINE. Preserve genuine account errors.
+        Err(Error::No(message)) => {
+            let lower = message.to_ascii_lowercase();
+            if [
+                "nonexistent",
+                "not found",
+                "doesn't exist",
+                "does not exist",
+                "no such mailbox",
+                "不存在",
+            ]
+            .iter()
+            .any(|hint| lower.contains(hint))
+            {
+                Ok(None)
+            } else {
+                Err(Error::No(message))
+            }
+        }
+        Err(err) => Err(err),
+    }
 }
 
 pub async fn test_imap_connection(
@@ -199,7 +297,11 @@ pub async fn test_imap_connection(
     let start = Instant::now();
     timeout(Duration::from_secs(45), async {
         let client = connect(host, port, use_tls, proxy).await?;
-        let (mut session, mailbox) = open_inbox(client, provider, email, &auth).await?;
+        let mut session = login(client, provider, email, &auth).await?;
+        let mailbox = session
+            .examine("INBOX")
+            .await
+            .map_err(|e| diagnostic(provider, e, false))?;
         session
             .logout()
             .await
@@ -235,7 +337,7 @@ fn newest_uids(mut uids: Vec<u32>, prev: u32, limit: u32) -> String {
 impl ImapSyncResult {
     async fn read_bodies(
         &mut self,
-        account_id: &str,
+        params: &ImapFetchParams,
         stream: impl Stream<Item = Result<Fetch, Error>>,
     ) -> Result<(), Error> {
         futures::pin_mut!(stream);
@@ -249,8 +351,17 @@ impl ImapSyncResult {
                 .unwrap_or_else(|| Utc::now().timestamp());
             let mail = parse_raw_email(raw, fallback_ts);
             self.messages.push(NewMessageRecord {
-                id: format!("{}:{}:{}", account_id, self.uid_validity, uid),
-                account_id: account_id.to_owned(),
+                id: format!(
+                    "{}:{}:{}:{}",
+                    params.account_id,
+                    params.folder.as_str(),
+                    self.uid_validity,
+                    uid
+                ),
+                account_id: params.account_id.clone(),
+                folder: params.folder,
+                category: mail.category,
+                has_action_link: mail.has_action_link,
                 uid,
                 uid_validity: self.uid_validity,
                 message_id: mail.message_id,
@@ -272,20 +383,27 @@ impl ImapSyncResult {
     }
 }
 
-async fn fetch_inbox<T: Transport>(
+async fn fetch_folder<T: Transport>(
     session: &mut Session<T>,
+    name: String,
     mbox: &Mailbox,
     p: &ImapFetchParams,
 ) -> Result<ImapSyncResult, Error> {
     let uid_validity = mbox.uid_validity.unwrap_or_default();
+    // UIDs are scoped to a remote mailbox even when two mailboxes share UIDVALIDITY.
+    let changed = p.prev_uid_validity.is_some_and(|old| old != uid_validity)
+        || p.cached_remote_mailbox
+            .as_ref()
+            .is_some_and(|old| old != &name);
     let previous = p
         .prev_last_uid
-        .filter(|_| uid_validity != 0 && p.prev_uid_validity == Some(uid_validity));
+        .filter(|_| !changed && uid_validity != 0 && p.prev_uid_validity == Some(uid_validity));
     let mut result = ImapSyncResult {
+        resolved_mailbox: Some(name),
         uid_validity,
         last_uid: previous,
         inbox_total: mbox.exists,
-        uid_validity_changed: p.prev_uid_validity.is_some_and(|old| old != uid_validity),
+        uid_validity_changed: changed,
         messages: Vec::new(),
     };
     if mbox.exists == 0 || p.max_messages == 0 {
@@ -308,30 +426,31 @@ async fn fetch_inbox<T: Transport>(
         };
         if !uids.is_empty() {
             result
-                .read_bodies(&p.account_id, session.uid_fetch(uids, BODIES).await?)
+                .read_bodies(p, session.uid_fetch(uids, BODIES).await?)
                 .await?;
         }
     } else {
         let range = sequence_range(mbox.exists, p.max_messages);
         result
-            .read_bodies(&p.account_id, session.fetch(range, BODIES).await?)
+            .read_bodies(p, session.fetch(range, BODIES).await?)
             .await?;
     }
     Ok(result)
 }
 
-async fn sync_inbox<T: Transport>(
+async fn sync_folder<T: Transport>(
     client: Client<T>,
     p: &ImapFetchParams,
 ) -> AppResult<ImapSyncResult> {
-    let (mut session, mailbox) = open_inbox(client, p.provider, &p.email, &p.auth).await?;
-    let result = fetch_inbox(&mut session, &mailbox, p)
-        .await
-        .map_err(|e| diagnostic(p.provider, e, false))?;
-    session
-        .logout()
-        .await
-        .map_err(|e| diagnostic(p.provider, e, false))?;
+    let mut session = login(client, p.provider, &p.email, &p.auth).await?;
+    let result = match resolve_mailbox(&mut session, p).await {
+        Ok(Some((name, mailbox))) => fetch_folder(&mut session, name, &mailbox, p).await,
+        Ok(None) => Ok(ImapSyncResult::default()),
+        Err(err) => Err(err),
+    };
+    let logout = session.logout().await;
+    let result = result.map_err(|e| diagnostic(p.provider, e, false))?;
+    logout.map_err(|e| diagnostic(p.provider, e, false))?;
     Ok(result)
 }
 
@@ -344,7 +463,7 @@ pub async fn fetch_latest_messages(params: &ImapFetchParams) -> AppResult<ImapSy
             params.proxy.as_ref(),
         )
         .await?;
-        sync_inbox(client, params).await
+        sync_folder(client, params).await
     })
     .await
     .map_err(|_| AppError::Network("同步超时，请检查网络和代理设置".into()))?
@@ -437,6 +556,22 @@ mod tests {
         next: u32,
         fetches: Vec<(&'static str, String)>,
     ) -> ImapSyncResult {
+        let mut commands = vec![(
+            "EXAMINE \"INBOX\"",
+            format!(
+                "* {exists} EXISTS\r\n* OK [UIDVALIDITY 9] valid\r\n* OK [UIDNEXT {next}] next\r\n"
+            ),
+        )];
+        commands.extend(fetches);
+        mock_folder(FolderKind::Inbox, None, previous, commands).await
+    }
+
+    async fn mock_folder(
+        folder: FolderKind,
+        cached: Option<&str>,
+        previous: Option<(u32, u32)>,
+        fetches: Vec<(&'static str, String)>,
+    ) -> ImapSyncResult {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let server = tokio::spawn(async move {
@@ -444,12 +579,13 @@ mod tests {
             socket.write_all(b"* OK ready\r\n").await.unwrap();
             let mut commands = vec![
                 ("LOGIN \"u@test\" \"test\"", String::new()),
-                (concat!("ID (\"name\" \"MailDock\" \"version\" \"0.1.0\" ",
-                    "\"vendor\" \"MailDock\" \"support-email\" \"support@maildock.local\")"),
-                    "* ID (\"name\" \"test\")\r\n".into()),
-                ("EXAMINE \"INBOX\"", format!(
-                    "* {exists} EXISTS\r\n* OK [UIDVALIDITY 9] valid\r\n* OK [UIDNEXT {next}] next\r\n"
-                )),
+                (
+                    concat!(
+                        "ID (\"name\" \"MailDock\" \"version\" \"0.1.0\" ",
+                        "\"vendor\" \"MailDock\" \"support-email\" \"support@maildock.local\")"
+                    ),
+                    "* ID (\"name\" \"test\")\r\n".into(),
+                ),
             ];
             commands.extend(fetches);
             commands.push(("LOGOUT", "* BYE logout\r\n".into()));
@@ -458,13 +594,17 @@ mod tests {
                 socket.read_line(&mut line).await.unwrap();
                 let (tag, command) = line.trim_end().split_once(' ').unwrap();
                 assert_eq!(command, expected);
-                socket
-                    .write_all(format!("{data}{tag} OK done\r\n").as_bytes())
-                    .await
-                    .unwrap();
+                let response = if data.starts_with("NO ") {
+                    format!("{tag} {data}\r\n")
+                } else {
+                    format!("{data}{tag} OK done\r\n")
+                };
+                socket.write_all(response.as_bytes()).await.unwrap();
             }
         });
         let params = ImapFetchParams {
+            folder,
+            cached_remote_mailbox: cached.map(str::to_owned),
             account_id: "acct".into(),
             provider: ProviderKind::Netease163,
             email: "u@test".into(),
@@ -479,7 +619,7 @@ mod tests {
         };
         let mut client = Client::new(TcpStream::connect(addr).await.unwrap());
         greeting(&mut client).await.unwrap();
-        let res = timeout(Duration::from_secs(5), sync_inbox(client, &params))
+        let res = timeout(Duration::from_secs(5), sync_folder(client, &params))
             .await
             .unwrap();
         server.await.unwrap();
@@ -489,6 +629,93 @@ mod tests {
     fn body(uid: u32) -> String {
         let raw = "Subject: Example\r\n\r\nYour OTP is 123456.";
         format!("* 2 FETCH (UID {uid} INTERNALDATE \"01-Jan-2020 00:00:00 +0000\" BODY[] {{{}}}\r\n{raw})\r\n",raw.len())
+    }
+
+    #[tokio::test]
+    async fn special_use_precedes_name_and_stale_cache() {
+        for (folder, attr, alias) in [
+            (FolderKind::Junk, "\\Junk", "[Gmail]/Spam"),
+            (FolderKind::Sent, "\\Sent", "Sent Items"),
+            (FolderKind::Drafts, "\\Drafts", "Draft"),
+        ] {
+            let list =
+                format!("* LIST () \"/\" \"{alias}\"\r\n* LIST ({attr}) \"/\" \"Localized\"\r\n");
+            let result = mock_folder(
+                folder,
+                Some("Old"),
+                Some((9, 123)),
+                vec![
+                    ("EXAMINE \"Old\"", "NO Mailbox not found".into()),
+                    ("LIST \"\" *", list),
+                    (
+                        "EXAMINE \"Localized\"",
+                        "* 1 EXISTS\r\n* OK [UIDVALIDITY 9] valid\r\n".into(),
+                    ),
+                    ("FETCH 1:1 (UID INTERNALDATE BODY.PEEK[])", body(5)),
+                ],
+            )
+            .await;
+            assert_eq!(result.resolved_mailbox.as_deref(), Some("Localized"));
+            assert!(result.uid_validity_changed);
+            assert_eq!(result.messages[0].folder, folder);
+        }
+    }
+
+    #[test]
+    fn localized_names() {
+        for (folder, names) in [
+            (
+                FolderKind::Junk,
+                ["[Gmail]/Spam", "&V4NXPpCuTvY-", "垃圾邮件"],
+            ),
+            (
+                FolderKind::Sent,
+                ["[Gmail]/Sent Mail", "&XfJT0ZAB-", "已发送"],
+            ),
+            (
+                FolderKind::Drafts,
+                ["[Gmail]/Drafts", "&g0l6P3ux-", "草稿箱"],
+            ),
+        ] {
+            for name in names {
+                assert!(matches_name(folder, name));
+            }
+            assert!(!matches_name(folder, "INBOX"));
+        }
+    }
+
+    #[tokio::test]
+    async fn cached_and_missing_mailboxes() {
+        let cached = mock_folder(
+            FolderKind::Junk,
+            Some("Spam"),
+            None,
+            vec![("EXAMINE \"Spam\"", "* 0 EXISTS\r\n".into())],
+        )
+        .await;
+        assert_eq!(cached.resolved_mailbox.as_deref(), Some("Spam"));
+        let missing = mock_folder(
+            FolderKind::Junk,
+            None,
+            None,
+            vec![(
+                "LIST \"\" *",
+                "* LIST (\\Noselect) \"/\" \"Spam\"\r\n* LIST () \"/\" \"INBOX\"\r\n".into(),
+            )],
+        )
+        .await;
+        assert!(missing.resolved_mailbox.is_none() && missing.messages.is_empty());
+        let gone = mock_folder(
+            FolderKind::Junk,
+            None,
+            None,
+            vec![
+                ("LIST \"\" *", "* LIST () \"/\" \"Spam\"\r\n".into()),
+                ("EXAMINE \"Spam\"", "NO Mailbox not found".into()),
+            ],
+        )
+        .await;
+        assert!(gone.resolved_mailbox.is_none() && gone.messages.is_empty());
     }
 
     #[tokio::test]
@@ -502,7 +729,7 @@ mod tests {
         .await;
         assert!(res.uid_validity_changed);
         assert_eq!(res.last_uid, Some(42));
-        assert_eq!(res.messages[0].id, "acct:9:42");
+        assert_eq!(res.messages[0].id, "acct:inbox:9:42");
         assert_eq!(res.messages[0].date_ts, 1577836800);
         assert_eq!(res.messages[0].otp_code.as_deref(), Some("123456"));
     }
