@@ -4,19 +4,25 @@ import {
   Check,
   Code2,
   Copy,
+  ExternalLink,
   FileText,
   Image as ImageIcon,
   KeyRound,
+  Link2,
   Loader2,
   Lock,
   Mail,
   MailOpen,
+  Moon,
   RefreshCw,
   ShieldCheck,
+  Sun,
 } from "lucide-react";
 import {
+  FOLDER_LABELS,
   formatFullDateTime,
   formatOtpDisplay,
+  isOtpFresh,
   PROVIDER_META,
 } from "../lib/format";
 import type { MessageDetail } from "../types";
@@ -25,26 +31,43 @@ interface MessageReaderProps {
   detail: MessageDetail | null;
   isLoading: boolean;
   isLoadingImages: boolean;
+  isDarkTheme: boolean;
+  useDarkReader: boolean;
   error: string | null;
   onRetry: () => void;
   onLoadRemoteImages: () => void;
+  onToggleDarkReader: () => void;
   onToggleRead: (messageId: string, nextIsRead: boolean) => void;
   onCopyOtp: (code: string) => Promise<void>;
+  onOpenExternalUrl: (url: string) => Promise<void>;
 }
 
 export function MessageReader({
   detail,
   isLoading,
   isLoadingImages,
+  isDarkTheme,
+  useDarkReader,
   error,
   onRetry,
   onLoadRemoteImages,
+  onToggleDarkReader,
   onToggleRead,
   onCopyOtp,
+  onOpenExternalUrl,
 }: MessageReaderProps) {
   const [viewMode, setViewMode] = useState<"html" | "text">("html");
   const [copiedOtp, setCopiedOtp] = useState(false);
+  const [openingUrl, setOpeningUrl] = useState<string | null>(null);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const interval = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 30_000);
+    return () => window.clearInterval(interval);
+  }, []);
 
   useEffect(() => {
     if (detail) {
@@ -73,6 +96,15 @@ export function MessageReader({
       }, 2000);
     } catch {
       // Error toast handled in parent
+    }
+  };
+
+  const handleOpenLink = async (url: string) => {
+    setOpeningUrl(url);
+    try {
+      await onOpenExternalUrl(url);
+    } finally {
+      setOpeningUrl((current) => (current === url ? null : current));
     }
   };
 
@@ -152,6 +184,12 @@ export function MessageReader({
         <div className="mt-6 flex flex-wrap items-center justify-center gap-3 text-[11px] text-zinc-400 dark:text-zinc-500">
           <span className="inline-flex items-center gap-1.5">
             <kbd className="rounded border border-zinc-200 bg-zinc-50 px-1.5 py-0.5 font-mono text-[10px] text-zinc-600 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300">
+              Ctrl + Shift + C
+            </kbd>
+            <span>复制最新验证码</span>
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <kbd className="rounded border border-zinc-200 bg-zinc-50 px-1.5 py-0.5 font-mono text-[10px] text-zinc-600 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300">
               Ctrl + R
             </kbd>
             <span>立即刷新</span>
@@ -179,6 +217,8 @@ export function MessageReader({
   const senderDisplay = summary.fromName.trim()
     ? `${summary.fromName} <${summary.fromEmail}>`
     : summary.fromEmail;
+  const freshOtp = summary.otpCode ? isOtpFresh(summary.dateTs, nowMs) : false;
+  const isDarkSurface = isDarkTheme && useDarkReader;
 
   return (
     <main className="flex h-full min-w-0 flex-1 flex-col bg-white dark:bg-zinc-950">
@@ -195,6 +235,11 @@ export function MessageReader({
           <span className="rounded bg-zinc-100 px-1.5 py-0.5 text-[10px] font-medium text-zinc-500 dark:bg-zinc-900 dark:text-zinc-400">
             {providerMeta.shortName}
           </span>
+          {summary.folder !== "inbox" && (
+            <span className="rounded bg-zinc-100 px-1.5 py-0.5 text-[10px] font-medium text-zinc-500 dark:bg-zinc-900 dark:text-zinc-400">
+              {FOLDER_LABELS[summary.folder]}
+            </span>
+          )}
         </div>
 
         <div className="flex shrink-0 items-center gap-2">
@@ -227,6 +272,35 @@ export function MessageReader({
             </div>
           )}
 
+          {hasHtml && viewMode === "html" && isDarkTheme && (
+            <button
+              type="button"
+              onClick={onToggleDarkReader}
+              title={
+                useDarkReader
+                  ? "当前深色阅读模式，点击切换为原始白底"
+                  : "当前原始白底，点击切换为深色阅读模式"
+              }
+              className={`inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-[11.5px] font-medium transition-colors ${
+                useDarkReader
+                  ? "border-zinc-700 bg-zinc-800 text-zinc-100 hover:bg-zinc-700"
+                  : "border-zinc-300 bg-white text-zinc-800 hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200"
+              }`}
+            >
+              {useDarkReader ? (
+                <>
+                  <Moon className="h-3 w-3 text-blue-400" />
+                  <span>深色阅读</span>
+                </>
+              ) : (
+                <>
+                  <Sun className="h-3 w-3 text-amber-500" />
+                  <span>原始白底</span>
+                </>
+              )}
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => onToggleRead(summary.id, !summary.isReadLocal)}
@@ -248,20 +322,54 @@ export function MessageReader({
         </div>
       </div>
 
-      {/* Scrollable Header + Pinned OTP + Content */}
+      {/* Scrollable Header + Pinned OTP + Magic Links + Content */}
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden px-6 pt-5 pb-5">
-        {/* Pinned Verification Code Hero Banner */}
+        {/* Pinned Verification Code Hero Banner with Freshness Decay */}
         {summary.otpCode && (
-          <div className="mb-4 flex shrink-0 flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-200/90 bg-emerald-50/75 px-4 py-3 dark:border-emerald-500/25 dark:bg-emerald-500/10">
+          <div
+            className={`mb-4 flex shrink-0 flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3 transition-colors ${
+              freshOtp
+                ? "border-emerald-200/90 bg-emerald-50/75 dark:border-emerald-500/25 dark:bg-emerald-500/10"
+                : "border-zinc-200/90 bg-zinc-50/90 dark:border-zinc-800 dark:bg-zinc-900/70"
+            }`}
+          >
             <div className="flex items-center gap-3">
-              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-emerald-600/12 text-emerald-700 dark:bg-emerald-400/15 dark:text-emerald-300">
+              <div
+                className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${
+                  freshOtp
+                    ? "bg-emerald-600/12 text-emerald-700 dark:bg-emerald-400/15 dark:text-emerald-300"
+                    : "bg-zinc-200/80 text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400"
+                }`}
+              >
                 <KeyRound className="h-4 w-4" />
               </div>
               <div>
-                <div className="text-[11px] font-medium text-emerald-700/85 dark:text-emerald-300/85">
-                  智能识别验证码
+                <div
+                  className={`flex items-center gap-1.5 text-[11px] font-medium ${
+                    freshOtp
+                      ? "text-emerald-700/90 dark:text-emerald-300/90"
+                      : "text-zinc-500 dark:text-zinc-400"
+                  }`}
+                >
+                  {freshOtp && (
+                    <span className="relative flex h-2 w-2">
+                      <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+                      <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-500" />
+                    </span>
+                  )}
+                  <span>
+                    {freshOtp
+                      ? "刚刚收到 · 智能识别验证码"
+                      : "历史验证码（可能已过期）"}
+                  </span>
                 </div>
-                <div className="mt-0.5 font-mono text-2xl leading-none font-semibold tracking-[0.14em] tabular-nums text-emerald-950 select-all dark:text-emerald-100">
+                <div
+                  className={`mt-0.5 font-mono text-2xl leading-none font-semibold tracking-[0.14em] tabular-nums select-all ${
+                    freshOtp
+                      ? "text-emerald-950 dark:text-emerald-100"
+                      : "text-zinc-700 dark:text-zinc-300"
+                  }`}
+                >
                   {formatOtpDisplay(summary.otpCode)}
                 </div>
               </div>
@@ -273,7 +381,9 @@ export function MessageReader({
               className={`inline-flex h-9 items-center gap-1.5 rounded-lg px-4 text-xs font-medium shadow-2xs transition-colors ${
                 copiedOtp
                   ? "bg-emerald-700 text-white dark:bg-emerald-400 dark:text-zinc-950"
-                  : "bg-emerald-600 text-white hover:bg-emerald-700 dark:bg-emerald-500 dark:text-zinc-950 dark:hover:bg-emerald-400"
+                  : freshOtp
+                    ? "bg-emerald-600 text-white hover:bg-emerald-700 dark:bg-emerald-500 dark:text-zinc-950 dark:hover:bg-emerald-400"
+                    : "border border-zinc-300 bg-white text-zinc-700 hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700"
               }`}
             >
               {copiedOtp ? (
@@ -325,6 +435,57 @@ export function MessageReader({
           </div>
         </div>
 
+        {/* Magic Link Safe Confirmation Banner */}
+        {detail.actionLinks.length > 0 && (
+          <div className="mt-3.5 shrink-0 rounded-xl border border-blue-200/85 bg-blue-50/70 px-3.5 py-2.5 dark:border-blue-500/25 dark:bg-blue-500/10">
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-blue-900 dark:text-blue-200">
+                <Link2 className="h-3.5 w-3.5 shrink-0 text-blue-600 dark:text-blue-400" />
+                <span>检测到安全验证 / 登录链接</span>
+              </div>
+              <span className="text-[10.5px] text-blue-700/75 dark:text-blue-300/75">
+                打开前请核对目标域名
+              </span>
+            </div>
+
+            <div className="space-y-1.5">
+              {detail.actionLinks.map((link, idx) => {
+                const isOpening = openingUrl === link.url;
+                return (
+                  <div
+                    key={`${link.url}-${idx}`}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-blue-200/70 bg-white/85 px-2.5 py-1.5 dark:border-blue-500/20 dark:bg-zinc-950/60"
+                  >
+                    <div className="flex min-w-0 flex-wrap items-center gap-2">
+                      <span className="truncate text-xs font-medium text-zinc-800 dark:text-zinc-200">
+                        {link.label}
+                      </span>
+                      <span className="inline-flex items-center gap-1 rounded-md border border-blue-200/80 bg-blue-50 px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-blue-700 dark:border-blue-500/30 dark:bg-blue-500/15 dark:text-blue-300">
+                        <Lock className="h-2.5 w-2.5 shrink-0" />
+                        <span>https://{link.domain}</span>
+                      </span>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => void handleOpenLink(link.url)}
+                      disabled={isOpening}
+                      className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md bg-blue-600 px-2.5 text-[11px] font-medium text-white shadow-2xs transition-colors hover:bg-blue-700 disabled:opacity-50 dark:bg-blue-500 dark:hover:bg-blue-400"
+                    >
+                      {isOpening ? (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      ) : (
+                        <ExternalLink className="h-3 w-3" />
+                      )}
+                      <span>在浏览器中打开</span>
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         {/* Remote Tracking Image Privacy Banner */}
         {detail.hasRemoteImages &&
           !detail.remoteImagesLoaded &&
@@ -356,12 +517,18 @@ export function MessageReader({
         {/* Email Body Area */}
         <div className="mt-4 flex min-h-0 flex-1 flex-col overflow-hidden">
           {viewMode === "html" && hasHtml ? (
-            <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-zinc-200/80 bg-white dark:border-zinc-800/80">
+            <div
+              className={`flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-zinc-200/80 dark:border-zinc-800/80 ${
+                isDarkSurface ? "bg-[#0f1115]" : "bg-white"
+              }`}
+            >
               <iframe
                 sandbox=""
                 title="邮件正文"
                 srcDoc={detail.sanitizedHtml ?? ""}
-                className="w-full flex-1 rounded-lg border-0 bg-white"
+                className={`w-full flex-1 rounded-lg border-0 ${
+                  isDarkSurface ? "bg-[#0f1115]" : "bg-white"
+                }`}
               />
             </div>
           ) : (

@@ -5,9 +5,11 @@ import { MessageReader } from "./components/MessageReader";
 import { SettingsModal } from "./components/SettingsModal";
 import { Sidebar } from "./components/Sidebar";
 import { ToastContainer } from "./components/Toast";
+import { DEFAULT_FOLDER_COUNTS, FOLDER_LABELS } from "./lib/format";
 import {
   copyToClipboard,
   formatError,
+  getFolderCounts,
   getMessageDetail,
   getSettings,
   isTauriRuntime,
@@ -18,14 +20,20 @@ import {
   onMailUpdated,
   onNewOtp,
   onSyncStatus,
+  openExternalUrl,
   syncAccountNow,
   syncAllNow,
+  syncFolderNow,
+  syncProviderGroupNow,
   updateSettings,
 } from "./lib/tauri";
 import {
   DEFAULT_SETTINGS,
   type AccountSummary,
   type AppSettingsView,
+  type FolderCounts,
+  type FolderKind,
+  type MailCategory,
   type MessageDetail,
   type MessageSummary,
   type ProviderKind,
@@ -38,17 +46,102 @@ import {
 
 const THEME_CYCLE: ThemeMode[] = ["system", "light", "dark"];
 
+const SIDEBAR_WIDTH_KEY = "maildock:sidebar-width";
+const LIST_WIDTH_KEY = "maildock:list-width";
+const SIDEBAR_MIN = 216;
+const SIDEBAR_MAX = 340;
+const SIDEBAR_DEFAULT = 256;
+const LIST_MIN = 300;
+const LIST_MAX = 520;
+const LIST_DEFAULT = 376;
+
+function clamp(val: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, val));
+}
+
+function readStoredWidth(
+  key: string,
+  fallback: number,
+  min: number,
+  max: number
+): number {
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return fallback;
+    const parsed = Number.parseInt(raw, 10);
+    if (Number.isFinite(parsed)) {
+      return clamp(parsed, min, max);
+    }
+  } catch {
+    // Ignore storage read errors
+  }
+  return fallback;
+}
+
+function getScopeQueryParams(scope: ViewScope): {
+  accountId: string | null;
+  providers: ProviderKind[] | null;
+} {
+  if (scope.kind === "account") {
+    return { accountId: scope.accountId, providers: null };
+  }
+  if (scope.kind === "provider") {
+    return { accountId: null, providers: scope.providers };
+  }
+  return { accountId: null, providers: null };
+}
+
 export default function App() {
   const [accounts, setAccounts] = useState<AccountSummary[]>([]);
   const [settings, setSettings] = useState<AppSettingsView>(DEFAULT_SETTINGS);
   const [viewScope, setViewScope] = useState<ViewScope>({ kind: "all" });
+  const [activeFolder, setActiveFolder] = useState<FolderKind>("inbox");
+  const [activeCategory, setActiveCategory] = useState<MailCategory | null>(
+    null
+  );
+  const [folderCounts, setFolderCounts] = useState<FolderCounts>(
+    DEFAULT_FOLDER_COUNTS
+  );
+
+  // Resizable Pane Widths
+  const [sidebarWidth, setSidebarWidth] = useState<number>(() =>
+    readStoredWidth(SIDEBAR_WIDTH_KEY, SIDEBAR_DEFAULT, SIDEBAR_MIN, SIDEBAR_MAX)
+  );
+  const [listWidth, setListWidth] = useState<number>(() =>
+    readStoredWidth(LIST_WIDTH_KEY, LIST_DEFAULT, LIST_MIN, LIST_MAX)
+  );
+  const [draggingPane, setDraggingPane] = useState<"sidebar" | "list" | null>(
+    null
+  );
+  const dragStartRef = useRef<{
+    pane: "sidebar" | "list";
+    startX: number;
+    startWidth: number;
+  } | null>(null);
+  const sidebarWidthRef = useRef(sidebarWidth);
+  const listWidthRef = useRef(listWidth);
+
+  useEffect(() => {
+    sidebarWidthRef.current = sidebarWidth;
+  }, [sidebarWidth]);
+
+  useEffect(() => {
+    listWidthRef.current = listWidth;
+  }, [listWidth]);
+
+  // Theme & Dark Reader
+  const [isDarkTheme, setIsDarkTheme] = useState<boolean>(() => {
+    if (typeof window === "undefined") return false;
+    return window.matchMedia("(prefers-color-scheme: dark)").matches;
+  });
+  const [useDarkReader, setUseDarkReader] = useState<boolean>(true);
+  const effectiveDarkMode = isDarkTheme && useDarkReader;
 
   const [messages, setMessages] = useState<MessageSummary[]>([]);
   const [messagesLoading, setMessagesLoading] = useState(false);
 
   const [searchQuery, setSearchQuery] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
-  const [otpOnlyChip, setOtpOnlyChip] = useState(false);
 
   const [selectedMessageId, setSelectedMessageId] = useState<string | null>(
     null
@@ -64,6 +157,7 @@ export default function App() {
     Record<string, SyncStatusEvent>
   >({});
   const [isSyncingAll, setIsSyncingAll] = useState(false);
+  const [syncingFolder, setSyncingFolder] = useState<FolderKind | null>(null);
 
   // Modals
   const [accountModalOpen, setAccountModalOpen] = useState(false);
@@ -83,6 +177,7 @@ export default function App() {
 
   const searchInputRef = useRef<HTMLInputElement>(null);
   const messagesReqIdRef = useRef(0);
+  const countsReqIdRef = useRef(0);
   const detailReqIdRef = useRef(0);
 
   const dismissToast = useCallback((id: string) => {
@@ -96,7 +191,8 @@ export default function App() {
 
   const pushToast = useCallback(
     (
-      toast: Omit<Extract<ToastItem, { kind: "success" | "info" | "error" }>, "id">
+      toast:
+        | Omit<Extract<ToastItem, { kind: "success" | "info" | "error" }>, "id">
         | Omit<Extract<ToastItem, { kind: "otp" }>, "id">,
       durationMs?: number
     ) => {
@@ -121,16 +217,73 @@ export default function App() {
     };
   }, []);
 
+  // Pane drag-resize handlers
+  useEffect(() => {
+    if (!draggingPane) return;
+
+    const handleMouseMove = (e: MouseEvent) => {
+      const state = dragStartRef.current;
+      if (!state) return;
+      const delta = e.clientX - state.startX;
+      if (state.pane === "sidebar") {
+        setSidebarWidth(clamp(state.startWidth + delta, SIDEBAR_MIN, SIDEBAR_MAX));
+      } else {
+        setListWidth(clamp(state.startWidth + delta, LIST_MIN, LIST_MAX));
+      }
+    };
+
+    const handleMouseUp = () => {
+      const state = dragStartRef.current;
+      if (state) {
+        try {
+          if (state.pane === "sidebar") {
+            window.localStorage.setItem(
+              SIDEBAR_WIDTH_KEY,
+              String(sidebarWidthRef.current)
+            );
+          } else {
+            window.localStorage.setItem(
+              LIST_WIDTH_KEY,
+              String(listWidthRef.current)
+            );
+          }
+        } catch {
+          // Ignore storage write errors
+        }
+      }
+      dragStartRef.current = null;
+      setDraggingPane(null);
+    };
+
+    window.addEventListener("mousemove", handleMouseMove);
+    window.addEventListener("mouseup", handleMouseUp);
+    return () => {
+      window.removeEventListener("mousemove", handleMouseMove);
+      window.removeEventListener("mouseup", handleMouseUp);
+    };
+  }, [draggingPane]);
+
+  const startResize = (pane: "sidebar" | "list", e: React.MouseEvent) => {
+    e.preventDefault();
+    dragStartRef.current = {
+      pane,
+      startX: e.clientX,
+      startWidth: pane === "sidebar" ? sidebarWidth : listWidth,
+    };
+    setDraggingPane(pane);
+  };
+
   // Theme application (Tailwind v4 class-based dark mode)
   useEffect(() => {
     const root = document.documentElement;
     const mediaQuery = window.matchMedia("(prefers-color-scheme: dark)");
 
     const applyTheme = () => {
-      const isDark =
+      const dark =
         settings.theme === "dark" ||
         (settings.theme === "system" && mediaQuery.matches);
-      root.classList.toggle("dark", isDark);
+      root.classList.toggle("dark", dark);
+      setIsDarkTheme(dark);
     };
 
     applyTheme();
@@ -161,16 +314,35 @@ export default function App() {
     }
   }, [pushToast]);
 
-  // Fetch messages for current scope & filters
+  // Fetch folder counts for active scope
+  const refreshFolderCounts = useCallback(async () => {
+    if (!isTauriRuntime()) return;
+    const reqId = ++countsReqIdRef.current;
+    const { accountId, providers } = getScopeQueryParams(viewScope);
+    try {
+      const counts = await getFolderCounts(accountId, providers);
+      if (reqId === countsReqIdRef.current) {
+        setFolderCounts(counts);
+      }
+    } catch {
+      // Non-fatal; keep previous counts
+    }
+  }, [viewScope]);
+
+  // Fetch messages for current scope, folder & filters
   const refreshMessages = useCallback(async () => {
     if (!isTauriRuntime()) return;
     const reqId = ++messagesReqIdRef.current;
     setMessagesLoading(true);
+    const { accountId, providers } = getScopeQueryParams(viewScope);
     try {
       const result = await listMessages({
-        accountId: viewScope.kind === "account" ? viewScope.accountId : null,
+        accountId,
+        providers,
+        folder: activeFolder,
+        category: activeCategory,
         search: debouncedSearch.trim() ? debouncedSearch.trim() : null,
-        otpOnly: viewScope.kind === "otp" || otpOnlyChip ? true : null,
+        otpOnly: null,
         limit: 200,
         offset: 0,
       });
@@ -190,7 +362,7 @@ export default function App() {
         setMessagesLoading(false);
       }
     }
-  }, [viewScope, debouncedSearch, otpOnlyChip, pushToast]);
+  }, [viewScope, activeFolder, activeCategory, debouncedSearch, pushToast]);
 
   // Initial load of settings & accounts
   useEffect(() => {
@@ -215,16 +387,26 @@ export default function App() {
     })();
   }, [pushToast]);
 
-  // Reload messages whenever scope/filters change
+  // Reload folder counts whenever scope changes
+  useEffect(() => {
+    void refreshFolderCounts();
+  }, [refreshFolderCounts]);
+
+  // Reload messages whenever scope/folder/filters change
   useEffect(() => {
     void refreshMessages();
   }, [refreshMessages]);
 
   // Load message detail
   const loadMessageDetailById = useCallback(
-    async (messageId: string, loadRemoteImages: boolean) => {
+    async (
+      messageId: string,
+      loadRemoteImages: boolean,
+      darkModeOverride?: boolean
+    ) => {
       if (!isTauriRuntime()) return;
       const reqId = ++detailReqIdRef.current;
+      const darkMode = darkModeOverride ?? effectiveDarkMode;
       if (loadRemoteImages) {
         setDetailLoadingImages(true);
       } else {
@@ -232,7 +414,11 @@ export default function App() {
         setDetailError(null);
       }
       try {
-        const detail = await getMessageDetail(messageId, loadRemoteImages);
+        const detail = await getMessageDetail(
+          messageId,
+          loadRemoteImages,
+          darkMode
+        );
         if (reqId === detailReqIdRef.current) {
           setMessageDetail(detail);
           setDetailError(null);
@@ -258,8 +444,31 @@ export default function App() {
         }
       }
     },
-    [pushToast]
+    [effectiveDarkMode, pushToast]
   );
+
+  // Re-fetch currently open message when dark mode surface changes
+  const prevEffectiveDarkRef = useRef(effectiveDarkMode);
+  useEffect(() => {
+    if (prevEffectiveDarkRef.current === effectiveDarkMode) return;
+    prevEffectiveDarkRef.current = effectiveDarkMode;
+    if (selectedMessageId && isTauriRuntime()) {
+      void loadMessageDetailById(
+        selectedMessageId,
+        messageDetail?.remoteImagesLoaded ?? false,
+        effectiveDarkMode
+      );
+    }
+  }, [
+    effectiveDarkMode,
+    selectedMessageId,
+    messageDetail?.remoteImagesLoaded,
+    loadMessageDetailById,
+  ]);
+
+  const handleToggleDarkReader = useCallback(() => {
+    setUseDarkReader((prev) => !prev);
+  }, []);
 
   // Select a message from list
   const handleSelectMessage = useCallback(
@@ -272,20 +481,34 @@ export default function App() {
         setMessages((prev) =>
           prev.map((m) => (m.id === msg.id ? { ...m, isReadLocal: true } : m))
         );
-        setAccounts((prev) =>
-          prev.map((acc) =>
-            acc.id === msg.accountId
-              ? { ...acc, unreadCount: Math.max(0, acc.unreadCount - 1) }
-              : acc
-          )
-        );
-        void markMessageRead(msg.id, true).catch(() => {
-          void refreshAccounts();
-          void refreshMessages();
-        });
+        if (msg.folder === "inbox") {
+          setAccounts((prev) =>
+            prev.map((acc) =>
+              acc.id === msg.accountId
+                ? { ...acc, unreadCount: Math.max(0, acc.unreadCount - 1) }
+                : acc
+            )
+          );
+          setFolderCounts((prev) => ({
+            ...prev,
+            inboxUnread: Math.max(0, prev.inboxUnread - 1),
+          }));
+        } else if (msg.folder === "junk") {
+          setFolderCounts((prev) => ({
+            ...prev,
+            junkUnread: Math.max(0, prev.junkUnread - 1),
+          }));
+        }
+        void markMessageRead(msg.id, true)
+          .then(() => refreshFolderCounts())
+          .catch(() => {
+            void refreshAccounts();
+            void refreshFolderCounts();
+            void refreshMessages();
+          });
       }
     },
-    [loadMessageDetailById, refreshAccounts, refreshMessages]
+    [loadMessageDetailById, refreshAccounts, refreshFolderCounts, refreshMessages]
   );
 
   const handleToggleRead = useCallback(
@@ -306,7 +529,7 @@ export default function App() {
               }
             : prev
         );
-        await refreshAccounts();
+        await Promise.all([refreshAccounts(), refreshFolderCounts()]);
       } catch (err) {
         pushToast({
           kind: "error",
@@ -315,22 +538,21 @@ export default function App() {
         });
       }
     },
-    [refreshAccounts, pushToast]
+    [refreshAccounts, refreshFolderCounts, pushToast]
   );
 
   const handleMarkAllRead = useCallback(async () => {
     if (!isTauriRuntime()) return;
-    const accountId =
-      viewScope.kind === "account" ? viewScope.accountId : null;
+    const { accountId, providers } = getScopeQueryParams(viewScope);
     try {
-      await markAllRead(accountId);
+      await markAllRead(accountId, providers, activeFolder);
       setMessages((prev) => prev.map((m) => ({ ...m, isReadLocal: true })));
       setMessageDetail((prev) =>
         prev
           ? { ...prev, summary: { ...prev.summary, isReadLocal: true } }
           : prev
       );
-      await refreshAccounts();
+      await Promise.all([refreshAccounts(), refreshFolderCounts()]);
       pushToast({ kind: "success", title: "已全部标记为已读" });
     } catch (err) {
       pushToast({
@@ -339,7 +561,88 @@ export default function App() {
         description: formatError(err),
       });
     }
-  }, [viewScope, refreshAccounts, pushToast]);
+  }, [viewScope, activeFolder, refreshAccounts, refreshFolderCounts, pushToast]);
+
+  const handleSyncFolder = useCallback(
+    async (folder: FolderKind, silent = false) => {
+      if (!isTauriRuntime() || accounts.length === 0) return;
+      const { accountId, providers } = getScopeQueryParams(viewScope);
+      setSyncingFolder(folder);
+      try {
+        const results = await syncFolderNow(folder, accountId, providers);
+        setSyncStatusMap((prev) => {
+          const next = { ...prev };
+          for (const ev of results) {
+            next[ev.accountId] = ev;
+          }
+          return next;
+        });
+        await Promise.all([
+          refreshAccounts(),
+          refreshFolderCounts(),
+          refreshMessages(),
+        ]);
+        if (!silent) {
+          const totalNew = results.reduce((sum, r) => sum + r.newCount, 0);
+          const failedCount = results.filter((r) => r.state === "error").length;
+          if (failedCount > 0) {
+            pushToast({
+              kind: "error",
+              title: `${FOLDER_LABELS[folder]}同步部分失败`,
+              description: `${failedCount} 个邮箱出现错误，请查看列表顶部诊断栏`,
+            });
+          } else if (totalNew > 0) {
+            pushToast({
+              kind: "success",
+              title: `${FOLDER_LABELS[folder]}同步完成，拉取 ${totalNew} 封新邮件`,
+            });
+          } else {
+            pushToast({
+              kind: "info",
+              title: `${FOLDER_LABELS[folder]}已是最新`,
+            });
+          }
+        }
+      } catch (err) {
+        if (!silent) {
+          pushToast({
+            kind: "error",
+            title: `同步${FOLDER_LABELS[folder]}失败`,
+            description: formatError(err),
+          });
+        }
+      } finally {
+        setSyncingFolder((current) => (current === folder ? null : current));
+      }
+    },
+    [
+      accounts.length,
+      viewScope,
+      refreshAccounts,
+      refreshFolderCounts,
+      refreshMessages,
+      pushToast,
+    ]
+  );
+
+  const handleSelectFolder = useCallback(
+    (nextFolder: FolderKind) => {
+      setActiveFolder(nextFolder);
+      if (nextFolder === "inbox" || accounts.length === 0 || !isTauriRuntime()) {
+        return;
+      }
+      const cachedCount =
+        nextFolder === "junk"
+          ? folderCounts.junk
+          : nextFolder === "sent"
+            ? folderCounts.sent
+            : folderCounts.drafts;
+      if (cachedCount === 0) {
+        void handleSyncFolder(nextFolder, true);
+      }
+    },
+    [accounts.length, folderCounts, handleSyncFolder]
+  );
 
   const handleSyncAccount = useCallback(
     async (accountId: string) => {
@@ -357,7 +660,11 @@ export default function App() {
       try {
         const result = await syncAccountNow(accountId);
         setSyncStatusMap((prev) => ({ ...prev, [accountId]: result }));
-        await Promise.all([refreshAccounts(), refreshMessages()]);
+        await Promise.all([
+          refreshAccounts(),
+          refreshFolderCounts(),
+          refreshMessages(),
+        ]);
         if (result.state === "error" && result.error) {
           pushToast({
             kind: "error",
@@ -389,14 +696,88 @@ export default function App() {
         });
       }
     },
-    [refreshAccounts, refreshMessages, pushToast]
+    [refreshAccounts, refreshFolderCounts, refreshMessages, pushToast]
+  );
+
+  const handleSyncProviderGroup = useCallback(
+    async (providers: ProviderKind[]) => {
+      if (!isTauriRuntime()) return;
+      const targetIds = accounts
+        .filter((a) => a.enabled && providers.includes(a.provider))
+        .map((a) => a.id);
+      if (targetIds.length === 0) return;
+
+      setSyncStatusMap((prev) => {
+        const next = { ...prev };
+        for (const id of targetIds) {
+          next[id] = {
+            accountId: id,
+            state: "syncing",
+            error: null,
+            syncedAt: prev[id]?.syncedAt ?? null,
+            newCount: 0,
+          };
+        }
+        return next;
+      });
+
+      try {
+        const results = await syncProviderGroupNow(providers, activeFolder);
+        setSyncStatusMap((prev) => {
+          const next = { ...prev };
+          for (const ev of results) {
+            next[ev.accountId] = ev;
+          }
+          return next;
+        });
+        await Promise.all([
+          refreshAccounts(),
+          refreshFolderCounts(),
+          refreshMessages(),
+        ]);
+        const totalNew = results.reduce((sum, r) => sum + r.newCount, 0);
+        const failedCount = results.filter((r) => r.state === "error").length;
+        if (failedCount > 0) {
+          pushToast({
+            kind: "error",
+            title: `${failedCount} 个分组邮箱同步失败`,
+            description: "请查看列表顶部错误诊断栏",
+          });
+        } else if (totalNew > 0) {
+          pushToast({
+            kind: "success",
+            title: `分组同步完成，收到 ${totalNew} 封新邮件`,
+          });
+        } else {
+          pushToast({ kind: "info", title: "该分组邮箱已是最新" });
+        }
+      } catch (err) {
+        pushToast({
+          kind: "error",
+          title: "分组同步失败",
+          description: formatError(err),
+        });
+        await refreshAccounts();
+      }
+    },
+    [
+      accounts,
+      activeFolder,
+      refreshAccounts,
+      refreshFolderCounts,
+      refreshMessages,
+      pushToast,
+    ]
   );
 
   const handleRefreshAll = useCallback(async () => {
     if (!isTauriRuntime() || accounts.length === 0 || isSyncingAll) return;
     setIsSyncingAll(true);
     try {
-      const results = await syncAllNow();
+      const results =
+        activeFolder === "inbox"
+          ? await syncAllNow()
+          : await syncFolderNow(activeFolder, null, null);
       setSyncStatusMap((prev) => {
         const next = { ...prev };
         for (const ev of results) {
@@ -404,14 +785,18 @@ export default function App() {
         }
         return next;
       });
-      await Promise.all([refreshAccounts(), refreshMessages()]);
+      await Promise.all([
+        refreshAccounts(),
+        refreshFolderCounts(),
+        refreshMessages(),
+      ]);
       const totalNew = results.reduce((sum, r) => sum + r.newCount, 0);
       const failedCount = results.filter((r) => r.state === "error").length;
       if (failedCount > 0) {
         pushToast({
           kind: "error",
           title: `${failedCount} 个邮箱同步失败`,
-          description: "鼠标悬停左侧红点图标可查看错误详情",
+          description: "请查看邮件列表顶部的诊断提示",
         });
       } else if (totalNew > 0) {
         pushToast({
@@ -430,7 +815,15 @@ export default function App() {
     } finally {
       setIsSyncingAll(false);
     }
-  }, [accounts.length, isSyncingAll, refreshAccounts, refreshMessages, pushToast]);
+  }, [
+    accounts.length,
+    isSyncingAll,
+    activeFolder,
+    refreshAccounts,
+    refreshFolderCounts,
+    refreshMessages,
+    pushToast,
+  ]);
 
   const handleCopyOtp = useCallback(
     async (code: string) => {
@@ -448,6 +841,68 @@ export default function App() {
           description: formatError(err),
         });
         throw err;
+      }
+    },
+    [pushToast]
+  );
+
+  const handleCopyLatestOtp = useCallback(async () => {
+    try {
+      let latestOtpMsg: MessageSummary | null = null;
+      for (const msg of messages) {
+        if (msg.otpCode) {
+          if (!latestOtpMsg || msg.dateTs > latestOtpMsg.dateTs) {
+            latestOtpMsg = msg;
+          }
+        }
+      }
+
+      if (!latestOtpMsg && isTauriRuntime()) {
+        const fallback = await listMessages({
+          otpOnly: true,
+          folder: "inbox",
+          limit: 1,
+        });
+        latestOtpMsg = fallback[0] ?? null;
+      }
+
+      if (!latestOtpMsg || !latestOtpMsg.otpCode) {
+        pushToast({
+          kind: "info",
+          title: "当前没有可复制的验证码",
+        });
+        return;
+      }
+
+      await copyToClipboard(latestOtpMsg.otpCode);
+      const sender = latestOtpMsg.fromName.trim() || latestOtpMsg.fromEmail;
+      pushToast({
+        kind: "success",
+        title: `已复制最新验证码 ${latestOtpMsg.otpCode} · 来自 ${sender}`,
+      });
+    } catch (err) {
+      pushToast({
+        kind: "error",
+        title: "复制最新验证码失败",
+        description: formatError(err),
+      });
+    }
+  }, [messages, pushToast]);
+
+  const handleOpenExternalUrl = useCallback(
+    async (url: string) => {
+      try {
+        if (isTauriRuntime()) {
+          await openExternalUrl(url);
+        } else {
+          window.open(url, "_blank", "noopener,noreferrer");
+        }
+      } catch (err) {
+        pushToast({
+          kind: "error",
+          title: "打开外部链接失败",
+          description: formatError(err),
+        });
       }
     },
     [pushToast]
@@ -475,22 +930,30 @@ export default function App() {
       setSelectedMessageId(messageId);
       void loadMessageDetailById(messageId, false);
       void markMessageRead(messageId, true)
-        .then(() => Promise.all([refreshAccounts(), refreshMessages()]))
+        .then(() =>
+          Promise.all([
+            refreshAccounts(),
+            refreshFolderCounts(),
+            refreshMessages(),
+          ])
+        )
         .catch(() => {});
     },
-    [loadMessageDetailById, refreshAccounts, refreshMessages]
+    [loadMessageDetailById, refreshAccounts, refreshFolderCounts, refreshMessages]
   );
 
   // Refs for live event subscriptions so listeners never go stale
   const refreshAccountsRef = useRef(refreshAccounts);
+  const refreshFolderCountsRef = useRef(refreshFolderCounts);
   const refreshMessagesRef = useRef(refreshMessages);
   const pushToastRef = useRef(pushToast);
 
   useEffect(() => {
     refreshAccountsRef.current = refreshAccounts;
+    refreshFolderCountsRef.current = refreshFolderCounts;
     refreshMessagesRef.current = refreshMessages;
     pushToastRef.current = pushToast;
-  }, [refreshAccounts, refreshMessages, pushToast]);
+  }, [refreshAccounts, refreshFolderCounts, refreshMessages, pushToast]);
 
   // Subscribe to Tauri real-time backend events
   useEffect(() => {
@@ -505,6 +968,7 @@ export default function App() {
           setSyncStatusMap((prev) => ({ ...prev, [event.accountId]: event }));
           if (event.state === "idle" || event.state === "error") {
             void refreshAccountsRef.current();
+            void refreshFolderCountsRef.current();
             if (event.state === "idle" && event.newCount > 0) {
               void refreshMessagesRef.current();
             }
@@ -513,12 +977,14 @@ export default function App() {
         onMailUpdated(() => {
           if (!active) return;
           void refreshAccountsRef.current();
+          void refreshFolderCountsRef.current();
           void refreshMessagesRef.current();
         }),
         onNewOtp((otpEvent) => {
           if (!active) return;
           pushToastRef.current({ kind: "otp", otp: otpEvent }, 9000);
           void refreshAccountsRef.current();
+          void refreshFolderCountsRef.current();
           void refreshMessagesRef.current();
         }),
       ]);
@@ -544,6 +1010,14 @@ export default function App() {
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       const mod = e.ctrlKey || e.metaKey;
+
+      if (mod && e.shiftKey && e.key.toLowerCase() === "c") {
+        if (!accountModalOpen && !settingsModalOpen) {
+          e.preventDefault();
+          void handleCopyLatestOtp();
+        }
+        return;
+      }
 
       if (mod && e.key.toLowerCase() === "k") {
         e.preventDefault();
@@ -601,12 +1075,14 @@ export default function App() {
     settingsModalOpen,
     messages,
     selectedMessageId,
+    handleCopyLatestOtp,
     handleRefreshAll,
     handleSelectMessage,
   ]);
 
   const anySyncing =
     isSyncingAll ||
+    syncingFolder !== null ||
     Object.values(syncStatusMap).some((s) => s.state === "syncing");
 
   const handleOpenAddAccount = (preset?: ProviderKind) => {
@@ -627,64 +1103,125 @@ export default function App() {
   };
 
   return (
-    <div className="flex h-screen w-screen overflow-hidden bg-zinc-50 text-zinc-900 dark:bg-zinc-950 dark:text-zinc-100">
-      {/* Left Rail: Accounts & Navigation */}
+    <div
+      className={`flex h-screen w-screen overflow-hidden bg-zinc-50 text-zinc-900 dark:bg-zinc-950 dark:text-zinc-100 ${
+        draggingPane ? "cursor-col-resize select-none" : ""
+      }`}
+    >
+      {/* Pointer capture overlay during resize so iframe never swallows mouse events */}
+      {draggingPane && (
+        <div className="fixed inset-0 z-50 cursor-col-resize select-none" />
+      )}
+
+      {/* Left Rail: Unified Inbox, Multi-Folder Switcher & Provider Tree */}
       <Sidebar
+        width={sidebarWidth}
         accounts={accounts}
         settings={settings}
         viewScope={viewScope}
+        activeFolder={activeFolder}
+        folderCounts={folderCounts}
         syncStatusMap={syncStatusMap}
         isSyncingAll={isSyncingAll}
-        onSelectScope={(scope) => {
-          setViewScope(scope);
-          if (scope.kind === "otp") {
-            setOtpOnlyChip(false);
-          }
-        }}
+        syncingFolder={syncingFolder}
+        onSelectScope={(scope) => setViewScope(scope)}
+        onSelectFolder={handleSelectFolder}
         onRefreshAll={() => void handleRefreshAll()}
+        onSyncProviderGroup={(providers) =>
+          void handleSyncProviderGroup(providers)
+        }
         onSyncAccount={(id) => void handleSyncAccount(id)}
-        onAddAccount={() => handleOpenAddAccount()}
+        onAddAccount={(preset) => handleOpenAddAccount(preset)}
         onEditAccount={handleOpenEditAccount}
         onOpenSettings={handleOpenSettings}
         onCycleTheme={() => void handleCycleTheme()}
       />
 
+      {/* Resize Handle: Sidebar <-> MessageList */}
+      <div
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="调整侧边栏宽度"
+        onMouseDown={(e) => startResize("sidebar", e)}
+        className="group relative z-20 w-0 shrink-0 cursor-col-resize"
+      >
+        <div className="absolute inset-y-0 -left-[3px] w-[7px]">
+          <div
+            className={`mx-auto h-full w-px transition-colors ${
+              draggingPane === "sidebar"
+                ? "bg-blue-500/55"
+                : "bg-transparent group-hover:bg-blue-500/40"
+            }`}
+          />
+        </div>
+      </div>
+
       {/* Middle Pane: Unified / Filtered Timeline */}
       <MessageList
         ref={searchInputRef}
+        width={listWidth}
         accounts={accounts}
         messages={messages}
         viewScope={viewScope}
+        activeFolder={activeFolder}
+        activeCategory={activeCategory}
         selectedMessageId={selectedMessageId}
         searchQuery={searchQuery}
-        otpOnlyChip={otpOnlyChip}
+        syncStatusMap={syncStatusMap}
         isLoading={messagesLoading}
         isSyncing={anySyncing}
         onSearchChange={setSearchQuery}
-        onToggleOtpOnlyChip={() => setOtpOnlyChip((prev) => !prev)}
+        onSelectCategory={setActiveCategory}
         onSelectMessage={handleSelectMessage}
         onMarkAllRead={() => void handleMarkAllRead()}
         onCopyOtp={handleCopyOtp}
         onAddAccountWithPreset={handleOpenAddAccount}
         onRefresh={() => {
-          if (viewScope.kind === "account") {
+          if (activeFolder !== "inbox") {
+            void handleSyncFolder(activeFolder);
+          } else if (viewScope.kind === "account") {
             void handleSyncAccount(viewScope.accountId);
+          } else if (viewScope.kind === "provider") {
+            void handleSyncProviderGroup(viewScope.providers);
           } else {
             void handleRefreshAll();
           }
         }}
+        onRetryAccount={(accountId) => void handleSyncAccount(accountId)}
+        onEditAccount={handleOpenEditAccount}
         onClearFilters={() => {
           setSearchQuery("");
           setDebouncedSearch("");
-          setOtpOnlyChip(false);
+          setActiveCategory(null);
         }}
       />
 
-      {/* Right Pane: Sandboxed Email Reader + OTP Hero */}
+      {/* Resize Handle: MessageList <-> MessageReader */}
+      <div
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="调整邮件列表宽度"
+        onMouseDown={(e) => startResize("list", e)}
+        className="group relative z-20 w-0 shrink-0 cursor-col-resize"
+      >
+        <div className="absolute inset-y-0 -left-[3px] w-[7px]">
+          <div
+            className={`mx-auto h-full w-px transition-colors ${
+              draggingPane === "list"
+                ? "bg-blue-500/55"
+                : "bg-transparent group-hover:bg-blue-500/40"
+            }`}
+          />
+        </div>
+      </div>
+
+      {/* Right Pane: Sandboxed Email Reader + OTP Hero + Magic Links + Dark Reader */}
       <MessageReader
         detail={messageDetail}
         isLoading={detailLoading}
         isLoadingImages={detailLoadingImages}
+        isDarkTheme={isDarkTheme}
+        useDarkReader={useDarkReader}
         error={detailError}
         onRetry={() => {
           if (selectedMessageId) {
@@ -696,8 +1233,10 @@ export default function App() {
             void loadMessageDetailById(selectedMessageId, true);
           }
         }}
+        onToggleDarkReader={handleToggleDarkReader}
         onToggleRead={(id, nextIsRead) => void handleToggleRead(id, nextIsRead)}
         onCopyOtp={handleCopyOtp}
+        onOpenExternalUrl={handleOpenExternalUrl}
       />
 
       {/* Add / Edit Account Modal */}
@@ -716,6 +1255,7 @@ export default function App() {
               : `已更新邮箱「${savedAccount.label}」`,
           });
           void refreshAccounts();
+          void refreshFolderCounts();
           if (isNew && savedAccount.enabled) {
             void handleSyncAccount(savedAccount.id);
           } else {
@@ -729,13 +1269,25 @@ export default function App() {
             viewScope.accountId === deletedId
           ) {
             setViewScope({ kind: "all" });
+          } else if (viewScope.kind === "provider") {
+            const remainingInGroup = accounts.filter(
+              (a) =>
+                a.id !== deletedId && viewScope.providers.includes(a.provider)
+            );
+            if (remainingInGroup.length === 0) {
+              setViewScope({ kind: "all" });
+            }
           }
           if (messageDetail?.summary.accountId === deletedId) {
             setSelectedMessageId(null);
             setMessageDetail(null);
           }
           pushToast({ kind: "info", title: "邮箱账号已删除" });
-          void Promise.all([refreshAccounts(), refreshMessages()]);
+          void Promise.all([
+            refreshAccounts(),
+            refreshFolderCounts(),
+            refreshMessages(),
+          ]);
         }}
       />
 

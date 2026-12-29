@@ -59,11 +59,18 @@ export function SettingsModal({
   const [maxMessages, setMaxMessages] = useState(
     String(settings.maxMessagesPerAccount)
   );
+  const [autoCopyOtp, setAutoCopyOtp] = useState(settings.autoCopyOtp);
 
   // Appearance & System fields
   const [theme, setTheme] = useState<ThemeMode>(settings.theme);
   const [notifyOnOtp, setNotifyOnOtp] = useState(settings.notifyOnOtp);
   const [closeToTray, setCloseToTray] = useState(settings.closeToTray);
+  const [launchOnStartup, setLaunchOnStartup] = useState(
+    settings.launchOnStartup
+  );
+  const [startMinimized, setStartMinimized] = useState(
+    settings.startMinimized
+  );
   const [outlookDefaultClientId, setOutlookDefaultClientId] = useState(
     settings.outlookDefaultClientId ?? ""
   );
@@ -83,9 +90,12 @@ export function SettingsModal({
     setClearProxyPassword(false);
     setPollIntervalSec(String(settings.pollIntervalSec));
     setMaxMessages(String(settings.maxMessagesPerAccount));
+    setAutoCopyOtp(settings.autoCopyOtp);
     setTheme(settings.theme);
     setNotifyOnOtp(settings.notifyOnOtp);
     setCloseToTray(settings.closeToTray);
+    setLaunchOnStartup(settings.launchOnStartup);
+    setStartMinimized(settings.startMinimized);
     setOutlookDefaultClientId(settings.outlookDefaultClientId ?? "");
     setError(null);
   }, [isOpen, initialSection, settings]);
@@ -157,7 +167,10 @@ export function SettingsModal({
         maxMessagesPerAccount: parsedMax,
         theme,
         notifyOnOtp,
+        autoCopyOtp,
         closeToTray,
+        launchOnStartup,
+        startMinimized,
         outlookDefaultClientId: outlookDefaultClientId.trim(),
       });
       onSaved(updated);
@@ -204,7 +217,7 @@ export function SettingsModal({
             [
               { id: "proxy", label: "网络代理", Icon: Globe },
               { id: "sync", label: "收信与缓存", Icon: RefreshCw },
-              { id: "appearance", label: "外观与系统", Icon: Palette },
+              { id: "appearance", label: "外观与桌面行为", Icon: Palette },
             ] as const
           ).map(({ id, label, Icon }) => {
             const active = section === id;
@@ -474,6 +487,39 @@ export function SettingsModal({
                   </div>
                 </div>
               </div>
+
+              {/* Auto-copy OTP Toggle */}
+              <div className="border-t border-zinc-200/70 pt-4 dark:border-zinc-800/70">
+                <div className="rounded-xl border border-zinc-200/80 bg-zinc-50/50 p-3.5 dark:border-zinc-800 dark:bg-zinc-950/40">
+                  <label className="flex cursor-pointer items-center justify-between gap-3">
+                    <div>
+                      <div className="text-xs font-medium text-zinc-800 dark:text-zinc-200">
+                        收到新验证码时自动复制到剪贴板
+                      </div>
+                      <div className="mt-0.5 text-[11px] text-zinc-500 dark:text-zinc-400">
+                        仅对新到达的验证码邮件生效，首次同步的历史回填邮件不会覆盖剪贴板
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={autoCopyOtp}
+                      onClick={() => setAutoCopyOtp((prev) => !prev)}
+                      className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+                        autoCopyOtp
+                          ? "bg-emerald-600 dark:bg-emerald-500"
+                          : "bg-zinc-300 dark:bg-zinc-700"
+                      }`}
+                    >
+                      <span
+                        className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-xs transition-transform ${
+                          autoCopyOtp ? "translate-x-4.5" : "translate-x-1"
+                        }`}
+                      />
+                    </button>
+                  </label>
+                </div>
+              </div>
             </div>
           )}
 
@@ -569,6 +615,66 @@ export function SettingsModal({
                     />
                   </button>
                 </label>
+
+                <div className="border-t border-zinc-200/70 pt-3 dark:border-zinc-800/70">
+                  <label className="flex cursor-pointer items-center justify-between gap-3">
+                    <div>
+                      <div className="text-xs font-medium text-zinc-800 dark:text-zinc-200">
+                        Windows 开机自动启动
+                      </div>
+                      <div className="mt-0.5 text-[11px] text-zinc-500 dark:text-zinc-400">
+                        写入当前用户启动项（HKCU Run），登录桌面后自动开始后台收信
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={launchOnStartup}
+                      onClick={() => setLaunchOnStartup((prev) => !prev)}
+                      className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+                        launchOnStartup
+                          ? "bg-zinc-900 dark:bg-zinc-100"
+                          : "bg-zinc-300 dark:bg-zinc-700"
+                      }`}
+                    >
+                      <span
+                        className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-xs transition-transform dark:bg-zinc-950 ${
+                          launchOnStartup ? "translate-x-4.5" : "translate-x-1"
+                        }`}
+                      />
+                    </button>
+                  </label>
+
+                  {launchOnStartup && (
+                    <label className="mt-2.5 ml-2 flex cursor-pointer items-center justify-between gap-3 border-l-2 border-zinc-200/90 pl-3 dark:border-zinc-700/90">
+                      <div>
+                        <div className="text-xs font-medium text-zinc-700 dark:text-zinc-300">
+                          开机时静默最小化到系统托盘
+                        </div>
+                        <div className="mt-0.5 text-[11px] text-zinc-500 dark:text-zinc-400">
+                          启动时不弹出主窗口，静默运行在右下角托盘区
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={startMinimized}
+                        onClick={() => setStartMinimized((prev) => !prev)}
+                        className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+                          startMinimized
+                            ? "bg-zinc-900 dark:bg-zinc-100"
+                            : "bg-zinc-300 dark:bg-zinc-700"
+                        }`}
+                      >
+                        <span
+                          className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-xs transition-transform dark:bg-zinc-950 ${
+                            startMinimized ? "translate-x-4.5" : "translate-x-1"
+                          }`}
+                        />
+                      </button>
+                    </label>
+                  )}
+                </div>
               </div>
 
               {/* Default Outlook Client ID */}

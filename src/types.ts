@@ -1,5 +1,26 @@
 export type ProviderKind = "gmail" | "qq" | "163" | "126" | "outlook" | "custom";
 
+export type ProviderGroupId = "gmail" | "qq" | "netease" | "outlook" | "custom";
+
+export type FolderKind = "inbox" | "junk" | "sent" | "drafts";
+
+export type MailCategory = "otp" | "security" | "billing" | "order" | "general";
+
+export interface ActionLink {
+  label: string;
+  url: string;
+  domain: string;
+}
+
+export interface FolderCounts {
+  inbox: number;
+  inboxUnread: number;
+  junk: number;
+  junkUnread: number;
+  sent: number;
+  drafts: number;
+}
+
 export type AuthType = "password" | "oauth2";
 
 export type ProxyProtocol = "http" | "socks5";
@@ -89,7 +110,10 @@ export interface AppSettingsView {
   maxMessagesPerAccount: number;
   theme: ThemeMode;
   notifyOnOtp: boolean;
+  autoCopyOtp: boolean;
   closeToTray: boolean;
+  launchOnStartup: boolean;
+  startMinimized: boolean;
   outlookDefaultClientId: string | null;
 }
 
@@ -105,7 +129,10 @@ export interface UpdateSettingsInput {
   maxMessagesPerAccount?: number | null;
   theme?: ThemeMode | null;
   notifyOnOtp?: boolean | null;
+  autoCopyOtp?: boolean | null;
   closeToTray?: boolean | null;
+  launchOnStartup?: boolean | null;
+  startMinimized?: boolean | null;
   outlookDefaultClientId?: string | null;
 }
 
@@ -116,6 +143,9 @@ export interface MessageSummary {
   accountColor: string;
   accountEmail: string;
   provider: ProviderKind;
+  folder: FolderKind;
+  category: MailCategory;
+  hasActionLink: boolean;
   uid: number;
   subject: string;
   fromName: string;
@@ -137,10 +167,15 @@ export interface MessageDetail {
   sanitizedHtml: string | null;
   hasRemoteImages: boolean;
   remoteImagesLoaded: boolean;
+  actionLinks: ActionLink[];
+  darkReaderApplied: boolean;
 }
 
 export interface MessageFilter {
   accountId?: string | null;
+  providers?: ProviderKind[] | null;
+  folder?: FolderKind | null;
+  category?: MailCategory | null;
   search?: string | null;
   otpOnly?: boolean | null;
   limit?: number | null;
@@ -177,11 +212,12 @@ export interface NewOtpEvent {
   subject: string;
   otpCode: string;
   dateTs: number;
+  autoCopied: boolean;
 }
 
 export type ViewScope =
   | { kind: "all" }
-  | { kind: "otp" }
+  | { kind: "provider"; groupId: ProviderGroupId; providers: ProviderKind[] }
   | { kind: "account"; accountId: string };
 
 export type SettingsSection = "proxy" | "sync" | "appearance";
@@ -210,6 +246,9 @@ export const DEFAULT_SETTINGS: AppSettingsView = {
   maxMessagesPerAccount: 30,
   theme: "system",
   notifyOnOtp: true,
+  autoCopyOtp: false,
   closeToTray: true,
+  launchOnStartup: false,
+  startMinimized: true,
   outlookDefaultClientId: null,
 };

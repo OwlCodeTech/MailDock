@@ -1,4 +1,99 @@
-import type { ProviderKind } from "../types";
+import type {
+  FolderCounts,
+  FolderKind,
+  ProviderGroupId,
+  ProviderKind,
+} from "../types";
+
+export interface ProviderGroupMeta {
+  id: ProviderGroupId;
+  label: string;
+  providers: ProviderKind[];
+  defaultPreset: ProviderKind;
+  glyph: string;
+  glyphClass: string;
+}
+
+export const PROVIDER_GROUPS: ProviderGroupMeta[] = [
+  {
+    id: "gmail",
+    label: "Gmail",
+    providers: ["gmail"],
+    defaultPreset: "gmail",
+    glyph: "G",
+    glyphClass:
+      "bg-red-500/12 text-red-600 dark:bg-red-500/20 dark:text-red-400",
+  },
+  {
+    id: "qq",
+    label: "QQ 邮箱",
+    providers: ["qq"],
+    defaultPreset: "qq",
+    glyph: "Q",
+    glyphClass:
+      "bg-blue-500/12 text-blue-600 dark:bg-blue-500/20 dark:text-blue-400",
+  },
+  {
+    id: "netease",
+    label: "网易邮箱",
+    providers: ["163", "126"],
+    defaultPreset: "163",
+    glyph: "163",
+    glyphClass:
+      "bg-emerald-500/12 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-400",
+  },
+  {
+    id: "outlook",
+    label: "Outlook",
+    providers: ["outlook"],
+    defaultPreset: "outlook",
+    glyph: "O",
+    glyphClass:
+      "bg-indigo-500/12 text-indigo-600 dark:bg-indigo-500/20 dark:text-indigo-400",
+  },
+  {
+    id: "custom",
+    label: "自定义 IMAP",
+    providers: ["custom"],
+    defaultPreset: "custom",
+    glyph: "IMAP",
+    glyphClass:
+      "bg-violet-500/12 text-violet-600 dark:bg-violet-500/20 dark:text-violet-400",
+  },
+];
+
+export function getProviderGroupMeta(
+  groupId: ProviderGroupId
+): ProviderGroupMeta {
+  return (
+    PROVIDER_GROUPS.find((g) => g.id === groupId) ?? PROVIDER_GROUPS[4]
+  );
+}
+
+export const FOLDER_LABELS: Record<FolderKind, string> = {
+  inbox: "收件箱",
+  junk: "垃圾箱",
+  sent: "已发送",
+  drafts: "草稿箱",
+};
+
+export const DEFAULT_FOLDER_COUNTS: FolderCounts = {
+  inbox: 0,
+  inboxUnread: 0,
+  junk: 0,
+  junkUnread: 0,
+  sent: 0,
+  drafts: 0,
+};
+
+export const OTP_FRESH_WINDOW_SEC = 15 * 60;
+
+export function isOtpFresh(dateTs: number, nowMs: number = Date.now()): boolean {
+  if (!Number.isFinite(dateTs) || dateTs <= 0) {
+    return false;
+  }
+  return nowMs / 1000 - dateTs <= OTP_FRESH_WINDOW_SEC;
+}
 
 export const ACCOUNT_COLORS = [
   "#3B82F6",

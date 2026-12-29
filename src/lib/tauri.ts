@@ -4,12 +4,15 @@ import type {
   AccountSummary,
   AppSettingsView,
   CreateAccountInput,
+  FolderCounts,
+  FolderKind,
   MailUpdatedEvent,
   MessageDetail,
   MessageFilter,
   MessageSummary,
   NewOtpEvent,
   OAuthStartResult,
+  ProviderKind,
   SyncStatusEvent,
   TestConnectionInput,
   TestConnectionResult,
@@ -90,11 +93,13 @@ export async function listMessages(
 
 export async function getMessageDetail(
   messageId: string,
-  loadRemoteImages: boolean
+  loadRemoteImages: boolean,
+  darkMode?: boolean
 ): Promise<MessageDetail> {
   return invoke<MessageDetail>("get_message_detail", {
     messageId,
     loadRemoteImages,
+    darkMode: darkMode ?? false,
   });
 }
 
@@ -105,8 +110,16 @@ export async function markMessageRead(
   return invoke<void>("mark_message_read", { messageId, isRead });
 }
 
-export async function markAllRead(accountId: string | null): Promise<void> {
-  return invoke<void>("mark_all_read", { accountId });
+export async function markAllRead(
+  accountId: string | null,
+  providers?: ProviderKind[] | null,
+  folder?: FolderKind | null
+): Promise<void> {
+  return invoke<void>("mark_all_read", {
+    accountId,
+    providers: providers ?? null,
+    folder: folder ?? null,
+  });
 }
 
 export async function syncAccountNow(
@@ -117,6 +130,42 @@ export async function syncAccountNow(
 
 export async function syncAllNow(): Promise<SyncStatusEvent[]> {
   return invoke<SyncStatusEvent[]>("sync_all_now");
+}
+
+export async function syncFolderNow(
+  folder: FolderKind,
+  accountId?: string | null,
+  providers?: ProviderKind[] | null
+): Promise<SyncStatusEvent[]> {
+  return invoke<SyncStatusEvent[]>("sync_folder_now", {
+    folder,
+    accountId: accountId ?? null,
+    providers: providers ?? null,
+  });
+}
+
+export async function syncProviderGroupNow(
+  providers: ProviderKind[],
+  folder?: FolderKind | null
+): Promise<SyncStatusEvent[]> {
+  return invoke<SyncStatusEvent[]>("sync_provider_group_now", {
+    providers,
+    folder: folder ?? null,
+  });
+}
+
+export async function getFolderCounts(
+  accountId?: string | null,
+  providers?: ProviderKind[] | null
+): Promise<FolderCounts> {
+  return invoke<FolderCounts>("get_folder_counts", {
+    accountId: accountId ?? null,
+    providers: providers ?? null,
+  });
+}
+
+export async function openExternalUrl(url: string): Promise<void> {
+  return invoke<void>("open_external_url", { url });
 }
 
 export async function getSettings(): Promise<AppSettingsView> {
