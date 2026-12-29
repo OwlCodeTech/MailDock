@@ -1,0 +1,145 @@
+package com.maildock.android.core
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import uniffi.maildock_uniffi.*
+
+class MailDockRepository internal constructor(
+    private val open: () -> MailDockCore,
+    private val notifyOtp: (FfiNewOtpEvent) -> Unit,
+) {
+    companion object {
+        const val PAGE_SIZE = 25
+        const val REDIRECT_URI = "maildock://oauth/callback"
+    }
+
+    private val core by lazy { open() }
+    private val syncLock = Mutex()
+    private val snapshotLock = Any()
+    private val accountState = MutableStateFlow<List<FfiAccountSummary>>(emptyList())
+    private val settingsState = MutableStateFlow<FfiAppSettingsView?>(null)
+    private val countsState = MutableStateFlow<FfiFolderCounts?>(null)
+    private val syncing = MutableStateFlow(false)
+    private val lastSync = MutableStateFlow<Long?>(null)
+    private val errors = MutableStateFlow<Map<String, String>>(emptyMap())
+    private val transport = MutableStateFlow("正在检测推送")
+
+    val accounts = accountState.asStateFlow()
+    val settings = settingsState.asStateFlow()
+    val folderCounts = countsState.asStateFlow()
+    val isSyncing = syncing.asStateFlow()
+    val lastSyncAt = lastSync.asStateFlow() // Unix seconds
+    val syncErrors = errors.asStateFlow()
+    val pushStatus = transport.asStateFlow()
+
+    internal fun pushStatusChanged(status: String) { transport.value = status }
+
+    private suspend fun <T> io(block: suspend MailDockCore.() -> T) = withContext(Dispatchers.IO) { block(core) }
+
+    private fun refreshAccounts() = synchronized(snapshotLock) {
+        val all = core.listAccounts()
+        accountState.value = all
+        lastSync.value = all.mapNotNull { it.lastSyncAt }.maxOrNull()
+        errors.value = all.mapNotNull { a -> a.lastError?.let { a.id to it } }.toMap()
+        all
+    }
+
+    private fun refreshCounts() = synchronized(snapshotLock) {
+        core.getFolderCounts(null, null).also { countsState.value = it }
+    }
+
+    private fun refreshSettings() = synchronized(snapshotLock) {
+        core.getSettings().also { settingsState.value = it }
+    }
+
+    private fun refreshMail() {
+        refreshAccounts()
+        refreshCounts()
+    }
+
+    suspend fun refresh() = io { refreshMail(); refreshSettings() }
+    suspend fun listAccounts() = io { refreshAccounts() }
+    suspend fun createAccount(input: FfiCreateAccountInput) = io { createAccount(input).also { refreshMail() } }
+    suspend fun updateAccount(input: FfiUpdateAccountInput) = io { updateAccount(input).also { refreshMail() } }
+    suspend fun deleteAccount(accountId: String) = io { deleteAccount(accountId); refreshMail() }
+    suspend fun testConnection(input: FfiTestConnectionInput) = io { testConnection(input) }
+
+    suspend fun beginOutlookOAuth(clientId: String, tenant: String, redirectUri: String = REDIRECT_URI) =
+        io { beginOutlookOauth(clientId, tenant, redirectUri) }
+
+    suspend fun completeOutlookOAuth(request: FfiOutlookOAuthRequest, callbackUrl: String, useProxy: Boolean) =
+        io { completeOutlookOauth(request, callbackUrl, useProxy) }
+
+    suspend fun listMessages(
+        filter: FfiMessageFilter = FfiMessageFilter(null, null, null, null, null, null, null, null),
+    ) = io { listMessages(filter.copy(limit = filter.limit ?: PAGE_SIZE.toUInt())) }
+
+    suspend fun getMessageDetail(messageId: String, loadRemoteImages: Boolean = false, darkMode: Boolean = false) =
+        io { getMessageDetail(messageId, loadRemoteImages, darkMode) }
+
+    suspend fun markMessageRead(messageId: String, isRead: Boolean = true) = io {
+        markMessageRead(messageId, isRead)
+        refreshMail()
+    }
+
+    suspend fun markAllRead(
+        accountId: String? = null, providers: List<FfiProviderKind>? = null, folder: FfiFolderKind? = null,
+    ) = io { markAllRead(accountId, providers, folder); refreshMail() }
+
+    suspend fun getFolderCounts(accountId: String? = null, providers: List<FfiProviderKind>? = null) = io {
+        if (accountId == null && providers == null) refreshCounts() else getFolderCounts(accountId, providers)
+    }
+
+    // Serialize WorkManager, service and screen syncs. Deliver claimed OTPs before leaving IO,
+    // even if the requesting screen disappears while Rust is blocking.
+    private suspend fun <T> sync(block: MailDockCore.() -> T, events: (T) -> List<FfiNewOtpEvent>) = io {
+        syncLock.withLock {
+            syncing.value = true
+            try {
+                val result = block(this)
+                if (refreshSettings().notifyOnOtp) events(result).forEach(notifyOtp)
+                refreshMail()
+                result
+            } catch (e: Exception) {
+                errors.value = mapOf("sync" to (e.message ?: "同步失败"))
+                throw e
+            } finally {
+                syncing.value = false
+            }
+        }
+    }
+
+    suspend fun syncAccountFolder(accountId: String, folder: FfiFolderKind) =
+        sync({ syncAccountFolder(accountId, folder) }) { it.newOtps }
+    suspend fun syncAllInbox() = sync({ syncAllInbox() }) { it.newOtps }
+    suspend fun syncFolderForScope(
+        folder: FfiFolderKind, accountId: String? = null, providers: List<FfiProviderKind>? = null,
+    ) = sync({ syncFolderForScope(folder, accountId, providers) }) { it.newOtps }
+
+    suspend fun nextJitteredPollDelayMs() = io {
+        nextJitteredPollDelayMs().coerceIn(15_000uL, Long.MAX_VALUE.toULong()).toLong()
+    }
+
+    suspend fun getSettings() = io { refreshSettings() }
+    suspend fun updateSettings(input: FfiUpdateSettingsInput) = io {
+        synchronized(snapshotLock) { updateSettings(input).also { settingsState.value = it } }
+    }
+
+    suspend fun getOrCreatePushE2eeKey() = io { getOrCreatePushE2eeKey().also { refreshSettings() } }
+    suspend fun regeneratePushE2eeKey() = io { regeneratePushE2eeKey().also { refreshSettings() } }
+    suspend fun openAndDedupPushMessage(rawJson: String) = io { openAndDedupPushMessage(rawJson) }
+    suspend fun tryMarkNotified(accountId: String, dedupKey: String) = io { tryMarkNotified(accountId, dedupKey) }
+
+    suspend fun exportEncryptedConfig(input: FfiExportConfigInput) = io { exportEncryptedConfig(input) }
+    suspend fun encodeTransferQrChunks(sealedJson: String, maxChunkChars: UInt) =
+        io { encodeTransferQrChunks(sealedJson, maxChunkChars) }
+    suspend fun decodeTransferQrChunks(chunks: List<String>) = io { decodeTransferQrChunks(chunks) }
+    suspend fun importEncryptedConfig(sealedJson: String, passphrase: String, updateExisting: Boolean) =
+        io { importEncryptedConfig(sealedJson, passphrase, updateExisting).also { refreshMail(); refreshSettings() } }
+
+    suspend fun parseHttpsUrlSafe(raw: String) = io { parseHttpsUrlSafe(raw) }
+}
