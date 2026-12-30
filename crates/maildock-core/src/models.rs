@@ -219,6 +219,34 @@ impl ThemeMode {
     }
 }
 
+pub const DEFAULT_ACCENT_COLOR: &str = "graphite";
+
+pub const ACCENT_COLOR_PRESETS: &[&str] = &[
+    "graphite",
+    "ocean",
+    "sage",
+    "amber",
+    "terracotta",
+    "indigo",
+    "plum",
+    "slate",
+];
+
+pub fn normalize_accent_color(raw: &str) -> crate::error::AppResult<String> {
+    let normalized = raw.trim().to_ascii_lowercase();
+    if normalized.is_empty() {
+        return Ok(DEFAULT_ACCENT_COLOR.to_owned());
+    }
+    if ACCENT_COLOR_PRESETS.contains(&normalized.as_str()) {
+        return Ok(normalized);
+    }
+    let bytes = normalized.as_bytes();
+    if bytes.len() == 7 && bytes[0] == b'#' && bytes[1..].iter().all(u8::is_ascii_hexdigit) {
+        return Ok(normalized);
+    }
+    Err(crate::error::AppError::Validation("无效的主题色配置".into()))
+}
+
 /// Sensitive credentials encrypted via the platform vault before hitting SQLite.
 /// NEVER serialize or return this struct over Tauri IPC.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -378,6 +406,8 @@ pub struct AppSettingsView {
     pub poll_interval_sec: u64,
     pub max_messages_per_account: u32,
     pub theme: ThemeMode,
+    #[serde(default = "default_accent_color")]
+    pub accent_color: String,
     pub notify_on_otp: bool,
     #[serde(default)]
     pub auto_copy_otp: bool,
@@ -407,6 +437,10 @@ fn default_true() -> bool {
     true
 }
 
+fn default_accent_color() -> String {
+    DEFAULT_ACCENT_COLOR.to_string()
+}
+
 impl Default for AppSettingsView {
     fn default() -> Self {
         Self {
@@ -419,6 +453,7 @@ impl Default for AppSettingsView {
             poll_interval_sec: 60,
             max_messages_per_account: 30,
             theme: ThemeMode::System,
+            accent_color: DEFAULT_ACCENT_COLOR.to_string(),
             notify_on_otp: true,
             auto_copy_otp: false,
             launch_on_startup: false,
@@ -449,6 +484,8 @@ pub struct UpdateSettingsInput {
     pub poll_interval_sec: Option<u64>,
     pub max_messages_per_account: Option<u32>,
     pub theme: Option<ThemeMode>,
+    #[serde(default)]
+    pub accent_color: Option<String>,
     pub notify_on_otp: Option<bool>,
     pub auto_copy_otp: Option<bool>,
     pub launch_on_startup: Option<bool>,
@@ -842,5 +879,48 @@ pub fn classify_attachment_kind(mime_type: &str, filename: &str) -> AttachmentFi
         Archive
     } else {
         Other
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::error::AppError;
+
+    #[test]
+    fn normalize_accent_color_accepts_empty_presets_and_hex() {
+        assert_eq!(normalize_accent_color("").unwrap(), DEFAULT_ACCENT_COLOR);
+        assert_eq!(normalize_accent_color("   ").unwrap(), DEFAULT_ACCENT_COLOR);
+
+        assert_eq!(ACCENT_COLOR_PRESETS.len(), 8);
+        for preset in ACCENT_COLOR_PRESETS {
+            assert_eq!(normalize_accent_color(preset).unwrap(), *preset);
+            assert_eq!(
+                normalize_accent_color(&format!("  {}  ", preset.to_ascii_uppercase())).unwrap(),
+                *preset
+            );
+        }
+
+        assert_eq!(normalize_accent_color("#2563EB").unwrap(), "#2563eb");
+        assert_eq!(normalize_accent_color("  #3A7D5C ").unwrap(), "#3a7d5c");
+    }
+
+    #[test]
+    fn normalize_accent_color_rejects_invalid_values() {
+        for invalid in [
+            "#fff",
+            "red",
+            "#gggggg",
+            "javascript:x",
+            "#12345",
+            "#1234567",
+            "2563eb",
+        ] {
+            let err = normalize_accent_color(invalid).unwrap_err();
+            assert!(
+                matches!(err, AppError::Validation(_)),
+                "expected Validation error for {invalid:?}, got {err:?}"
+            );
+        }
     }
 }

@@ -943,6 +943,9 @@ impl Database {
             .unwrap_or(view.max_messages_per_account)
             .clamp(10, 200);
         view.theme = input.theme.unwrap_or(view.theme);
+        if let Some(accent) = &input.accent_color {
+            view.accent_color = normalize_accent_color(accent)?;
+        }
         view.notify_on_otp = input.notify_on_otp.unwrap_or(view.notify_on_otp);
         view.auto_copy_otp = input.auto_copy_otp.unwrap_or(view.auto_copy_otp);
         view.launch_on_startup = input.launch_on_startup.unwrap_or(view.launch_on_startup);
@@ -1959,6 +1962,59 @@ mod tests {
         assert_eq!(trash_list[0].id, "n163:trash:42");
         assert_eq!(trash_list[0].folder, FolderKind::Trash);
         assert!(trash_list[0].is_starred);
+        Ok(())
+    }
+
+    #[test]
+    fn accent_color_legacy_default_persist_and_validation() -> AppResult<()> {
+        let db = database()?;
+
+        // Existing settings.view_json without "accentColor" deserializes to "graphite".
+        let mut json = serde_json::to_value(AppSettingsView::default())?;
+        json.as_object_mut().unwrap().remove("accentColor");
+        db.lock()?
+            .execute("UPDATE settings SET view_json=?1", [json.to_string()])?;
+        assert_eq!(db.get_settings_view()?.accent_color, DEFAULT_ACCENT_COLOR);
+
+        // Updating to preset "sage" persists across reads.
+        let updated = db.update_settings(&UpdateSettingsInput {
+            accent_color: Some("sage".into()),
+            ..Default::default()
+        })?;
+        assert_eq!(updated.accent_color, "sage");
+        assert_eq!(db.get_settings_view()?.accent_color, "sage");
+
+        // Updating to custom "#3A7D5C" normalizes to "#3a7d5c" and persists.
+        let updated = db.update_settings(&UpdateSettingsInput {
+            accent_color: Some("#3A7D5C".into()),
+            ..Default::default()
+        })?;
+        assert_eq!(updated.accent_color, "#3a7d5c");
+        assert_eq!(db.get_settings_view()?.accent_color, "#3a7d5c");
+
+        // Invalid accent strings return AppError::Validation and leave stored settings unchanged.
+        for invalid in ["#fff", "red", "#gggggg", "javascript:x"] {
+            let err = db
+                .update_settings(&UpdateSettingsInput {
+                    theme: Some(ThemeMode::Dark),
+                    accent_color: Some(invalid.into()),
+                    ..Default::default()
+                })
+                .unwrap_err();
+            assert!(matches!(err, AppError::Validation(_)));
+            let current = db.get_settings_view()?;
+            assert_eq!(current.accent_color, "#3a7d5c");
+            assert_eq!(current.theme, ThemeMode::System);
+        }
+
+        // Updating to "" resets to "graphite" and persists.
+        let reset = db.update_settings(&UpdateSettingsInput {
+            accent_color: Some(String::new()),
+            ..Default::default()
+        })?;
+        assert_eq!(reset.accent_color, DEFAULT_ACCENT_COLOR);
+        assert_eq!(db.get_settings_view()?.accent_color, DEFAULT_ACCENT_COLOR);
+
         Ok(())
     }
 }

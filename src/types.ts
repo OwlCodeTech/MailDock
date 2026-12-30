@@ -141,6 +141,7 @@ export interface AppSettingsView {
   pollIntervalSec: number;
   maxMessagesPerAccount: number;
   theme: ThemeMode;
+  accentColor: string;
   notifyOnOtp: boolean;
   autoCopyOtp: boolean;
   closeToTray: boolean;
@@ -167,6 +168,7 @@ export interface UpdateSettingsInput {
   pollIntervalSec?: number | null;
   maxMessagesPerAccount?: number | null;
   theme?: ThemeMode | null;
+  accentColor?: string | null;
   notifyOnOtp?: boolean | null;
   autoCopyOtp?: boolean | null;
   closeToTray?: boolean | null;
@@ -382,6 +384,7 @@ export const DEFAULT_SETTINGS: AppSettingsView = {
   pollIntervalSec: 60,
   maxMessagesPerAccount: 30,
   theme: "system",
+  accentColor: "graphite",
   notifyOnOtp: true,
   autoCopyOtp: false,
   closeToTray: true,

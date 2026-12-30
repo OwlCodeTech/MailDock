@@ -2591,6 +2591,7 @@ data class FfiAppSettingsView (
     var `pollIntervalSec`: kotlin.ULong,
     var `maxMessagesPerAccount`: kotlin.UInt,
     var `theme`: FfiThemeMode,
+    var `accentColor`: kotlin.String,
     var `notifyOnOtp`: kotlin.Boolean,
     var `autoCopyOtp`: kotlin.Boolean,
     var `launchOnStartup`: kotlin.Boolean,
@@ -2624,6 +2625,7 @@ public object FfiConverterTypeFfiAppSettingsView: FfiConverterRustBuffer<FfiAppS
             FfiConverterULong.read(buf),
             FfiConverterUInt.read(buf),
             FfiConverterTypeFfiThemeMode.read(buf),
+            FfiConverterString.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
@@ -2650,6 +2652,7 @@ public object FfiConverterTypeFfiAppSettingsView: FfiConverterRustBuffer<FfiAppS
             FfiConverterULong.allocationSize(value.`pollIntervalSec`) +
             FfiConverterUInt.allocationSize(value.`maxMessagesPerAccount`) +
             FfiConverterTypeFfiThemeMode.allocationSize(value.`theme`) +
+            FfiConverterString.allocationSize(value.`accentColor`) +
             FfiConverterBoolean.allocationSize(value.`notifyOnOtp`) +
             FfiConverterBoolean.allocationSize(value.`autoCopyOtp`) +
             FfiConverterBoolean.allocationSize(value.`launchOnStartup`) +
@@ -2675,6 +2678,7 @@ public object FfiConverterTypeFfiAppSettingsView: FfiConverterRustBuffer<FfiAppS
             FfiConverterULong.write(value.`pollIntervalSec`, buf)
             FfiConverterUInt.write(value.`maxMessagesPerAccount`, buf)
             FfiConverterTypeFfiThemeMode.write(value.`theme`, buf)
+            FfiConverterString.write(value.`accentColor`, buf)
             FfiConverterBoolean.write(value.`notifyOnOtp`, buf)
             FfiConverterBoolean.write(value.`autoCopyOtp`, buf)
             FfiConverterBoolean.write(value.`launchOnStartup`, buf)
@@ -3891,6 +3895,7 @@ data class FfiUpdateSettingsInput (
     var `pollIntervalSec`: kotlin.ULong?,
     var `maxMessagesPerAccount`: kotlin.UInt?,
     var `theme`: FfiThemeMode?,
+    var `accentColor`: kotlin.String?,
     var `notifyOnOtp`: kotlin.Boolean?,
     var `autoCopyOtp`: kotlin.Boolean?,
     var `launchOnStartup`: kotlin.Boolean?,
@@ -3924,6 +3929,7 @@ public object FfiConverterTypeFfiUpdateSettingsInput: FfiConverterRustBuffer<Ffi
             FfiConverterOptionalULong.read(buf),
             FfiConverterOptionalUInt.read(buf),
             FfiConverterOptionalTypeFfiThemeMode.read(buf),
+            FfiConverterOptionalString.read(buf),
             FfiConverterOptionalBoolean.read(buf),
             FfiConverterOptionalBoolean.read(buf),
             FfiConverterOptionalBoolean.read(buf),
@@ -3950,6 +3956,7 @@ public object FfiConverterTypeFfiUpdateSettingsInput: FfiConverterRustBuffer<Ffi
             FfiConverterOptionalULong.allocationSize(value.`pollIntervalSec`) +
             FfiConverterOptionalUInt.allocationSize(value.`maxMessagesPerAccount`) +
             FfiConverterOptionalTypeFfiThemeMode.allocationSize(value.`theme`) +
+            FfiConverterOptionalString.allocationSize(value.`accentColor`) +
             FfiConverterOptionalBoolean.allocationSize(value.`notifyOnOtp`) +
             FfiConverterOptionalBoolean.allocationSize(value.`autoCopyOtp`) +
             FfiConverterOptionalBoolean.allocationSize(value.`launchOnStartup`) +
@@ -3975,6 +3982,7 @@ public object FfiConverterTypeFfiUpdateSettingsInput: FfiConverterRustBuffer<Ffi
             FfiConverterOptionalULong.write(value.`pollIntervalSec`, buf)
             FfiConverterOptionalUInt.write(value.`maxMessagesPerAccount`, buf)
             FfiConverterOptionalTypeFfiThemeMode.write(value.`theme`, buf)
+            FfiConverterOptionalString.write(value.`accentColor`, buf)
             FfiConverterOptionalBoolean.write(value.`notifyOnOtp`, buf)
             FfiConverterOptionalBoolean.write(value.`autoCopyOtp`, buf)
             FfiConverterOptionalBoolean.write(value.`launchOnStartup`, buf)

@@ -76,6 +76,7 @@ fun emptyUpdateSettingsInput() = FfiUpdateSettingsInput(
     pollIntervalSec = null,
     maxMessagesPerAccount = null,
     theme = null,
+    accentColor = null,
     notifyOnOtp = null,
     autoCopyOtp = null,
     launchOnStartup = null,
