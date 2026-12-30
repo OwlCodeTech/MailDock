@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
+  AtSign,
   BookLock,
   Check,
   Copy,
@@ -20,6 +21,7 @@ import {
   User,
   X,
 } from "lucide-react";
+import { generateDomainAlias } from "../lib/alias";
 import { formatRelativeTime } from "../lib/format";
 import {
   createVaultEntry,
@@ -37,6 +39,7 @@ import type {
 
 interface VaultPanelProps {
   accounts: AccountSummary[];
+  aliasDomains: string[];
   selectedAccountId: string | null;
   onSelectAccountId: (accountId: string | null) => void;
   onAddAccount: () => void;
@@ -109,6 +112,7 @@ function generateStrongPassword(length = 16): string {
 
 export function VaultPanel({
   accounts,
+  aliasDomains,
   selectedAccountId,
   onSelectAccountId,
   onAddAccount,
@@ -145,6 +149,9 @@ export function VaultPanel({
     note: "",
   });
   const [showFormPassword, setShowFormPassword] = useState(false);
+  const [selectedAliasDomain, setSelectedAliasDomain] = useState<string>(
+    () => aliasDomains[0] ?? ""
+  );
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -165,6 +172,15 @@ export function VaultPanel({
       }
     };
   }, []);
+
+  // Keep selected alias domain aligned with configured aliasDomains
+  useEffect(() => {
+    if (aliasDomains.length === 0) {
+      setSelectedAliasDomain("");
+    } else if (!aliasDomains.includes(selectedAliasDomain)) {
+      setSelectedAliasDomain(aliasDomains[0]);
+    }
+  }, [aliasDomains, selectedAliasDomain]);
 
   // Reset selected account if it was deleted
   useEffect(() => {
@@ -980,23 +996,103 @@ export function VaultPanel({
 
               {/* Credential Username & Password */}
               {form.entryKind === "credential" && (
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div className="space-y-3.5">
                   <div>
-                    <label className="mb-1 flex h-5 items-center text-xs font-medium text-[var(--text-secondary)]">
-                      用户名 / 登录账号
-                    </label>
-                    <input
-                      type="text"
-                      value={form.username}
-                      onChange={(e) =>
-                        setForm((prev) => ({
-                          ...prev,
-                          username: e.target.value,
-                        }))
-                      }
-                      placeholder="邮箱或用户名"
-                      className="input-surface h-9 w-full rounded-lg px-3 font-mono text-xs"
-                    />
+                    <div className="mb-1 flex min-h-5 flex-wrap items-center justify-between gap-2">
+                      <label className="text-xs font-medium text-[var(--text-secondary)]">
+                        用户名 / 登录邮箱
+                      </label>
+                      {aliasDomains.length > 0 && (
+                        <div className="flex items-center gap-1.5">
+                          {aliasDomains.length > 1 && (
+                            <select
+                              aria-label="选择别名域名"
+                              value={selectedAliasDomain || aliasDomains[0]}
+                              onChange={(e) =>
+                                setSelectedAliasDomain(e.target.value)
+                              }
+                              className="input-surface h-6 max-w-[165px] rounded-md px-1.5 font-mono text-[11px]"
+                            >
+                              {aliasDomains.map((domain) => (
+                                <option key={domain} value={domain}>
+                                  @{domain}
+                                </option>
+                              ))}
+                            </select>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const targetDomain =
+                                selectedAliasDomain &&
+                                aliasDomains.includes(selectedAliasDomain)
+                                  ? selectedAliasDomain
+                                  : aliasDomains[0];
+                              if (!targetDomain) return;
+                              const generated = generateDomainAlias(
+                                targetDomain,
+                                form.title
+                              );
+                              if (generated) {
+                                setForm((prev) => ({
+                                  ...prev,
+                                  username: generated,
+                                }));
+                              }
+                            }}
+                            title={`基于「@${
+                              selectedAliasDomain || aliasDomains[0]
+                            }」生成专属别名邮箱`}
+                            className="inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-[var(--accent-soft-fg)] transition-colors hover:bg-[var(--accent-soft)]"
+                          >
+                            <AtSign className="h-3 w-3" />
+                            <span>生成别名</span>
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                    <div className="relative flex items-center">
+                      <input
+                        type="text"
+                        value={form.username}
+                        onChange={(e) =>
+                          setForm((prev) => ({
+                            ...prev,
+                            username: e.target.value,
+                          }))
+                        }
+                        placeholder="邮箱或用户名"
+                        className={`input-surface h-9 w-full rounded-lg pl-3 font-mono text-xs ${
+                          form.username.trim() ? "pr-9" : "pr-3"
+                        }`}
+                      />
+                      {form.username.trim() && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void handleCopyField(
+                              "form:username",
+                              "用户名",
+                              form.username.trim()
+                            )
+                          }
+                          title="复制用户名"
+                          className="absolute right-2.5 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                        >
+                          {copiedKey === "form:username" ? (
+                            <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                          ) : (
+                            <Copy className="h-3.5 w-3.5" />
+                          )}
+                        </button>
+                      )}
+                    </div>
+                    {aliasDomains.length === 0 && (
+                      <p className="mt-1 text-[11px] text-[var(--text-faint)]">
+                        可在「设置 →
+                        自定义域名与无限别名」添加域名后一键生成专属别名邮箱。
+                      </p>
+                    )}
                   </div>
                   <div>
                     <div className="mb-1 flex h-5 items-center justify-between gap-2">

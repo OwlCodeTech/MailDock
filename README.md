@@ -18,6 +18,7 @@
   <a href="#下载与安装">下载与安装</a> ·
   <a href="#架构设计">架构设计</a> ·
   <a href="#从源码构建">从源码构建</a> ·
+  <a href="#自定义域名与无限别名邮箱cloudflare-最佳实践">自定义域名与别名</a> ·
   <a href="#安全与隐私">安全与隐私</a>
 </p>
 
@@ -83,6 +84,7 @@
 | **智能验证码与魔法链接** | 中英文 OTP 规则提取、30 秒可视化新鲜度衰减、全局快捷复制（`Ctrl+Shift+C`）、系统通知与安全登录链接识别 | 同源提取引擎、独立高优先级「验证码」通知渠道、通知栏 **一键复制**（`BroadcastReceiver` 写入敏感剪贴板，免开 App） |
 | **统一视图与星标保护** | 收件箱 / 所有未读 / 已加星标 / 垃圾邮件 / 已发送 / 草稿箱 / 已删除邮件 + 验证码 / 安全 / 账单 / 订单分类筛选；本地星标免受自动裁剪清理 | 收件箱 / 验证码 / 未读 / 星标 / 全部 / 垃圾箱 / 已删除快捷视图与按账号筛选；严格分页（25 条/页）与星标免裁剪保护 |
 | **账密库与凭据加密（Vault）** | 每账号独立加密「账密 / 记事本」（内置 16 位 CSPRNG 强密码生成器）；Windows 使用 **DPAPI**，Linux 使用 **Freedesktop Secret Service（GNOME Keyring / KWallet）**，无密钥环环境自动降级为 `0600` 权限 `.master.key`（目录 `0700`） | 与桌面端共享数据结构，本地由 `AndroidKeyStore` 加密存储，支持 16 位 `SecureRandom` 强密码生成与随多端迁移同步 |
+| **自定义域名与无限别名** | 自动识别转发邮件原收件别名（`To` / `X-Original-To` / `Delivered-To`，兼容 Gmail `+` 别名与 Apple 隐藏邮件），支持列表/阅读器展示、一键复制与全文搜索；在设置中配置多域名（随 `.mdock` / 二维码加密包自动同步），账密库支持一键生成 `服务名-随机后缀@你的域名` + 16 位强密码 | 同源原收件别名识别与全文搜索，支持配置自定义别名域名并随多端加密包同步；账密库一键生成专属别名邮箱与 16 位强密码 |
 | **只读文件 / 附件中心（Files Hub）** | 同步邮件时自动索引附件元数据，按邮箱与类型筛选，按需下载并隔离在规范路径沙箱目录中，支持一键清理缓存 | 原生文件中心，按类型与已下载状态筛选，按需拉取不占空间，支持系统分享 / 打开与缓存清理 |
 | **零服务器多端加密同步** | `Argon2id + deflate + AES-256-GCM`；支持按账号多选导出（含关联账密库）、12 位随机口令、离线多片轮播二维码、`.mdock` 加密文件与密文文本导入导出 | CameraX 离线扫描轮播二维码、选择 `.mdock` 文件或粘贴密文导入，同时支持反向加密导出备份 |
 | **托盘、自启、单实例与推送** | 系统托盘常驻（Linux 无 AppIndicator 环境下自动优雅降级为普通窗口模式，避免无托盘时误隐窗口）、Windows HKCU 开机自启 / Linux XDG `~/.config/autostart/maildock.desktop`（兼容 `APPIMAGE` 真实路径）、Windows & Linux 单实例防重复启动、桌面端协同推送发送端（FCM 中继 / ntfy / Webhook，默认 AES-256-GCM 端到端加密） | 纯原生 Kotlin/Compose、后台零 WebView、16KB 页对齐 Rust 核心；Pixel / GMS 支持 FCM 零功耗唤醒；国产机支持前台轻量保活 + WorkManager + UnifiedPush + ntfy / WebSocket |
@@ -265,6 +267,34 @@ Set-Location android
    - Android 手机端：`maildock://oauth/callback`
 4. 在 **API 权限** 中添加 Microsoft Office 365 / Exchange 委托权限 `IMAP.AccessAsUser.All` 与 `offline_access`。
 5. 复制 **应用程序（客户端）ID** 填入 MailDock 即可完成本地 OAuth 2.0 PKCE 授权与自动续期。
+
+---
+
+## 自定义域名与无限别名邮箱（Cloudflare 最佳实践）
+
+如果你拥有自己的个人域名，可以以零月费方案为每个网站分配完全隔离的收件邮箱（例如 `github-k4m9@你的域名.com`、`openai-x7p2@你的域名.com`），兼顾防撞库、防垃圾邮件溯源与统一验证码查收。
+
+### 1. 架构配合思路
+
+- 通过 **Cloudflare Registrar** 注册成本价个人域名，并启用免费的 **Cloudflare Email Routing（Catch-all 全量转发）**；
+- 将 `*@你的域名.com` 转发至你现有的主力收件箱（如 Gmail / Outlook / 163）；
+- 在 **MailDock** 中以严格只读方式聚合主力邮箱，由 MailDock 自动解析原始收件别名、捕获登录验证码并提供按别名/域名全文搜索。
+
+### 2. MailDock 内置联动能力
+
+1. **多域名配置与多端加密同步**：前往 **设置 → 收信与缓存 → 自定义域名与无限别名** 添加你的域名（支持最多 20 个域名），域名列表会随 `.mdock` 文件或离线轮播二维码自动同步到所有桌面端与 Android 手机端。
+2. **账密库一键生成「专属别名 + 强密码」**：在 **账密 / 记事本（Vault）** 新建网站记录时，点击 **「生成别名」** 即可按当前网站标题生成 `服务名-随机后缀@你的域名`（纯非 ASCII 标题自动降级为 8 位无歧义随机串），配合旁边的 **「生成强密码」** 一键完成隔离身份生成并加密留档。
+3. **收件箱与阅读器自动识别与搜索**：解析 `To`、`X-Original-To` 与 `Delivered-To` 邮件头，自动在邮件列表展示精简别名标记、在阅读器顶部提供 **收件别名** 一键复制（即使未配置域名，也自动兼容单收件人转发、Gmail `+` 子地址与 Apple 隐藏邮件），并支持 `Ctrl+K` 按别名或域名关键词直接检索。
+
+### 3. 协同推送自定义域名
+
+- 若部署了仓库内置的 `relay/cloudflare-worker` 协同推送中继，可直接在 Cloudflare 为该 Worker 绑定自定义域名（例如 `https://push.你的域名.com/v1/push`），避免默认 `*.workers.dev` 在部分网络环境下访问不稳定的问题；
+- 若使用自建 `ntfy` 服务，也可通过 **Cloudflare Tunnel** 挂载到 `https://ntfy.你的域名.com`，统一收口在同一套域名体系下。
+
+### 4. 安全与最小权限边界
+
+- **只读转发、绝不索取 API Token**：Cloudflare Email Routing 仅负责只读收信转发（无需开放发信权限），MailDock **绝不索取、也不存储任何 Cloudflare API Token**；
+- **泄露即单点封禁**：若某个网站的别名遭遇垃圾邮件或数据泄露，只需登录 Cloudflare Email Routing 后台对该单个别名添加 `Drop` 规则即可瞬间止损，无需迁移主力邮箱，且可在 MailDock 账密库中快速定位对应站点。
 
 ---
 

@@ -1751,6 +1751,7 @@ export default function App() {
       {workspaceMode === "vault" ? (
         <VaultPanel
           accounts={accounts}
+          aliasDomains={settings.aliasDomains}
           selectedAccountId={vaultAccountFilter}
           onSelectAccountId={setVaultAccountFilter}
           onAddAccount={() => handleOpenAddAccount()}
@@ -1776,6 +1777,7 @@ export default function App() {
             width={listWidth}
             accounts={accounts}
             messages={messages}
+            aliasDomains={settings.aliasDomains}
             viewScope={viewScope}
             quickView={quickView}
             activeFolder={activeFolder}
@@ -1839,6 +1841,7 @@ export default function App() {
           {/* Right Pane: Sandboxed Email Reader + OTP Hero + Magic Links + Attachments + Dark Reader */}
           <MessageReader
             detail={messageDetail}
+            aliasDomains={settings.aliasDomains}
             isLoading={detailLoading}
             isLoadingImages={detailLoadingImages}
             isDarkTheme={isDarkTheme}

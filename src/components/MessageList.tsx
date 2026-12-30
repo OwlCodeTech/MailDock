@@ -19,6 +19,7 @@ import {
   Star,
   X,
 } from "lucide-react";
+import { extractRecipientAlias } from "../lib/alias";
 import {
   FOLDER_META,
   formatOtpDisplay,
@@ -41,6 +42,7 @@ interface MessageListProps {
   width: number;
   accounts: AccountSummary[];
   messages: MessageSummary[];
+  aliasDomains: string[];
   viewScope: ViewScope;
   quickView: QuickViewMode;
   activeFolder: FolderKind;
@@ -88,6 +90,7 @@ export const MessageList = forwardRef<HTMLInputElement, MessageListProps>(
       width,
       accounts,
       messages,
+      aliasDomains,
       viewScope,
       quickView,
       activeFolder,
@@ -271,7 +274,7 @@ export const MessageList = forwardRef<HTMLInputElement, MessageListProps>(
               type="text"
               value={searchQuery}
               onChange={(e) => onSearchChange(e.target.value)}
-              placeholder="搜索发件人、主题、正文或验证码..."
+              placeholder="搜索发件人、别名、主题、正文或验证码..."
               className="h-8 w-full rounded-lg border border-transparent bg-[var(--surface-subtle)] pr-14 pl-8 text-xs text-[var(--text-primary)] placeholder-[var(--text-faint)] transition-all duration-150 focus:border-[var(--accent)] focus:bg-[var(--surface-elevated)] focus:shadow-[0_0_0_2.5px_var(--accent-soft)] focus:outline-none"
             />
             {searchQuery ? (
@@ -514,6 +517,11 @@ export const MessageList = forwardRef<HTMLInputElement, MessageListProps>(
                   : false;
                 const isSecurityUnread =
                   isUnread && msg.category === "security" && !isSelected;
+                const recipientAlias = extractRecipientAlias(
+                  msg.toRaw,
+                  msg.accountEmail,
+                  aliasDomains
+                );
 
                 return (
                   <div
@@ -622,6 +630,17 @@ export const MessageList = forwardRef<HTMLInputElement, MessageListProps>(
                           />
                           <span className="truncate">{msg.accountLabel}</span>
                         </span>
+
+                        {recipientAlias && (
+                          <span
+                            title={recipientAlias}
+                            className="inline-flex max-w-[180px] items-center rounded bg-[var(--surface-subtle)] px-1.5 py-0.5 font-mono text-[10px] leading-none text-[var(--text-secondary)]"
+                          >
+                            <span className="truncate">
+                              → {recipientAlias}
+                            </span>
+                          </span>
+                        )}
 
                         {quickView !== "folder" && msg.folder !== "inbox" && (
                           <span className="text-[var(--text-faint)]">

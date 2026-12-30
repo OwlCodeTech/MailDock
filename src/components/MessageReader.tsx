@@ -27,6 +27,7 @@ import {
   Sun,
   Trash2,
 } from "lucide-react";
+import { extractRecipientAlias } from "../lib/alias";
 import {
   ATTACHMENT_KIND_META,
   FOLDER_LABELS,
@@ -36,10 +37,12 @@ import {
   isOtpFresh,
   PROVIDER_META,
 } from "../lib/format";
+import { copyToClipboard } from "../lib/tauri";
 import type { AttachmentFileKind, MessageDetail } from "../types";
 
 interface MessageReaderProps {
   detail: MessageDetail | null;
+  aliasDomains: string[];
   isLoading: boolean;
   isLoadingImages: boolean;
   isDarkTheme: boolean;
@@ -87,6 +90,7 @@ function AttachmentKindIcon({ kind }: { kind: AttachmentFileKind }) {
 
 export function MessageReader({
   detail,
+  aliasDomains,
   isLoading,
   isLoadingImages,
   isDarkTheme,
@@ -106,12 +110,14 @@ export function MessageReader({
 }: MessageReaderProps) {
   const [viewMode, setViewMode] = useState<"html" | "text">("html");
   const [copiedOtp, setCopiedOtp] = useState(false);
+  const [copiedAlias, setCopiedAlias] = useState(false);
   const [openingUrl, setOpeningUrl] = useState<string | null>(null);
   const [busyAttachments, setBusyAttachments] = useState<
     Record<string, "downloading" | "opening" | "revealing" | "deleting">
   >({});
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const copyTimerRef = useRef<number | null>(null);
+  const aliasCopyTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     const interval = window.setInterval(() => {
@@ -124,6 +130,7 @@ export function MessageReader({
     if (detail) {
       setViewMode(detail.sanitizedHtml ? "html" : "text");
       setCopiedOtp(false);
+      setCopiedAlias(false);
     }
   }, [detail?.summary.id, detail?.sanitizedHtml]);
 
@@ -132,8 +139,26 @@ export function MessageReader({
       if (copyTimerRef.current !== null) {
         window.clearTimeout(copyTimerRef.current);
       }
+      if (aliasCopyTimerRef.current !== null) {
+        window.clearTimeout(aliasCopyTimerRef.current);
+      }
     };
   }, []);
+
+  const handleCopyRecipientAlias = async (alias: string) => {
+    try {
+      await copyToClipboard(alias);
+      setCopiedAlias(true);
+      if (aliasCopyTimerRef.current !== null) {
+        window.clearTimeout(aliasCopyTimerRef.current);
+      }
+      aliasCopyTimerRef.current = window.setTimeout(() => {
+        setCopiedAlias(false);
+      }, 1800);
+    } catch {
+      // Clipboard unavailable; ignore silently
+    }
+  };
 
   const handleCopyHeroOtp = async (code: string) => {
     try {
@@ -295,6 +320,14 @@ export function MessageReader({
     : summary.fromEmail;
   const freshOtp = summary.otpCode ? isOtpFresh(summary.dateTs, nowMs) : false;
   const isDarkSurface = isDarkTheme && useDarkReader;
+  const recipientAlias = extractRecipientAlias(
+    detail.toRaw || summary.toRaw,
+    summary.accountEmail,
+    aliasDomains
+  );
+  const showRawToRow =
+    Boolean(detail.toRaw.trim()) &&
+    (!recipientAlias || detail.toRaw.trim().toLowerCase() !== recipientAlias);
 
   return (
     <main className="flex h-full min-w-0 flex-1 flex-col bg-[var(--surface-reader)]">
@@ -495,16 +528,48 @@ export function MessageReader({
           <div className="mt-2.5 flex flex-wrap items-start justify-between gap-x-4 gap-y-1.5 text-xs">
             <div className="min-w-0 space-y-1">
               <div className="flex items-baseline gap-2.5">
-                <span className="w-10 shrink-0 text-[var(--text-faint)]">
+                <span className="w-12 shrink-0 text-[var(--text-faint)]">
                   发件人
                 </span>
                 <span className="break-all font-medium text-[var(--text-primary)] select-text">
                   {senderDisplay}
                 </span>
               </div>
-              {detail.toRaw.trim() && (
+              {recipientAlias && (
+                <div className="flex items-center gap-2.5">
+                  <span className="w-12 shrink-0 text-[var(--text-faint)]">
+                    收件别名
+                  </span>
+                  <span className="inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-md border border-[var(--border-hairline)] bg-[var(--surface-subtle)] py-0.5 pr-1 pl-2 text-[11.5px]">
+                    <span className="break-all font-mono text-[var(--text-primary)] select-all">
+                      {recipientAlias}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void handleCopyRecipientAlias(recipientAlias)
+                      }
+                      title="复制收件别名"
+                      className="inline-flex h-5 shrink-0 items-center gap-1 rounded px-1.5 text-[10.5px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-subtle-hover)] hover:text-[var(--text-primary)]"
+                    >
+                      {copiedAlias ? (
+                        <>
+                          <Check className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
+                          <span>已复制</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="h-3 w-3" />
+                          <span>复制</span>
+                        </>
+                      )}
+                    </button>
+                  </span>
+                </div>
+              )}
+              {showRawToRow && (
                 <div className="flex items-baseline gap-2.5">
-                  <span className="w-10 shrink-0 text-[var(--text-faint)]">
+                  <span className="w-12 shrink-0 text-[var(--text-faint)]">
                     收件人
                   </span>
                   <span className="break-all text-[var(--text-secondary)] select-text">

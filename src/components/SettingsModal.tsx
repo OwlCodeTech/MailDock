@@ -7,12 +7,14 @@ import {
   Monitor,
   Moon,
   Palette,
+  Plus,
   QrCode,
   RefreshCw,
   ShieldCheck,
   Sun,
   X,
 } from "lucide-react";
+import { normalizeAliasDomainInput } from "../lib/alias";
 import {
   formatError,
   getPlatformInfo,
@@ -92,6 +94,12 @@ export function SettingsModal({
     String(settings.maxMessagesPerAccount)
   );
   const [autoCopyOtp, setAutoCopyOtp] = useState(settings.autoCopyOtp);
+  const [aliasDomains, setAliasDomains] = useState<string[]>(
+    settings.aliasDomains
+  );
+  const [aliasDomainInput, setAliasDomainInput] = useState("");
+  const [aliasDomainBusy, setAliasDomainBusy] = useState(false);
+  const [aliasDomainError, setAliasDomainError] = useState<string | null>(null);
 
   // Push Relay fields
   const [pushRelayEnabled, setPushRelayEnabled] = useState(
@@ -165,6 +173,9 @@ export function SettingsModal({
     setPollIntervalSec(String(next.pollIntervalSec));
     setMaxMessages(String(next.maxMessagesPerAccount));
     setAutoCopyOtp(next.autoCopyOtp);
+    setAliasDomains(next.aliasDomains);
+    setAliasDomainInput("");
+    setAliasDomainError(null);
     setPushRelayEnabled(next.pushRelayEnabled);
     setPushRelayMode(next.pushRelayMode);
     setPushRelayUrl(next.pushRelayUrl ?? "");
@@ -185,6 +196,7 @@ export function SettingsModal({
       setSection(initialSection);
       syncDraftFromSettings(settings);
       setError(null);
+      setAliasDomainError(null);
       setPushTestFeedback(null);
     }
     wasOpenRef.current = isOpen;
@@ -193,13 +205,13 @@ export function SettingsModal({
   useEffect(() => {
     if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !saving && !testingPush) {
+      if (e.key === "Escape" && !saving && !testingPush && !aliasDomainBusy) {
         onClose();
       }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isOpen, saving, testingPush, onClose]);
+  }, [isOpen, saving, testingPush, aliasDomainBusy, onClose]);
 
   if (!isOpen) return null;
 
@@ -303,6 +315,7 @@ export function SettingsModal({
         pushRelayToken: nextPushRelayToken,
         pushDeviceToken: pushDeviceToken.trim(),
         pushE2eeEnabled,
+        aliasDomains,
       },
     };
   };
@@ -398,6 +411,49 @@ export function SettingsModal({
       onSettingsUpdated?.(refreshed);
     } catch {
       // Non-fatal
+    }
+  };
+
+  const handleAddAliasDomain = async () => {
+    const rawTrimmed = aliasDomainInput.trim();
+    if (!rawTrimmed || aliasDomainBusy) return;
+
+    const normalized = normalizeAliasDomainInput(rawTrimmed);
+    if (normalized && aliasDomains.includes(normalized)) {
+      setAliasDomainError(`该域名已添加：${normalized}`);
+      return;
+    }
+
+    const candidate = normalized || rawTrimmed;
+    const next = [...aliasDomains, candidate];
+
+    setAliasDomainBusy(true);
+    setAliasDomainError(null);
+    try {
+      const updated = await updateSettings({ aliasDomains: next });
+      setAliasDomains(updated.aliasDomains);
+      setAliasDomainInput("");
+      onSettingsUpdated?.(updated);
+    } catch (err) {
+      setAliasDomainError(formatError(err));
+    } finally {
+      setAliasDomainBusy(false);
+    }
+  };
+
+  const handleRemoveAliasDomain = async (domain: string) => {
+    if (aliasDomainBusy) return;
+    const next = aliasDomains.filter((d) => d !== domain);
+    setAliasDomainBusy(true);
+    setAliasDomainError(null);
+    try {
+      const updated = await updateSettings({ aliasDomains: next });
+      setAliasDomains(updated.aliasDomains);
+      onSettingsUpdated?.(updated);
+    } catch (err) {
+      setAliasDomainError(formatError(err));
+    } finally {
+      setAliasDomainBusy(false);
     }
   };
 
@@ -755,6 +811,99 @@ export function SettingsModal({
                       />
                     </button>
                   </label>
+                </div>
+              </div>
+
+              {/* Custom Alias Domains */}
+              <div className="border-t border-[var(--border-hairline)] pt-4">
+                <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-subtle)]/45 p-3.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <label
+                      htmlFor="alias-domain-input"
+                      className="text-xs font-semibold text-[var(--text-primary)]"
+                    >
+                      自定义域名与无限别名
+                    </label>
+                    {aliasDomains.length > 0 && (
+                      <span className="font-mono text-[11px] tabular-nums text-[var(--text-faint)]">
+                        {aliasDomains.length} / 20
+                      </span>
+                    )}
+                  </div>
+                  <p className="mt-0.5 text-[11px] leading-relaxed text-[var(--text-muted)]">
+                    配置你在 Cloudflare Email Routing 等服务上托管的域名；开启
+                    Catch-all
+                    转发后，收件箱将优先识别原收件别名，账密库支持一键生成专属别名邮箱。
+                  </p>
+
+                  <div className="mt-2.5 flex items-center gap-2">
+                    <input
+                      id="alias-domain-input"
+                      type="text"
+                      value={aliasDomainInput}
+                      disabled={aliasDomainBusy}
+                      onChange={(e) => {
+                        setAliasDomainInput(e.target.value);
+                        if (aliasDomainError) setAliasDomainError(null);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          void handleAddAliasDomain();
+                        }
+                      }}
+                      placeholder="例如 example.com"
+                      className="input-surface h-9 min-w-0 flex-1 rounded-lg px-3 font-mono text-xs disabled:opacity-55"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => void handleAddAliasDomain()}
+                      disabled={aliasDomainBusy || !aliasDomainInput.trim()}
+                      className="btn-surface inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg px-3 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      {aliasDomainBusy ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Plus className="h-3.5 w-3.5" />
+                      )}
+                      <span>添加域名</span>
+                    </button>
+                  </div>
+
+                  {aliasDomainError && (
+                    <div className="mt-2 flex items-start gap-1.5 text-[11px] text-red-600 dark:text-red-400">
+                      <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                      <span className="break-words">{aliasDomainError}</span>
+                    </div>
+                  )}
+
+                  {aliasDomains.length > 0 ? (
+                    <div className="mt-2.5 flex flex-wrap gap-1.5">
+                      {aliasDomains.map((domain) => (
+                        <span
+                          key={domain}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-elevated)] py-1 pr-1.5 pl-2.5 font-mono text-[11.5px] text-[var(--text-primary)]"
+                        >
+                          <span>{domain}</span>
+                          <button
+                            type="button"
+                            disabled={aliasDomainBusy}
+                            onClick={() => void handleRemoveAliasDomain(domain)}
+                            aria-label={`移除域名 ${domain}`}
+                            title={`移除 ${domain}`}
+                            className="inline-flex h-4 w-4 items-center justify-center rounded text-[var(--text-faint)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] disabled:opacity-40"
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="mt-2.5 text-[11px] text-[var(--text-faint)]">
+                      暂未配置自定义域名（即使未配置，单收件人转发邮件与 +
+                      别名仍会自动识别）
+                    </p>
+                  )}
                 </div>
               </div>
             </div>
