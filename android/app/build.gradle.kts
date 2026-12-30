@@ -1,3 +1,6 @@
+import java.io.File
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -35,8 +38,8 @@ android {
         applicationId = "com.maildock.android"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 100
+        versionName = "1.0.0"
         buildConfigField("boolean", "FCM_ENABLED", hasGoogleServices.toString())
         ndk { abiFilters += supportedAbis }
     }
@@ -48,6 +51,51 @@ android {
         sourceSets["main"].java.srcDir("src/nofcm/java")
     }
 
+    val releaseSigningProps = Properties()
+    val signingPropsFile = listOfNotNull(
+        rootProject.file("keystore.properties"),
+        System.getenv("MAILDOCK_KEYSTORE_PROPS")?.takeIf { it.isNotBlank() }?.let(::File),
+        File(System.getProperty("user.home"), ".maildock-keys/keystore.properties"),
+    ).firstOrNull { it.isFile }
+    if (signingPropsFile != null) {
+        signingPropsFile.inputStream().use(releaseSigningProps::load)
+    }
+
+    val rawStoreFile = releaseSigningProps.getProperty("storeFile")
+        ?.takeIf { it.isNotBlank() }
+        ?: System.getenv("MAILDOCK_KEYSTORE_PATH")?.takeIf { it.isNotBlank() }
+    val resolvedStoreFile = rawStoreFile?.let { path ->
+        val candidate = File(path)
+        if (candidate.isAbsolute) candidate
+        else signingPropsFile?.parentFile?.let { File(it, path) } ?: rootProject.file(path)
+    }
+    val releaseStorePassword = releaseSigningProps.getProperty("storePassword")
+        ?.takeIf { it.isNotBlank() }
+        ?: System.getenv("MAILDOCK_KEYSTORE_PASSWORD")?.takeIf { it.isNotBlank() }
+    val releaseKeyAlias = releaseSigningProps.getProperty("keyAlias")
+        ?.takeIf { it.isNotBlank() }
+        ?: System.getenv("MAILDOCK_KEY_ALIAS")?.takeIf { it.isNotBlank() }
+    val releaseKeyPassword = releaseSigningProps.getProperty("keyPassword")
+        ?.takeIf { it.isNotBlank() }
+        ?: System.getenv("MAILDOCK_KEY_PASSWORD")?.takeIf { it.isNotBlank() }
+
+    val hasReleaseSigning = resolvedStoreFile != null &&
+        resolvedStoreFile.isFile &&
+        !releaseStorePassword.isNullOrBlank() &&
+        !releaseKeyAlias.isNullOrBlank() &&
+        !releaseKeyPassword.isNullOrBlank()
+
+    if (hasReleaseSigning) {
+        signingConfigs {
+            create("release") {
+                storeFile = resolvedStoreFile
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+    }
+
     buildFeatures {
         compose = true
         buildConfig = true
@@ -56,6 +104,9 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
