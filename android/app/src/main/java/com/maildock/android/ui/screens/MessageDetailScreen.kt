@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -57,8 +58,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -80,6 +79,7 @@ import com.maildock.android.ui.components.AccountBadgePill
 import com.maildock.android.ui.components.AttachmentThumbnailBox
 import com.maildock.android.ui.components.CategoryPill
 import com.maildock.android.ui.components.ImagePreviewDialog
+import com.maildock.android.ui.components.LiquidGlassTopBar
 import com.maildock.android.ui.components.PinnedOtpHeroCard
 import com.maildock.android.ui.theme.MailDockThemeTokens
 import com.maildock.android.ui.util.attachmentFileKindLabel
@@ -173,10 +173,7 @@ fun MessageDetailScreen(
     val canShowHtml = current?.summary?.hasHtml == true && !current.sanitizedHtml.isNullOrBlank()
 
     Column(Modifier.fillMaxSize()) {
-        TopAppBar(
-            colors = TopAppBarDefaults.topAppBarColors(
-                containerColor = MaterialTheme.colorScheme.surface,
-            ),
+        LiquidGlassTopBar(
             navigationIcon = {
                 IconButton(onClick = onBack) {
                     Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回")
@@ -262,6 +259,7 @@ fun MessageDetailScreen(
                     modifier = Modifier
                         .fillMaxSize()
                         .verticalScroll(rememberScrollState())
+                        .navigationBarsPadding()
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
@@ -724,13 +722,13 @@ private fun NativeTextBodyCard(
     val tokens = MailDockThemeTokens.colors
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(containerColor = tokens.cardSurface),
-        border = BorderStroke(1.dp, tokens.subtleBorder),
+        border = BorderStroke(0.8.dp, tokens.subtleBorder),
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -738,12 +736,15 @@ private fun NativeTextBodyCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(
-                    text = "纯文本极速阅读（零 WebView 内存）",
+                    text = "正文",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 if (hasHtml) {
-                    TextButton(onClick = onSwitchToHtml) {
+                    TextButton(
+                        onClick = onSwitchToHtml,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                    ) {
                         Icon(Icons.Outlined.Code, contentDescription = null, modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(4.dp))
                         Text("查看原版 HTML")

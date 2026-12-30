@@ -4,8 +4,10 @@ import android.net.Uri
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
@@ -19,32 +21,27 @@ import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Inbox
 import androidx.compose.material.icons.outlined.QrCodeScanner
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material3.Badge
-import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.DrawerValue
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -52,6 +49,9 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.maildock.android.ui.components.LiquidGlassFloatingNavBar
+import com.maildock.android.ui.components.LiquidGlassNavItem
+import com.maildock.android.ui.components.LocalFloatingNavBarClearance
 import com.maildock.android.ui.components.MailDockCompactRail
 import com.maildock.android.ui.components.MailDockDrawerContent
 import com.maildock.android.ui.screens.AccountEditScreen
@@ -64,6 +64,7 @@ import com.maildock.android.ui.screens.PushSettingsScreen
 import com.maildock.android.ui.screens.SettingsScreen
 import com.maildock.android.ui.screens.SyncProxySettingsScreen
 import com.maildock.android.ui.screens.TransferScreen
+import com.maildock.android.ui.theme.DEFAULT_ACCENT_COLOR_ID
 import com.maildock.android.ui.theme.MailDockTheme
 import com.maildock.android.ui.theme.MailDockThemeTokens
 import kotlinx.coroutines.flow.StateFlow
@@ -189,60 +190,43 @@ fun MailDockApp(
 
     val showMobileBottomBar = !isWideScreen && currentRoute in TopLevelTabRoutes
     val inboxUnreadCount = globalCounts?.inboxUnread?.toInt() ?: 0
+    val floatingNavItems = remember(inboxUnreadCount) {
+        MobileBottomTabs.map { tab ->
+            LiquidGlassNavItem(
+                id = tab.route,
+                label = tab.label,
+                selectedIcon = tab.selectedIcon,
+                unselectedIcon = tab.unselectedIcon,
+                badgeCount = if (tab.route == Routes.INBOX) inboxUnreadCount else 0,
+            )
+        }
+    }
 
     val mainNavContent: @Composable () -> Unit = {
         Scaffold(
-            snackbarHost = { SnackbarHost(snackbarHostState) },
-            containerColor = MaterialTheme.colorScheme.background,
-            bottomBar = {
-                if (showMobileBottomBar) {
-                    NavigationBar(
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        tonalElevation = 0.dp,
-                    ) {
-                        MobileBottomTabs.forEach { tab ->
-                            val selected = currentRoute == tab.route
-                            NavigationBarItem(
-                                selected = selected,
-                                onClick = {
-                                    if (!selected) navigateToTopLevelTab(tab.route)
-                                },
-                                icon = {
-                                    val icon = if (selected) tab.selectedIcon else tab.unselectedIcon
-                                    if (tab.route == Routes.INBOX && inboxUnreadCount > 0) {
-                                        BadgedBox(
-                                            badge = {
-                                                Badge {
-                                                    Text(
-                                                        text = if (inboxUnreadCount > 99) "99+" else "$inboxUnreadCount",
-                                                        fontSize = 9.sp,
-                                                    )
-                                                }
-                                            },
-                                        ) {
-                                            Icon(icon, contentDescription = tab.label)
-                                        }
-                                    } else {
-                                        Icon(icon, contentDescription = tab.label)
-                                    }
-                                },
-                                label = { Text(tab.label, maxLines = 1) },
-                                alwaysShowLabel = true,
-                            )
-                        }
-                    }
-                }
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+            snackbarHost = {
+                SnackbarHost(
+                    hostState = snackbarHostState,
+                    modifier = Modifier
+                        .navigationBarsPadding()
+                        .padding(bottom = if (showMobileBottomBar) 82.dp else 8.dp),
+                )
             },
+            containerColor = MaterialTheme.colorScheme.background,
         ) { innerPadding ->
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding),
+            CompositionLocalProvider(
+                LocalFloatingNavBarClearance provides if (showMobileBottomBar) 92.dp else 0.dp,
             ) {
-                NavHost(
-                    navController = navController,
-                    startDestination = Routes.INBOX,
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding),
                 ) {
+                    NavHost(
+                        navController = navController,
+                        startDestination = Routes.INBOX,
+                    ) {
                     composable(Routes.INBOX) {
                         InboxScreen(
                             viewModel = viewModel,
@@ -381,11 +365,28 @@ fun MailDockApp(
                         )
                     }
                 }
+
+                    if (showMobileBottomBar) {
+                        LiquidGlassFloatingNavBar(
+                            items = floatingNavItems,
+                            selectedId = currentRoute ?: Routes.INBOX,
+                            onSelect = { targetRoute ->
+                                if (targetRoute != currentRoute) {
+                                    navigateToTopLevelTab(targetRoute)
+                                }
+                            },
+                            modifier = Modifier.align(Alignment.BottomCenter),
+                        )
+                    }
+                }
             }
         }
     }
 
-    MailDockTheme(themeMode = settings?.theme ?: FfiThemeMode.SYSTEM) {
+    MailDockTheme(
+        themeMode = settings?.theme ?: FfiThemeMode.SYSTEM,
+        accentColor = settings?.accentColor ?: DEFAULT_ACCENT_COLOR_ID,
+    ) {
         if (isWideScreen) {
             val sideWidth by animateDpAsState(
                 targetValue = if (mobilePrefs.railCollapsed) 56.dp else 288.dp,
@@ -463,7 +464,8 @@ fun MailDockApp(
                 drawerContent = {
                     ModalDrawerSheet(
                         modifier = Modifier.width(304.dp),
-                        drawerContainerColor = MaterialTheme.colorScheme.surface,
+                        drawerContainerColor = MailDockThemeTokens.colors.glassElevatedSurface,
+                        windowInsets = WindowInsets(0, 0, 0, 0),
                     ) {
                         MailDockDrawerContent(
                             accounts = accounts,

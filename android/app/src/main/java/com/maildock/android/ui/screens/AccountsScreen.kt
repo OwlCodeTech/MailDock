@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -46,8 +47,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -59,6 +58,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.maildock.android.ui.MailDockViewModel
+import com.maildock.android.ui.components.LiquidGlassTopBar
+import com.maildock.android.ui.components.LocalFloatingNavBarClearance
 import com.maildock.android.ui.model.ProviderGroupId
 import com.maildock.android.ui.model.groupAccountsByProvider
 import com.maildock.android.ui.theme.MailDockThemeTokens
@@ -83,21 +84,21 @@ fun AccountsScreen(
     val isSyncing by viewModel.isSyncing.collectAsState()
     val syncingAccountIds by viewModel.syncingAccountIds.collectAsState()
     val providerSections = remember(accounts) { groupAccountsByProvider(accounts) }
+    val bottomClearance = LocalFloatingNavBarClearance.current
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                ),
-                navigationIcon = {
-                    if (showBackButton) {
+            LiquidGlassTopBar(
+                navigationIcon = if (showBackButton) {
+                    {
                         IconButton(onClick = onBack) {
                             Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回")
                         }
                     }
+                } else {
+                    null
                 },
                 title = { Text("邮箱管理", style = MaterialTheme.typography.titleLarge) },
                 actions = {
@@ -125,7 +126,15 @@ fun AccountsScreen(
             )
         },
         floatingActionButton = {
-            FloatingActionButton(onClick = onAddAccount) {
+            FloatingActionButton(
+                onClick = onAddAccount,
+                shape = RoundedCornerShape(18.dp),
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
+                modifier = Modifier
+                    .navigationBarsPadding()
+                    .padding(bottom = bottomClearance),
+            ) {
                 Icon(Icons.Outlined.Add, contentDescription = "添加邮箱")
             }
         },
@@ -176,7 +185,12 @@ fun AccountsScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding),
-                contentPadding = PaddingValues(16.dp),
+                contentPadding = PaddingValues(
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = 16.dp,
+                    bottom = bottomClearance + 92.dp,
+                ),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 providerSections.forEach { section ->
@@ -199,7 +213,9 @@ fun AccountsScreen(
                         )
                     }
                 }
-                item(key = "bottom_spacer") { Spacer(Modifier.height(72.dp)) }
+                item(key = "bottom_spacer") {
+                    Spacer(Modifier.navigationBarsPadding().height(8.dp))
+                }
             }
         }
     }
@@ -221,10 +237,10 @@ private fun AccountCardItem(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onEdit),
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(containerColor = tokens.cardSurface),
         border = BorderStroke(
-            width = 1.dp,
+            width = 0.8.dp,
             color = if (account.lastError != null) MaterialTheme.colorScheme.error.copy(alpha = 0.5f)
             else tokens.subtleBorder,
         ),

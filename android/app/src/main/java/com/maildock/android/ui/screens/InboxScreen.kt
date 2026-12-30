@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -36,7 +37,6 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -47,8 +47,6 @@ import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
@@ -73,10 +71,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.maildock.android.ui.MailDockViewModel
-import com.maildock.android.ui.components.AccountBadgePill
 import com.maildock.android.ui.components.ActionLinkPill
 import com.maildock.android.ui.components.CategoryPill
 import com.maildock.android.ui.components.InlineOtpChip
+import com.maildock.android.ui.components.LiquidGlassPill
+import com.maildock.android.ui.components.LiquidGlassTopBar
+import com.maildock.android.ui.components.LocalFloatingNavBarClearance
 import com.maildock.android.ui.components.ZeroAccountOnboardingCard
 import com.maildock.android.ui.model.InboxScope
 import com.maildock.android.ui.model.MailboxViewMode
@@ -149,18 +149,18 @@ fun InboxScreen(
     val scopedErrors = remember(state.scope, accounts, syncErrors) {
         collectScopedErrors(state.scope, accounts, syncErrors)
     }
+    val bottomClearance = LocalFloatingNavBarClearance.current
 
     Column(Modifier.fillMaxSize()) {
-        TopAppBar(
-            colors = TopAppBarDefaults.topAppBarColors(
-                containerColor = MaterialTheme.colorScheme.surface,
-            ),
-            navigationIcon = {
-                if (showDrawerMenuButton) {
+        LiquidGlassTopBar(
+            navigationIcon = if (showDrawerMenuButton) {
+                {
                     IconButton(onClick = onOpenDrawer) {
                         Icon(Icons.Outlined.Menu, contentDescription = "打开导航菜单")
                     }
                 }
+            } else {
+                null
             },
             title = {
                 Column {
@@ -230,11 +230,11 @@ fun InboxScreen(
                         }
                     }
                 },
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(16.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.surface)
-                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                    .background(MaterialTheme.colorScheme.background)
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
             )
         }
 
@@ -243,7 +243,10 @@ fun InboxScreen(
                 selectedCategory = state.category,
                 onSelectCategory = viewModel::setInboxCategory,
             )
-            HorizontalDivider(color = MailDockThemeTokens.colors.subtleBorder)
+            HorizontalDivider(
+                thickness = 0.6.dp,
+                color = MailDockThemeTokens.colors.subtleBorder,
+            )
         }
 
         if (scopedErrors.isNotEmpty()) {
@@ -296,7 +299,10 @@ fun InboxScreen(
                     LazyColumn(
                         state = listState,
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(vertical = 4.dp),
+                        contentPadding = PaddingValues(
+                            top = 4.dp,
+                            bottom = bottomClearance + 16.dp,
+                        ),
                     ) {
                         items(state.messages, key = { it.id }) { msg ->
                             SwipeableMessageRowItem(
@@ -317,8 +323,9 @@ fun InboxScreen(
                                 },
                             )
                             HorizontalDivider(
+                                thickness = 0.6.dp,
                                 color = MailDockThemeTokens.colors.subtleBorder,
-                                modifier = Modifier.padding(start = 16.dp),
+                                modifier = Modifier.padding(start = 18.dp),
                             )
                         }
                         if (state.isLoadingMore) {
@@ -337,6 +344,7 @@ fun InboxScreen(
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        .navigationBarsPadding()
                                         .padding(vertical = 16.dp),
                                     contentAlignment = Alignment.Center,
                                 ) {
@@ -364,8 +372,8 @@ private fun ScopeResetSubHeader(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surface)
-            .padding(horizontal = 14.dp, vertical = 4.dp),
+            .background(MaterialTheme.colorScheme.background)
+            .padding(horizontal = 14.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
@@ -377,13 +385,13 @@ private fun ScopeResetSubHeader(
             if (dotColorHex != null) {
                 Box(
                     modifier = Modifier
-                        .size(8.dp)
+                        .size(7.dp)
                         .clip(CircleShape)
                         .background(parseComposeColor(dotColorHex, MaterialTheme.colorScheme.primary)),
                 )
             }
             Text(
-                text = "当前范围：$scopeLabel",
+                text = scopeLabel,
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
@@ -391,32 +399,23 @@ private fun ScopeResetSubHeader(
             )
         }
         Spacer(Modifier.width(8.dp))
-        Surface(
-            shape = RoundedCornerShape(12.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant,
-            border = BorderStroke(1.dp, MailDockThemeTokens.colors.subtleBorder),
-            modifier = Modifier
-                .clip(RoundedCornerShape(12.dp))
-                .clickable(onClick = onResetToAll),
+        LiquidGlassPill(
+            selected = false,
+            onClick = onResetToAll,
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
         ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Text(
-                    text = "全部邮箱",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                    fontWeight = FontWeight.Medium,
-                )
-                Icon(
-                    imageVector = Icons.Outlined.Close,
-                    contentDescription = "切回全部邮箱",
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(13.dp),
-                )
-            }
+            Text(
+                text = "全部邮箱",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary,
+                fontWeight = FontWeight.Medium,
+            )
+            Icon(
+                imageVector = Icons.Outlined.Close,
+                contentDescription = "切回全部邮箱",
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(13.dp),
+            )
         }
     }
 }
@@ -429,17 +428,26 @@ private fun CategoryFilterStrip(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surface)
+            .background(MaterialTheme.colorScheme.background)
             .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 12.dp, vertical = 2.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(7.dp),
     ) {
         CategoryChoices.forEach { category ->
-            FilterChip(
-                selected = category == selectedCategory,
+            val selected = category == selectedCategory
+            LiquidGlassPill(
+                selected = selected,
                 onClick = { onSelectCategory(category) },
-                label = { Text(categoryLabel(category), style = MaterialTheme.typography.labelMedium) },
-            )
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+            ) {
+                Text(
+                    text = categoryLabel(category),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                    color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
     }
 }
@@ -652,6 +660,10 @@ private fun MessageRowItem(
     val highlightUnreadSecurity = unread && message.category == FfiMailCategory.SECURITY
     val securityAccentColor = tokens.securityAccent
 
+    val accountDotColor = parseComposeColor(message.accountColor, MaterialTheme.colorScheme.primary)
+    val showCategoryPill = message.category != FfiMailCategory.GENERAL && message.category != FfiMailCategory.OTP
+    val showActionLinkPill = !showCategoryPill && message.hasActionLink && message.otpCode.isNullOrBlank()
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -666,8 +678,8 @@ private fun MessageRowItem(
                 }
             }
             .clickable(onClick = onClick)
-            .padding(start = 16.dp, end = 10.dp, top = 12.dp, bottom = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(5.dp),
+            .padding(start = 18.dp, end = 12.dp, top = 13.dp, bottom = 13.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -676,7 +688,7 @@ private fun MessageRowItem(
             if (unread) {
                 Box(
                     modifier = Modifier
-                        .size(8.dp)
+                        .size(7.dp)
                         .clip(CircleShape)
                         .background(if (highlightUnreadSecurity) tokens.securityAccent else tokens.unreadDot),
                 )
@@ -699,7 +711,7 @@ private fun MessageRowItem(
             Spacer(Modifier.width(2.dp))
             Box(
                 modifier = Modifier
-                    .size(30.dp)
+                    .size(28.dp)
                     .clip(CircleShape)
                     .clickable(onClick = onToggleStarred),
                 contentAlignment = Alignment.Center,
@@ -708,8 +720,8 @@ private fun MessageRowItem(
                     imageVector = if (message.isStarred) Icons.Filled.Star else Icons.Outlined.StarOutline,
                     contentDescription = if (message.isStarred) "取消星标" else "加星标",
                     tint = if (message.isStarred) tokens.starAccent
-                    else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
-                    modifier = Modifier.size(18.dp),
+                    else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+                    modifier = Modifier.size(17.dp),
                 )
             }
         }
@@ -734,25 +746,43 @@ private fun MessageRowItem(
             )
         }
 
+        // Quiet single metadata line: minimal account dot + label, plus at most one semantic tag.
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(end = 6.dp),
+                .padding(top = 2.dp, end = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            AccountBadgePill(
-                label = message.accountLabel,
-                colorHex = message.accountColor,
-            )
-            CategoryPill(category = message.category)
-            if (message.hasActionLink && message.otpCode.isNullOrBlank()) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                modifier = Modifier.weight(1f, fill = false),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(accountDotColor),
+                )
+                Text(
+                    text = message.accountLabel,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (showCategoryPill) {
+                CategoryPill(category = message.category)
+            } else if (showActionLinkPill) {
                 ActionLinkPill()
             }
         }
 
         val otp = message.otpCode
         if (!otp.isNullOrBlank()) {
+            Spacer(Modifier.height(2.dp))
             InlineOtpChip(
                 otpCode = otp,
                 dateTs = message.dateTs,

@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -61,8 +63,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -80,8 +80,11 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import com.maildock.android.ui.MailDockViewModel
 import com.maildock.android.ui.components.AccountBadgePill
+import com.maildock.android.ui.components.LiquidGlassDialogSurface
+import com.maildock.android.ui.components.LiquidGlassTopBar
 import com.maildock.android.ui.theme.MailDockThemeTokens
 import com.maildock.android.ui.util.copySensitiveTextToClipboard
 import com.maildock.android.ui.util.copyTextToClipboard
@@ -147,10 +150,7 @@ fun AccountVaultScreen(
         containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                ),
+            LiquidGlassTopBar(
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回")
@@ -186,10 +186,16 @@ fun AccountVaultScreen(
             )
         },
         floatingActionButton = {
-            FloatingActionButton(onClick = {
-                editingEntry = null
-                showEditor = true
-            }) {
+            FloatingActionButton(
+                onClick = {
+                    editingEntry = null
+                    showEditor = true
+                },
+                shape = RoundedCornerShape(18.dp),
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
+                modifier = Modifier.navigationBarsPadding(),
+            ) {
                 Icon(Icons.Outlined.Add, contentDescription = "新建记事本条目")
             }
         },
@@ -221,32 +227,25 @@ fun AccountVaultScreen(
                 )
             }
 
-            // Security reassurance banner
-            Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = tokens.otpContainer,
-                border = BorderStroke(1.dp, tokens.otpAccent.copy(alpha = 0.3f)),
+            // Quiet local-encryption caption (no loud promo banner)
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Lock,
-                        contentDescription = null,
-                        tint = tokens.otpAccent,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Text(
-                        text = "Android Keystore AES-256-GCM 硬件加密存储 · 零明文落盘 · 支持加密二维码迁移",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = tokens.otpOnContainer,
-                    )
-                }
+                Icon(
+                    imageVector = Icons.Outlined.Lock,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(14.dp),
+                )
+                Text(
+                    text = "本地加密存储 · 支持随账号加密迁移",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
 
             // Kind filter chips
@@ -384,7 +383,9 @@ fun AccountVaultScreen(
                                 onDelete = { deletingEntry = entry },
                             )
                         }
-                        item(key = "vault_bottom_spacer") { Spacer(Modifier.height(72.dp)) }
+                        item(key = "vault_bottom_spacer") {
+                            Spacer(Modifier.navigationBarsPadding().height(72.dp))
+                        }
                     }
                 }
             }
@@ -811,192 +812,211 @@ private fun VaultEntryEditorDialog(
 
     val canChangeAccount = fixedAccountId == null && existing == null
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(if (existing == null) "新建加密记录" else "编辑加密记录") },
-        text = {
+    Dialog(onDismissRequest = onDismiss) {
+        LiquidGlassDialogSurface(modifier = Modifier.fillMaxWidth()) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                    .padding(22.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                // Account selector (enabled when in VAULT_ALL create mode, read-only otherwise)
-                if (canChangeAccount) {
-                    ExposedDropdownMenuBox(
-                        expanded = accountDropdownExpanded,
-                        onExpandedChange = { accountDropdownExpanded = !accountDropdownExpanded },
-                    ) {
-                        OutlinedTextField(
-                            value = selectedAccount?.let { "${it.label} (${it.email})" } ?: "选择关联邮箱",
-                            onValueChange = {},
-                            readOnly = true,
-                            label = { Text("关联邮箱") },
-                            trailingIcon = {
-                                ExposedDropdownMenuDefaults.TrailingIcon(expanded = accountDropdownExpanded)
-                            },
-                            modifier = Modifier
-                                .menuAnchor(MenuAnchorType.PrimaryNotEditable)
-                                .fillMaxWidth(),
-                        )
-                        ExposedDropdownMenu(
+                Text(
+                    text = if (existing == null) "新建加密记录" else "编辑加密记录",
+                    style = MaterialTheme.typography.titleLarge,
+                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 480.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    // Account selector (enabled when in VAULT_ALL create mode, read-only otherwise)
+                    if (canChangeAccount) {
+                        ExposedDropdownMenuBox(
                             expanded = accountDropdownExpanded,
-                            onDismissRequest = { accountDropdownExpanded = false },
+                            onExpandedChange = { accountDropdownExpanded = !accountDropdownExpanded },
                         ) {
-                            accounts.forEach { acc ->
-                                DropdownMenuItem(
-                                    text = { Text("${acc.label} (${acc.email})", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                                    onClick = {
-                                        selectedAccountId = acc.id
-                                        accountDropdownExpanded = false
+                            OutlinedTextField(
+                                value = selectedAccount?.let { "${it.label} (${it.email})" } ?: "选择关联邮箱",
+                                onValueChange = {},
+                                readOnly = true,
+                                label = { Text("关联邮箱") },
+                                trailingIcon = {
+                                    ExposedDropdownMenuDefaults.TrailingIcon(expanded = accountDropdownExpanded)
+                                },
+                                modifier = Modifier
+                                    .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                                    .fillMaxWidth(),
+                            )
+                            ExposedDropdownMenu(
+                                expanded = accountDropdownExpanded,
+                                onDismissRequest = { accountDropdownExpanded = false },
+                            ) {
+                                accounts.forEach { acc ->
+                                    DropdownMenuItem(
+                                        text = { Text("${acc.label} (${acc.email})", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                        onClick = {
+                                            selectedAccountId = acc.id
+                                            accountDropdownExpanded = false
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    } else if (selectedAccount != null) {
+                        AccountBadgePill(
+                            label = "${selectedAccount.label} · ${selectedAccount.email}",
+                            colorHex = selectedAccount.color,
+                        )
+                    }
+
+                    // Kind segmented chips
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        FilterChip(
+                            selected = entryKind == FfiVaultEntryKind.CREDENTIAL,
+                            onClick = { entryKind = FfiVaultEntryKind.CREDENTIAL },
+                            label = { Text("注册服务与密码", style = MaterialTheme.typography.labelMedium) },
+                            modifier = Modifier.weight(1f),
+                        )
+                        FilterChip(
+                            selected = entryKind == FfiVaultEntryKind.NOTE,
+                            onClick = { entryKind = FfiVaultEntryKind.NOTE },
+                            label = { Text("备忘笔记", style = MaterialTheme.typography.labelMedium) },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+
+                    OutlinedTextField(
+                        value = title,
+                        onValueChange = {
+                            title = it
+                            titleError = null
+                        },
+                        label = { Text("标题 / 服务名称 *") },
+                        placeholder = { Text("GitHub / OpenAI / 阿里云") },
+                        singleLine = true,
+                        isError = titleError != null,
+                        supportingText = titleError?.let { msg -> { Text(msg) } },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+
+                    if (entryKind == FfiVaultEntryKind.CREDENTIAL) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            OutlinedTextField(
+                                value = username,
+                                onValueChange = { username = it },
+                                label = { Text("登录账号 / 用户名") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            val emailToFill = selectedAccount?.email
+                            if (!emailToFill.isNullOrBlank()) {
+                                AssistChip(
+                                    onClick = { username = emailToFill },
+                                    label = { Text("填入本邮箱", style = MaterialTheme.typography.labelMedium) },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Outlined.MailOutline,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(15.dp),
+                                        )
                                     },
                                 )
                             }
                         }
-                    }
-                } else if (selectedAccount != null) {
-                    AccountBadgePill(
-                        label = "${selectedAccount.label} · ${selectedAccount.email}",
-                        colorHex = selectedAccount.color,
-                    )
-                }
 
-                // Kind segmented chips
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    FilterChip(
-                        selected = entryKind == FfiVaultEntryKind.CREDENTIAL,
-                        onClick = { entryKind = FfiVaultEntryKind.CREDENTIAL },
-                        label = { Text("注册服务与密码", style = MaterialTheme.typography.labelMedium) },
-                        modifier = Modifier.weight(1f),
-                    )
-                    FilterChip(
-                        selected = entryKind == FfiVaultEntryKind.NOTE,
-                        onClick = { entryKind = FfiVaultEntryKind.NOTE },
-                        label = { Text("备忘笔记", style = MaterialTheme.typography.labelMedium) },
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-
-                OutlinedTextField(
-                    value = title,
-                    onValueChange = {
-                        title = it
-                        titleError = null
-                    },
-                    label = { Text("标题 / 服务名称 *") },
-                    placeholder = { Text("GitHub / OpenAI / 阿里云") },
-                    singleLine = true,
-                    isError = titleError != null,
-                    supportingText = titleError?.let { msg -> { Text(msg) } },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-
-                if (entryKind == FfiVaultEntryKind.CREDENTIAL) {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        OutlinedTextField(
-                            value = username,
-                            onValueChange = { username = it },
-                            label = { Text("登录账号 / 用户名") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        val emailToFill = selectedAccount?.email
-                        if (!emailToFill.isNullOrBlank()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            OutlinedTextField(
+                                value = password,
+                                onValueChange = { password = it },
+                                label = { Text("密码 / 密钥") },
+                                singleLine = true,
+                                visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                                trailingIcon = {
+                                    IconButton(onClick = { showPassword = !showPassword }) {
+                                        Icon(
+                                            imageVector = if (showPassword) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                            contentDescription = if (showPassword) "隐藏密码" else "显示密码",
+                                        )
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
                             AssistChip(
-                                onClick = { username = emailToFill },
-                                label = { Text("填入本邮箱", style = MaterialTheme.typography.labelMedium) },
+                                onClick = {
+                                    password = generateStrongPassword(16)
+                                    showPassword = true
+                                },
+                                label = { Text("随机强密码", style = MaterialTheme.typography.labelMedium) },
                                 leadingIcon = {
                                     Icon(
-                                        imageVector = Icons.Outlined.MailOutline,
+                                        imageVector = Icons.Outlined.AutoAwesome,
                                         contentDescription = null,
                                         modifier = Modifier.size(15.dp),
                                     )
                                 },
                             )
                         }
-                    }
 
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         OutlinedTextField(
-                            value = password,
-                            onValueChange = { password = it },
-                            label = { Text("密码 / 密钥") },
+                            value = url,
+                            onValueChange = { url = it },
+                            label = { Text("网站地址（可选）") },
+                            placeholder = { Text("https://...") },
                             singleLine = true,
-                            visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
-                            trailingIcon = {
-                                IconButton(onClick = { showPassword = !showPassword }) {
-                                    Icon(
-                                        imageVector = if (showPassword) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
-                                        contentDescription = if (showPassword) "隐藏密码" else "显示密码",
-                                    )
-                                }
-                            },
                             modifier = Modifier.fillMaxWidth(),
-                        )
-                        AssistChip(
-                            onClick = {
-                                password = generateStrongPassword(16)
-                                showPassword = true
-                            },
-                            label = { Text("随机强密码", style = MaterialTheme.typography.labelMedium) },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Outlined.AutoAwesome,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(15.dp),
-                                )
-                            },
                         )
                     }
 
                     OutlinedTextField(
-                        value = url,
-                        onValueChange = { url = it },
-                        label = { Text("网站地址（可选）") },
-                        placeholder = { Text("https://...") },
-                        singleLine = true,
+                        value = note,
+                        onValueChange = { note = it },
+                        label = { Text("备注 / 恢复码 / 重要记录") },
+                        minLines = 3,
+                        maxLines = 6,
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
 
-                OutlinedTextField(
-                    value = note,
-                    onValueChange = { note = it },
-                    label = { Text("备注 / 恢复码 / 重要记录") },
-                    minLines = 3,
-                    maxLines = 6,
+                Row(
                     modifier = Modifier.fillMaxWidth(),
-                )
-            }
-        },
-        confirmButton = {
-            Button(onClick = {
-                val trimmedTitle = title.trim()
-                if (trimmedTitle.isEmpty()) {
-                    titleError = "请填写标题或服务名称"
-                    return@Button
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    OutlinedButton(onClick = onDismiss, shape = RoundedCornerShape(12.dp)) {
+                        Text("取消")
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Button(
+                        onClick = {
+                            val trimmedTitle = title.trim()
+                            if (trimmedTitle.isEmpty()) {
+                                titleError = "请填写标题或服务名称"
+                                return@Button
+                            }
+                            if (selectedAccountId.isBlank()) {
+                                return@Button
+                            }
+                            onSave(
+                                selectedAccountId,
+                                entryKind,
+                                trimmedTitle,
+                                username.trim(),
+                                password,
+                                url.trim(),
+                                note.trim(),
+                            )
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                    ) {
+                        Text("保存")
+                    }
                 }
-                if (selectedAccountId.isBlank()) {
-                    return@Button
-                }
-                onSave(
-                    selectedAccountId,
-                    entryKind,
-                    trimmedTitle,
-                    username.trim(),
-                    password,
-                    url.trim(),
-                    note.trim(),
-                )
-            }) {
-                Text("保存")
             }
-        },
-        dismissButton = {
-            OutlinedButton(onClick = onDismiss) { Text("取消") }
-        },
-    )
+        }
+    }
 }
