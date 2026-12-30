@@ -11,7 +11,9 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import com.maildock.android.core.mailDock
 import com.maildock.android.notification.OtpNotificationManager
 import com.maildock.android.sync.MailSyncForegroundService
@@ -48,6 +50,11 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             runtime.push.initialize()
             viewModel.refreshMobilePrefs()
+        }
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                viewModel.runForegroundAutoSyncLoop()
+            }
         }
 
         setContent {

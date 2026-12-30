@@ -30,6 +30,9 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.Forward
+import androidx.compose.material.icons.automirrored.outlined.Reply
+import androidx.compose.material.icons.automirrored.outlined.ReplyAll
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.ContentCopy
@@ -46,6 +49,7 @@ import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.automirrored.outlined.Subject
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -80,6 +84,7 @@ import com.maildock.android.ui.components.AccountBadgePill
 import com.maildock.android.ui.components.AttachmentThumbnailBox
 import com.maildock.android.ui.components.CategoryPill
 import com.maildock.android.ui.components.ImagePreviewDialog
+import com.maildock.android.ui.components.LiquidGlassSurface
 import com.maildock.android.ui.components.LiquidGlassTopBar
 import com.maildock.android.ui.components.PinnedOtpHeroCard
 import com.maildock.android.ui.theme.MailDockThemeTokens
@@ -100,6 +105,7 @@ import kotlinx.coroutines.launch
 import uniffi.maildock_uniffi.FfiActionLink
 import uniffi.maildock_uniffi.FfiAttachmentFileKind
 import uniffi.maildock_uniffi.FfiAttachmentSummary
+import uniffi.maildock_uniffi.FfiFolderKind
 import uniffi.maildock_uniffi.FfiMessageDetail
 import uniffi.maildock_uniffi.FfiThemeMode
 
@@ -109,6 +115,9 @@ fun MessageDetailScreen(
     messageId: String,
     viewModel: MailDockViewModel,
     onBack: () -> Unit,
+    onReply: (String) -> Unit,
+    onReplyAll: (String) -> Unit,
+    onForward: (String) -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -143,10 +152,13 @@ fun MessageDetailScreen(
     var detail by remember(messageId) { mutableStateOf<FfiMessageDetail?>(null) }
     var isLoading by remember(messageId) { mutableStateOf(true) }
     var errorMessage by remember(messageId) { mutableStateOf<String?>(null) }
+    var showPermanentDeleteConfirm by remember(messageId) { mutableStateOf(false) }
 
     // Strict zero-WebView default unless user explicitly opts in or enabled backgroundHtmlDefault.
     var htmlMode by remember(messageId) { mutableStateOf(mobilePrefs.backgroundHtmlDefault) }
-    var loadRemoteImages by remember(messageId) { mutableStateOf(false) }
+    val autoLoadRemoteImages = settings?.autoLoadRemoteImages ?: true
+    var manualLoadRemoteImages by remember(messageId) { mutableStateOf(false) }
+    val loadRemoteImages = autoLoadRemoteImages || manualLoadRemoteImages
     var darkReaderEnabled by remember(messageId, isDarkApp) { mutableStateOf(isDarkApp) }
     var autoMarkedRead by remember(messageId) { mutableStateOf(false) }
 
@@ -234,6 +246,20 @@ fun MessageDetailScreen(
                             )
                         }
                     }
+                    IconButton(onClick = {
+                        if (current.summary.folder == FfiFolderKind.TRASH) {
+                            showPermanentDeleteConfirm = true
+                        } else {
+                            viewModel.deleteMessage(current.summary.id)
+                            onBack()
+                        }
+                    }) {
+                        Icon(
+                            imageVector = Icons.Outlined.DeleteOutline,
+                            contentDescription = if (current.summary.folder == FfiFolderKind.TRASH) "彻底删除" else "删除",
+                            tint = MaterialTheme.colorScheme.error,
+                        )
+                    }
                 }
             },
         )
@@ -260,9 +286,9 @@ fun MessageDetailScreen(
             current != null -> {
                 Column(
                     modifier = Modifier
-                        .fillMaxSize()
+                        .weight(1f)
+                        .fillMaxWidth()
                         .verticalScroll(rememberScrollState())
-                        .navigationBarsPadding()
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
@@ -393,9 +419,14 @@ fun MessageDetailScreen(
                             onSwitchToHtml = { htmlMode = true },
                         )
                     } else {
-                        if (current.hasRemoteImages && !current.remoteImagesLoaded) {
+                        if (!autoLoadRemoteImages && current.hasRemoteImages && !current.remoteImagesLoaded) {
                             RemoteImagesPrivacyBanner(
-                                onLoadImages = { loadRemoteImages = true },
+                                onLoadImages = { manualLoadRemoteImages = true },
+                                onAlwaysAutoLoad = {
+                                    viewModel.updateAutoLoadRemoteImages(true)
+                                    manualLoadRemoteImages = true
+                                    viewModel.emitSnackbar("已开启自动加载远程图片")
+                                },
                             )
                         }
                         HardenedHtmlWebViewCard(
@@ -420,8 +451,40 @@ fun MessageDetailScreen(
                         )
                     }
                 }
+
+                MessageDetailBottomActionBar(
+                    onReply = { onReply(current.summary.id) },
+                    onReplyAll = { onReplyAll(current.summary.id) },
+                    onForward = { onForward(current.summary.id) },
+                )
             }
         }
+    }
+
+    if (showPermanentDeleteConfirm && current != null) {
+        AlertDialog(
+            onDismissRequest = { showPermanentDeleteConfirm = false },
+            title = { Text("彻底删除邮件？") },
+            text = {
+                Text("将从本机与服务器回收站永久删除「${current.summary.subject.ifBlank { "(无主题)" }}」，此操作无法恢复。")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showPermanentDeleteConfirm = false
+                        viewModel.deleteMessage(current.summary.id)
+                        onBack()
+                    },
+                ) {
+                    Text("彻底删除", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showPermanentDeleteConfirm = false }) {
+                    Text("取消")
+                }
+            },
+        )
     }
 
     previewImageAttachment?.let { imgAtt ->
@@ -837,7 +900,76 @@ private fun NativeTextBodyCard(
 }
 
 @Composable
-private fun RemoteImagesPrivacyBanner(onLoadImages: () -> Unit) {
+private fun MessageDetailBottomActionBar(
+    onReply: () -> Unit,
+    onReplyAll: () -> Unit,
+    onForward: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+    ) {
+        LiquidGlassSurface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(22.dp),
+            elevated = true,
+            shadowElevation = 10.dp,
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextButton(
+                    onClick = onReply,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Outlined.Reply,
+                        contentDescription = "回复",
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    Text("回复", style = MaterialTheme.typography.labelLarge)
+                }
+                TextButton(
+                    onClick = onReplyAll,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Outlined.ReplyAll,
+                        contentDescription = "回复全部",
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    Text("回复全部", style = MaterialTheme.typography.labelLarge)
+                }
+                TextButton(
+                    onClick = onForward,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Outlined.Forward,
+                        contentDescription = "转发",
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    Text("转发", style = MaterialTheme.typography.labelLarge)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RemoteImagesPrivacyBanner(
+    onLoadImages: () -> Unit,
+    onAlwaysAutoLoad: () -> Unit,
+) {
     val tokens = MailDockThemeTokens.colors
     Surface(
         shape = RoundedCornerShape(12.dp),
@@ -845,25 +977,42 @@ private fun RemoteImagesPrivacyBanner(onLoadImages: () -> Unit) {
         border = BorderStroke(1.dp, tokens.warningContent.copy(alpha = 0.25f)),
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Row(
+        Column(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Icon(
-                imageVector = Icons.Outlined.Image,
-                contentDescription = null,
-                tint = tokens.warningContent,
-                modifier = Modifier.size(18.dp),
-            )
-            Spacer(Modifier.width(8.dp))
-            Text(
-                text = "已拦截远程追踪图片",
-                style = MaterialTheme.typography.bodySmall,
-                color = tokens.warningContent,
-                modifier = Modifier.weight(1f),
-            )
-            TextButton(onClick = onLoadImages) {
-                Text("加载此邮件远程图片", color = tokens.warningContent)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Outlined.Image,
+                    contentDescription = null,
+                    tint = tokens.warningContent,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "已拦截远程图片",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = tokens.warningContent,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextButton(
+                    onClick = onLoadImages,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                ) {
+                    Text("加载远程图片", color = tokens.warningContent)
+                }
+                TextButton(
+                    onClick = onAlwaysAutoLoad,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                ) {
+                    Text("以后自动加载", color = tokens.warningContent, fontWeight = FontWeight.SemiBold)
+                }
             }
         }
     }

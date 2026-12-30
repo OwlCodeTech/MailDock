@@ -314,11 +314,40 @@ fun SettingsScreen(
                         subtitle = buildString {
                             append(if (settings?.proxyEnabled == true) "代理已开启" else "直连")
                             append(" · ")
-                            append("每 ${settings?.pollIntervalSec ?: 60uL}s 轮询")
+                            append("每 ${settings?.pollIntervalSec ?: 30uL}s 轮询")
                             append(" · ")
                             append(if (mobilePrefs.backgroundHtmlDefault) "默认 HTML" else "纯文本优先")
                         },
                         onClick = onOpenSyncProxy,
+                    )
+                }
+            }
+
+            // Quick Reading & Notification Toggles
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = tokens.cardSurface),
+                border = BorderStroke(0.8.dp, tokens.subtleBorder),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    SettingSwitchRow(
+                        title = "新邮件弹窗提醒",
+                        subtitle = "收到普通新邮件时弹出高优先级横幅提醒并预览正文摘要",
+                        checked = settings?.notifyOnNewMail ?: true,
+                        onCheckedChange = { viewModel.updateNotifyOnNewMail(it) },
+                    )
+                    HorizontalDivider(thickness = 0.6.dp, color = tokens.subtleBorder)
+                    SettingSwitchRow(
+                        title = "自动加载远程图片",
+                        subtitle = "阅读 HTML 邮件时自动显示远程图片，关闭可拦截追踪像素",
+                        checked = settings?.autoLoadRemoteImages ?: true,
+                        onCheckedChange = { viewModel.updateAutoLoadRemoteImages(it) },
                     )
                 }
             }

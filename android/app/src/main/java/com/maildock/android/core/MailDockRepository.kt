@@ -1,7 +1,9 @@
 package com.maildock.android.core
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -11,6 +13,7 @@ import uniffi.maildock_uniffi.*
 class MailDockRepository internal constructor(
     private val open: () -> MailDockCore,
     private val notifyOtp: suspend (FfiNewOtpEvent, FfiAppSettingsView) -> Unit,
+    private val notifyMail: suspend (FfiNewMailEvent, FfiAppSettingsView) -> Unit = { _, _ -> },
 ) {
     companion object {
         const val PAGE_SIZE = 25
@@ -27,6 +30,7 @@ class MailDockRepository internal constructor(
     private val lastSync = MutableStateFlow<Long?>(null)
     private val errors = MutableStateFlow<Map<String, String>>(emptyMap())
     private val transport = MutableStateFlow("正在检测推送")
+    private val _mailUpdates = MutableSharedFlow<Int>(extraBufferCapacity = 8)
 
     val accounts = accountState.asStateFlow()
     val settings = settingsState.asStateFlow()
@@ -35,6 +39,7 @@ class MailDockRepository internal constructor(
     val lastSyncAt = lastSync.asStateFlow() // Unix seconds
     val syncErrors = errors.asStateFlow()
     val pushStatus = transport.asStateFlow()
+    val mailUpdates = _mailUpdates.asSharedFlow()
 
     internal fun pushStatusChanged(status: String) { transport.value = status }
 
@@ -124,18 +129,39 @@ class MailDockRepository internal constructor(
         if (accountId == null && providers == null) refreshCounts() else getFolderCounts(accountId, providers)
     }
 
-    // Serialize WorkManager, service and screen syncs. Deliver claimed OTPs before leaving IO,
+    suspend fun sendMail(input: FfiSendMailInput) = io { sendMail(input) }
+
+    suspend fun deleteMessage(messageId: String) = io {
+        deleteMessage(messageId).also {
+            refreshMail()
+            _mailUpdates.tryEmit(1)
+        }
+    }
+
+    // Serialize WorkManager, service and screen syncs. Deliver claimed OTPs and new mails before leaving IO,
     // even if the requesting screen disappears while Rust is blocking.
-    private suspend fun <T> sync(block: MailDockCore.() -> T, events: (T) -> List<FfiNewOtpEvent>) = io {
+    private suspend fun <T> sync(
+        block: MailDockCore.() -> T,
+        otpEvents: (T) -> List<FfiNewOtpEvent>,
+        mailEvents: (T) -> List<FfiNewMailEvent>,
+        newCount: (T) -> Int,
+    ) = io {
         syncLock.withLock {
             syncing.value = true
             try {
                 val result = block(this)
                 val currentSettings = refreshSettings()
                 if (currentSettings.notifyOnOtp || currentSettings.autoCopyOtp) {
-                    events(result).forEach { notifyOtp(it, currentSettings) }
+                    otpEvents(result).forEach { notifyOtp(it, currentSettings) }
+                }
+                if (currentSettings.notifyOnNewMail) {
+                    mailEvents(result).forEach { notifyMail(it, currentSettings) }
                 }
                 refreshMail()
+                val totalNewCount = newCount(result)
+                if (totalNewCount > 0) {
+                    _mailUpdates.tryEmit(totalNewCount)
+                }
                 result
             } catch (e: Exception) {
                 errors.value = mapOf("sync" to (e.message ?: "同步失败"))
@@ -146,12 +172,28 @@ class MailDockRepository internal constructor(
         }
     }
 
-    suspend fun syncAccountFolder(accountId: String, folder: FfiFolderKind) =
-        sync({ syncAccountFolder(accountId, folder) }) { it.newOtps }
-    suspend fun syncAllInbox() = sync({ syncAllInbox() }) { it.newOtps }
+    suspend fun syncAccountFolder(accountId: String, folder: FfiFolderKind) = sync(
+        block = { syncAccountFolder(accountId, folder) },
+        otpEvents = { it.newOtps },
+        mailEvents = { it.newMails },
+        newCount = { it.status.newCount.toInt() },
+    )
+
+    suspend fun syncAllInbox() = sync(
+        block = { syncAllInbox() },
+        otpEvents = { it.newOtps },
+        mailEvents = { it.newMails },
+        newCount = { batch -> batch.statuses.sumOf { it.newCount.toInt() } },
+    )
+
     suspend fun syncFolderForScope(
         folder: FfiFolderKind, accountId: String? = null, providers: List<FfiProviderKind>? = null,
-    ) = sync({ syncFolderForScope(folder, accountId, providers) }) { it.newOtps }
+    ) = sync(
+        block = { syncFolderForScope(folder, accountId, providers) },
+        otpEvents = { it.newOtps },
+        mailEvents = { it.newMails },
+        newCount = { batch -> batch.statuses.sumOf { it.newCount.toInt() } },
+    )
 
     suspend fun nextJitteredPollDelayMs() = io {
         nextJitteredPollDelayMs().coerceIn(15_000uL, Long.MAX_VALUE.toULong()).toLong()

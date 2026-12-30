@@ -37,6 +37,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -113,6 +114,10 @@ fun AccountEditScreen(
     var imapPort by remember(existing?.id, initialPreset) {
         mutableStateOf((existing?.imapPort?.toInt() ?: preset.defaultPort).toString())
     }
+    var smtpHost by remember(existing?.id, initialPreset) { mutableStateOf(existing?.smtpHost.orEmpty()) }
+    var smtpPort by remember(existing?.id, initialPreset) {
+        mutableStateOf(existing?.smtpPort?.toString().orEmpty())
+    }
     var useTls by remember(existing?.id, initialPreset) { mutableStateOf(existing?.useTls ?: preset.defaultTls) }
 
     var oauthClientId by remember(existing?.id, settings?.outlookDefaultClientId) {
@@ -167,6 +172,8 @@ fun AccountEditScreen(
         colorHex = nextPreset.defaultColorHex
         imapHost = nextPreset.defaultHost
         imapPort = nextPreset.defaultPort.toString()
+        smtpHost = ""
+        smtpPort = ""
         useTls = nextPreset.defaultTls
         testResultText = null
     }
@@ -440,6 +447,27 @@ fun AccountEditScreen(
                             checked = useTls,
                             onCheckedChange = { useTls = it },
                         )
+                        HorizontalDivider(thickness = 0.6.dp, color = tokens.subtleBorder)
+                        Text("SMTP 发信服务器（可选，留空自动推断）", style = MaterialTheme.typography.titleSmall)
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            OutlinedTextField(
+                                value = smtpHost,
+                                onValueChange = { smtpHost = it },
+                                label = { Text("SMTP 服务器") },
+                                placeholder = { Text("smtp.example.com") },
+                                singleLine = true,
+                                modifier = Modifier.weight(2f),
+                            )
+                            OutlinedTextField(
+                                value = smtpPort,
+                                onValueChange = { smtpPort = it.filter(Char::isDigit).take(5) },
+                                label = { Text("SMTP 端口") },
+                                placeholder = { Text("465") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
                     }
                 }
             }
@@ -561,6 +589,17 @@ fun AccountEditScreen(
                             return@Button
                         }
                         val portNum = imapPort.toIntOrNull()?.takeIf { it in 1..65535 }?.toUShort()
+                        val trimmedSmtpPort = smtpPort.trim()
+                        val smtpPortNum = if (trimmedSmtpPort.isEmpty()) {
+                            null
+                        } else {
+                            trimmedSmtpPort.toIntOrNull()?.takeIf { it in 1..65535 }?.toUShort()
+                                ?: run {
+                                    viewModel.emitSnackbar("请填写有效的 SMTP 端口（1~65535）")
+                                    return@Button
+                                }
+                        }
+                        val trimmedSmtpHost = smtpHost.trim().takeIf { it.isNotEmpty() }
                         val normalizedPass = password.takeIf { it.isNotBlank() }
                             ?.let { normalizePasswordForProvider(provider, it) }
 
@@ -584,6 +623,8 @@ fun AccountEditScreen(
                                         email = trimmedEmail,
                                         imapHost = imapHost.trim().takeIf { it.isNotEmpty() },
                                         imapPort = portNum,
+                                        smtpHost = trimmedSmtpHost,
+                                        smtpPort = smtpPortNum,
                                         useTls = useTls,
                                         authType = authType,
                                         password = normalizedPass,
@@ -601,6 +642,8 @@ fun AccountEditScreen(
                                         color = colorHex,
                                         imapHost = imapHost.trim().takeIf { it.isNotEmpty() },
                                         imapPort = portNum,
+                                        smtpHost = trimmedSmtpHost,
+                                        smtpPort = smtpPortNum,
                                         useTls = useTls,
                                         password = normalizedPass,
                                         oauthSessionId = oauthSessionId,

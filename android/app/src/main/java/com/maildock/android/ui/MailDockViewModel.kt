@@ -17,12 +17,14 @@ import com.maildock.android.ui.util.attachmentsRootDir
 import com.maildock.android.ui.util.clearAttachmentBitmapCache
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import uniffi.maildock_uniffi.*
 
@@ -136,12 +138,19 @@ class MailDockViewModel(application: Application) : AndroidViewModel(application
     private val autoSyncedScopeFolders = mutableSetOf<Pair<InboxScope, FfiFolderKind>>()
     private var searchDebounceJob: Job? = null
     private var inboxLoadJob: Job? = null
+    private var silentRefreshJob: Job? = null
+    private var lastForegroundSyncAttemptMs: Long = 0L
     private var vaultLoadJob: Job? = null
     private var filesSearchDebounceJob: Job? = null
     private var filesLoadJob: Job? = null
 
     init {
         loadInitial()
+        viewModelScope.launch {
+            repository.mailUpdates.collect {
+                refreshInboxSilently()
+            }
+        }
     }
 
     private fun readMobilePrefs(): MobilePrefSnapshot {
@@ -411,6 +420,142 @@ class MailDockViewModel(application: Application) : AndroidViewModel(application
                 emitSnackbar(friendlyError(e))
             } finally {
                 _syncingAccountIds.update { it - accountId }
+            }
+        }
+    }
+
+    private fun refreshInboxSilently() {
+        silentRefreshJob?.cancel()
+        silentRefreshJob = viewModelScope.launch {
+            try {
+                val state = _inboxState.value
+                val (accountId, providers) = state.scope.toQueryParams()
+                val limit = maxOf(MailDockRepository.PAGE_SIZE, state.messages.size).coerceAtMost(200)
+                val filter = state.viewMode.toMessageFilter(
+                    scope = state.scope,
+                    category = state.category,
+                    search = state.searchQuery,
+                    limit = limit,
+                    offset = 0,
+                )
+                val page = repository.listMessages(filter)
+                val counts = repository.getFolderCounts(accountId, providers)
+                if (_inboxState.value.scope == state.scope &&
+                    _inboxState.value.viewMode == state.viewMode &&
+                    _inboxState.value.category == state.category &&
+                    _inboxState.value.searchQuery == state.searchQuery
+                ) {
+                    _inboxState.update {
+                        it.copy(
+                            messages = page,
+                            scopedCounts = counts,
+                            hasMore = page.size >= limit,
+                            errorMessage = null,
+                        )
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                // Silent background refresh never interrupts active browsing with error overlays.
+            }
+        }
+    }
+
+    suspend fun runForegroundAutoSyncLoop() {
+        val nowMs = System.currentTimeMillis()
+        val lastSyncMs = (lastSyncAt.value ?: 0L) * 1000L
+        val lastAttemptOrSyncMs = maxOf(lastSyncMs, lastForegroundSyncAttemptMs)
+        if (accounts.value.any { it.enabled } && nowMs - lastAttemptOrSyncMs >= 10_000L) {
+            lastForegroundSyncAttemptMs = nowMs
+            try {
+                repository.syncAllInbox()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                // Keep foreground auto-sync loop alive on transient network errors.
+            }
+        }
+
+        while (currentCoroutineContext().isActive) {
+            val delayMs = try {
+                repository.nextJitteredPollDelayMs()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                30_000L
+            }
+            delay(delayMs)
+            if (accounts.value.any { it.enabled }) {
+                lastForegroundSyncAttemptMs = System.currentTimeMillis()
+                try {
+                    repository.syncAllInbox()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                    // Keep foreground auto-sync loop alive on transient network errors.
+                }
+            }
+        }
+    }
+
+    fun toggleMessageRead(messageId: String, nextRead: Boolean) = markMessageRead(messageId, nextRead)
+
+    fun deleteMessage(messageId: String) {
+        _inboxState.update { state ->
+            state.copy(messages = state.messages.filterNot { it.id == messageId })
+        }
+        viewModelScope.launch {
+            runCatching {
+                repository.deleteMessage(messageId)
+            }.onSuccess { result ->
+                when (result.mode) {
+                    FfiDeleteMode.MOVED_TO_TRASH -> emitSnackbar("已移至回收站")
+                    FfiDeleteMode.DELETED_PERMANENTLY -> emitSnackbar("已彻底删除")
+                }
+            }.onFailure { err ->
+                refreshInboxSilently()
+                emitSnackbar(friendlyError(err))
+            }
+        }
+    }
+
+    fun sendMail(
+        input: FfiSendMailInput,
+        onSuccess: () -> Unit,
+        onError: (String) -> Unit,
+    ) {
+        viewModelScope.launch {
+            runCatching {
+                repository.sendMail(input)
+            }.onSuccess {
+                onSuccess()
+            }.onFailure { err ->
+                onError(friendlyError(err))
+            }
+        }
+    }
+
+    fun updateAutoLoadRemoteImages(enabled: Boolean) {
+        viewModelScope.launch {
+            runCatching {
+                repository.updateSettings(
+                    emptyUpdateSettingsInput().copy(autoLoadRemoteImages = enabled),
+                )
+            }.onFailure { err ->
+                emitSnackbar(friendlyError(err))
+            }
+        }
+    }
+
+    fun updateNotifyOnNewMail(enabled: Boolean) {
+        viewModelScope.launch {
+            runCatching {
+                repository.updateSettings(
+                    emptyUpdateSettingsInput().copy(notifyOnNewMail = enabled),
+                )
+            }.onFailure { err ->
+                emitSnackbar(friendlyError(err))
             }
         }
     }

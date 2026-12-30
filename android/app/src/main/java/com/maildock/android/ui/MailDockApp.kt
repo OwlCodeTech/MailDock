@@ -57,6 +57,8 @@ import com.maildock.android.ui.components.MailDockDrawerContent
 import com.maildock.android.ui.screens.AccountEditScreen
 import com.maildock.android.ui.screens.AccountVaultScreen
 import com.maildock.android.ui.screens.AccountsScreen
+import com.maildock.android.ui.screens.ComposeMode
+import com.maildock.android.ui.screens.ComposeScreen
 import com.maildock.android.ui.screens.FilesScreen
 import com.maildock.android.ui.screens.InboxScreen
 import com.maildock.android.ui.screens.MessageDetailScreen
@@ -85,9 +87,14 @@ object Routes {
     const val TRANSFER = "transfer"
     const val PUSH = "push"
     const val SYNC_PROXY = "sync_proxy"
+    const val COMPOSE = "compose?mode={mode}&sourceMessageId={sourceMessageId}"
 
     fun messageDetail(messageId: String) = "message/${Uri.encode(messageId)}"
     fun accountVault(accountId: String) = "account_vault/${Uri.encode(accountId)}"
+    fun compose(mode: ComposeMode = ComposeMode.NEW, sourceMessageId: String? = null): String {
+        val base = "compose?mode=${mode.name}"
+        return if (sourceMessageId.isNullOrBlank()) base else "$base&sourceMessageId=${Uri.encode(sourceMessageId)}"
+    }
     fun accountEditNew(preset: FfiProviderKind? = null) =
         if (preset == null) "account_edit" else "account_edit?preset=${preset.name}"
 
@@ -239,6 +246,10 @@ fun MailDockApp(
                             },
                             onOpenAddAccount = { navController.navigate(Routes.accountEditNew()) },
                             onOpenEditAccount = { accountId -> navController.navigate(Routes.accountEdit(accountId)) },
+                            onCompose = { navController.navigate(Routes.compose(ComposeMode.NEW)) },
+                            onReplyMessage = { id -> navController.navigate(Routes.compose(ComposeMode.REPLY, id)) },
+                            onReplyAllMessage = { id -> navController.navigate(Routes.compose(ComposeMode.REPLY_ALL, id)) },
+                            onForwardMessage = { id -> navController.navigate(Routes.compose(ComposeMode.FORWARD, id)) },
                         )
                     }
                     composable(Routes.SETTINGS) {
@@ -265,6 +276,33 @@ fun MailDockApp(
                         val messageId = entry.arguments?.getString("messageId").orEmpty()
                         MessageDetailScreen(
                             messageId = messageId,
+                            viewModel = viewModel,
+                            onBack = { navController.popBackStack() },
+                            onReply = { id -> navController.navigate(Routes.compose(ComposeMode.REPLY, id)) },
+                            onReplyAll = { id -> navController.navigate(Routes.compose(ComposeMode.REPLY_ALL, id)) },
+                            onForward = { id -> navController.navigate(Routes.compose(ComposeMode.FORWARD, id)) },
+                        )
+                    }
+                    composable(
+                        route = Routes.COMPOSE,
+                        arguments = listOf(
+                            navArgument("mode") {
+                                type = NavType.StringType
+                                defaultValue = ComposeMode.NEW.name
+                            },
+                            navArgument("sourceMessageId") {
+                                type = NavType.StringType
+                                nullable = true
+                                defaultValue = null
+                            },
+                        ),
+                    ) { entry ->
+                        val modeName = entry.arguments?.getString("mode")
+                        val mode = ComposeMode.entries.find { it.name == modeName } ?: ComposeMode.NEW
+                        val sourceId = entry.arguments?.getString("sourceMessageId")
+                        ComposeScreen(
+                            mode = mode,
+                            sourceMessageId = sourceId,
                             viewModel = viewModel,
                             onBack = { navController.popBackStack() },
                         )
