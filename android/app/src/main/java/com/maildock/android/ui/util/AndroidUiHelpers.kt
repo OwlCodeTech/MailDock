@@ -18,10 +18,22 @@ import com.google.zxing.qrcode.QRCodeWriter
 import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
 
 fun copyOtpToClipboard(context: Context, code: String) {
-    copyTextToClipboard(
+    copySensitiveTextToClipboard(
         context = context,
         label = "MailDock OTP",
         text = code,
+    )
+}
+
+fun copySensitiveTextToClipboard(
+    context: Context,
+    label: String,
+    text: String,
+) {
+    copyTextToClipboard(
+        context = context,
+        label = label,
+        text = text,
         sensitive = true,
     )
 }

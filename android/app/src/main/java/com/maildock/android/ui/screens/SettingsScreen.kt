@@ -62,6 +62,7 @@ fun SettingsScreen(
     onOpenTransfer: () -> Unit,
     onOpenPush: () -> Unit,
     onOpenSyncProxy: () -> Unit,
+    showBackButton: Boolean = false,
     onBack: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
@@ -94,7 +95,7 @@ fun SettingsScreen(
                 containerColor = MaterialTheme.colorScheme.surface,
             ),
             navigationIcon = {
-                if (onBack != null) {
+                if (showBackButton && onBack != null) {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回")
                     }

@@ -13,6 +13,8 @@ import com.maildock.android.ui.model.InboxScope
 import com.maildock.android.ui.model.MailboxViewMode
 import com.maildock.android.ui.model.ProviderGroupId
 import com.maildock.android.ui.model.shouldTriggerOnDemandSync
+import com.maildock.android.ui.util.attachmentsRootDir
+import com.maildock.android.ui.util.clearAttachmentBitmapCache
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -32,6 +34,20 @@ data class InboxUiState(
     val scopedCounts: FfiFolderCounts? = null,
     val messages: List<FfiMessageSummary> = emptyList(),
     val isLoading: Boolean = true,
+    val isLoadingMore: Boolean = false,
+    val hasMore: Boolean = false,
+    val errorMessage: String? = null,
+)
+
+data class FilesUiState(
+    val accountId: String? = null,
+    val fileKind: FfiAttachmentFileKind? = null,
+    val downloadedOnly: Boolean = false,
+    val searchQuery: String = "",
+    val items: List<FfiAttachmentSummary> = emptyList(),
+    val cacheStats: FfiAttachmentCacheStats? = null,
+    val downloadingIds: Set<String> = emptySet(),
+    val isLoading: Boolean = false,
     val isLoadingMore: Boolean = false,
     val hasMore: Boolean = false,
     val errorMessage: String? = null,
@@ -92,6 +108,18 @@ class MailDockViewModel(application: Application) : AndroidViewModel(application
     private val _inboxState = MutableStateFlow(InboxUiState())
     val inboxState = _inboxState.asStateFlow()
 
+    private val _vaultEntries = MutableStateFlow<List<FfiAccountVaultEntry>>(emptyList())
+    val vaultEntries = _vaultEntries.asStateFlow()
+
+    private val _vaultLoading = MutableStateFlow(false)
+    val vaultLoading = _vaultLoading.asStateFlow()
+
+    private val _vaultError = MutableStateFlow<String?>(null)
+    val vaultError = _vaultError.asStateFlow()
+
+    private val _filesState = MutableStateFlow(FilesUiState())
+    val filesState = _filesState.asStateFlow()
+
     private val _syncingAccountIds = MutableStateFlow<Set<String>>(emptySet())
     val syncingAccountIds = _syncingAccountIds.asStateFlow()
 
@@ -104,6 +132,9 @@ class MailDockViewModel(application: Application) : AndroidViewModel(application
     private val autoSyncedScopeFolders = mutableSetOf<Pair<InboxScope, FfiFolderKind>>()
     private var searchDebounceJob: Job? = null
     private var inboxLoadJob: Job? = null
+    private var vaultLoadJob: Job? = null
+    private var filesSearchDebounceJob: Job? = null
+    private var filesLoadJob: Job? = null
 
     init {
         loadInitial()
@@ -499,7 +530,165 @@ class MailDockViewModel(application: Application) : AndroidViewModel(application
         if (scopeInvalidated) {
             _inboxState.update { it.copy(scope = InboxScope.All) }
         }
+        if (_filesState.value.accountId == accountId) {
+            _filesState.update { it.copy(accountId = null) }
+        }
         loadInboxPage(reset = true, checkOnDemandSync = false)
+    }
+
+    // ---- Per-Account Encrypted Notebook / Password Vault ----
+
+    fun loadVaultEntries(accountId: String?, query: String = "") {
+        vaultLoadJob?.cancel()
+        vaultLoadJob = viewModelScope.launch {
+            _vaultLoading.value = true
+            _vaultError.value = null
+            try {
+                val trimmed = query.trim().ifBlank { null }
+                val entries = repository.listVaultEntries(accountId = accountId, search = trimmed)
+                _vaultEntries.value = entries
+                _vaultLoading.value = false
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                _vaultLoading.value = false
+                _vaultError.value = friendlyError(e)
+            }
+        }
+    }
+
+    suspend fun createVaultEntry(input: FfiCreateVaultEntryInput): Result<FfiAccountVaultEntry> =
+        runCatching { repository.createVaultEntry(input) }
+
+    suspend fun updateVaultEntry(input: FfiUpdateVaultEntryInput): Result<FfiAccountVaultEntry> =
+        runCatching { repository.updateVaultEntry(input) }
+
+    suspend fun deleteVaultEntry(entryId: String): Result<Unit> =
+        runCatching { repository.deleteVaultEntry(entryId) }
+
+    // ---- Dedicated Files / Attachments Hub ----
+
+    fun setFilesAccountFilter(accountId: String?) {
+        if (_filesState.value.accountId == accountId) return
+        _filesState.update { it.copy(accountId = accountId) }
+        loadAttachmentsPage(reset = true)
+    }
+
+    fun setFilesKindFilter(kind: FfiAttachmentFileKind?) {
+        if (_filesState.value.fileKind == kind) return
+        _filesState.update { it.copy(fileKind = kind) }
+        loadAttachmentsPage(reset = true)
+    }
+
+    fun setFilesDownloadedOnly(downloadedOnly: Boolean) {
+        if (_filesState.value.downloadedOnly == downloadedOnly) return
+        _filesState.update { it.copy(downloadedOnly = downloadedOnly) }
+        loadAttachmentsPage(reset = true)
+    }
+
+    fun setFilesSearchQuery(query: String) {
+        _filesState.update { it.copy(searchQuery = query) }
+        filesSearchDebounceJob?.cancel()
+        filesSearchDebounceJob = viewModelScope.launch {
+            delay(250)
+            loadAttachmentsPage(reset = true)
+        }
+    }
+
+    fun loadAttachmentsPage(reset: Boolean) {
+        val current = _filesState.value
+        if (!reset && (current.isLoading || current.isLoadingMore || !current.hasMore)) return
+        if (reset) filesLoadJob?.cancel()
+
+        filesLoadJob = viewModelScope.launch {
+            val offset = if (reset) 0 else current.items.size
+            _filesState.update {
+                if (reset) it.copy(isLoading = true, errorMessage = null)
+                else it.copy(isLoadingMore = true, errorMessage = null)
+            }
+            try {
+                val state = _filesState.value
+                val filter = FfiAttachmentFilter(
+                    accountId = state.accountId,
+                    fileKind = state.fileKind,
+                    downloadedOnly = if (state.downloadedOnly) true else null,
+                    search = state.searchQuery.trim().ifBlank { null },
+                    limit = MailDockRepository.PAGE_SIZE.toUInt(),
+                    offset = offset.toUInt(),
+                )
+                val page = repository.listAttachments(filter)
+                val stats = if (reset) repository.getAttachmentCacheStats(state.accountId) else state.cacheStats
+                _filesState.update {
+                    val combined = if (reset) page else (it.items + page).distinctBy { item -> item.id }
+                    it.copy(
+                        items = combined,
+                        cacheStats = stats,
+                        isLoading = false,
+                        isLoadingMore = false,
+                        hasMore = page.size >= MailDockRepository.PAGE_SIZE,
+                        errorMessage = null,
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                _filesState.update {
+                    it.copy(isLoading = false, isLoadingMore = false, errorMessage = friendlyError(e))
+                }
+            }
+        }
+    }
+
+    suspend fun downloadAttachment(attachmentId: String): Result<FfiAttachmentSummary> {
+        _filesState.update { it.copy(downloadingIds = it.downloadingIds + attachmentId) }
+        return try {
+            val destDir = attachmentsRootDir(getApplication()).absolutePath
+            val downloaded = repository.downloadAttachment(attachmentId, destDir)
+            val stats = runCatching {
+                repository.getAttachmentCacheStats(_filesState.value.accountId)
+            }.getOrNull()
+            _filesState.update { state ->
+                state.copy(
+                    items = state.items.map { if (it.id == downloaded.id) downloaded else it },
+                    cacheStats = stats ?: state.cacheStats,
+                )
+            }
+            Result.success(downloaded)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            Result.failure(e)
+        } finally {
+            _filesState.update { it.copy(downloadingIds = it.downloadingIds - attachmentId) }
+        }
+    }
+
+    suspend fun deleteLocalAttachment(attachmentId: String): Result<ULong> = runCatching {
+        val freed = repository.deleteLocalAttachmentFile(attachmentId)
+        val stats = runCatching {
+            repository.getAttachmentCacheStats(_filesState.value.accountId)
+        }.getOrNull()
+        _filesState.update { state ->
+            val updatedItems = if (state.downloadedOnly) {
+                state.items.filterNot { it.id == attachmentId }
+            } else {
+                state.items.map { item ->
+                    if (item.id == attachmentId) item.copy(localPath = null, downloadedAt = null) else item
+                }
+            }
+            state.copy(
+                items = updatedItems,
+                cacheStats = stats ?: state.cacheStats,
+            )
+        }
+        freed
+    }
+
+    suspend fun clearLocalAttachmentCache(accountId: String? = null): Result<ULong> = runCatching {
+        val freed = repository.clearLocalAttachmentCache(accountId)
+        clearAttachmentBitmapCache()
+        loadAttachmentsPage(reset = true)
+        freed
     }
 
     suspend fun beginOutlookOAuth(clientId: String, tenant: String): Result<FfiOutlookOAuthRequest> =

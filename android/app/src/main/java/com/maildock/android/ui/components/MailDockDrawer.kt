@@ -36,6 +36,7 @@ import androidx.compose.material.icons.outlined.Drafts
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Inbox
 import androidx.compose.material.icons.outlined.MarkEmailUnread
 import androidx.compose.material.icons.outlined.Menu
@@ -101,6 +102,7 @@ fun MailDockDrawerContent(
     onSyncProviderGroup: (ProviderGroupId) -> Unit,
     onAddAccountWithPreset: (FfiProviderKind?) -> Unit,
     onEditAccount: (String) -> Unit,
+    onOpenFiles: () -> Unit,
     onOpenTransfer: () -> Unit,
     onOpenPush: () -> Unit,
     onOpenAccounts: () -> Unit,
@@ -346,26 +348,39 @@ fun MailDockDrawerContent(
                 .padding(horizontal = 10.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            DrawerFooterRow(
-                icon = Icons.Outlined.QrCodeScanner,
-                label = "多端扫码同步",
-                onClick = onOpenTransfer,
-            )
-            DrawerFooterRow(
-                icon = Icons.Outlined.NotificationsActive,
-                label = "推送与保活",
-                onClick = onOpenPush,
-            )
-            DrawerFooterRow(
-                icon = Icons.Outlined.AlternateEmail,
-                label = "邮箱管理",
-                onClick = onOpenAccounts,
-            )
-            DrawerFooterRow(
-                icon = Icons.Outlined.Settings,
-                label = "偏好设置",
-                onClick = onOpenSettings,
-            )
+            if (isWideScreen) {
+                DrawerFooterRow(
+                    icon = Icons.Outlined.Folder,
+                    label = "文件与附件",
+                    onClick = onOpenFiles,
+                )
+                DrawerFooterRow(
+                    icon = Icons.Outlined.QrCodeScanner,
+                    label = "多端扫码同步",
+                    onClick = onOpenTransfer,
+                )
+                DrawerFooterRow(
+                    icon = Icons.Outlined.NotificationsActive,
+                    label = "推送与保活",
+                    onClick = onOpenPush,
+                )
+                DrawerFooterRow(
+                    icon = Icons.Outlined.AlternateEmail,
+                    label = "邮箱管理",
+                    onClick = onOpenAccounts,
+                )
+                DrawerFooterRow(
+                    icon = Icons.Outlined.Settings,
+                    label = "偏好设置",
+                    onClick = onOpenSettings,
+                )
+            } else {
+                DrawerFooterRow(
+                    icon = Icons.Outlined.NotificationsActive,
+                    label = "推送与保活",
+                    onClick = onOpenPush,
+                )
+            }
         }
     }
 }
@@ -379,6 +394,7 @@ fun MailDockCompactRail(
     onExpandRail: () -> Unit,
     onSelectViewMode: (MailboxViewMode) -> Unit,
     onSelectScope: (InboxScope) -> Unit,
+    onOpenFiles: () -> Unit,
     onOpenTransfer: () -> Unit,
     onOpenPush: () -> Unit,
     onOpenAccounts: () -> Unit,
@@ -464,6 +480,7 @@ fun MailDockCompactRail(
         }
 
         HorizontalDivider(color = tokens.subtleBorder, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp))
+        CompactRailIconButton(Icons.Outlined.Folder, "文件与附件", false, 0, onClick = onOpenFiles)
         CompactRailIconButton(Icons.Outlined.QrCodeScanner, "多端扫码同步", false, 0, onClick = onOpenTransfer)
         CompactRailIconButton(Icons.Outlined.NotificationsActive, "推送与保活", false, 0, onClick = onOpenPush)
         CompactRailIconButton(Icons.Outlined.AlternateEmail, "邮箱管理", false, 0, onClick = onOpenAccounts)

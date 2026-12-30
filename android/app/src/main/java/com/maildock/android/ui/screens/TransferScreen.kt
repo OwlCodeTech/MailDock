@@ -110,7 +110,8 @@ private const val MAX_IMPORT_FILE_BYTES = 2 * 1024 * 1024
 @Composable
 fun TransferScreen(
     viewModel: MailDockViewModel,
-    onBack: () -> Unit,
+    showBackButton: Boolean = false,
+    onBack: () -> Unit = {},
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
     var pendingSealedJson by remember { mutableStateOf<String?>(null) }
@@ -125,8 +126,10 @@ fun TransferScreen(
                 containerColor = MaterialTheme.colorScheme.surface,
             ),
             navigationIcon = {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回")
+                if (showBackButton) {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回")
+                    }
                 }
             },
             title = { Text("多端加密同步", style = MaterialTheme.typography.titleLarge) },

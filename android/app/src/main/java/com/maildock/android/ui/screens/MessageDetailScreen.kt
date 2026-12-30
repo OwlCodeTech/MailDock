@@ -5,11 +5,15 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -28,12 +32,17 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.DarkMode
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Drafts
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.MarkEmailUnread
 import androidx.compose.material.icons.outlined.OpenInBrowser
+import androidx.compose.material.icons.outlined.OpenInNew
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.StarOutline
+import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.automirrored.outlined.Subject
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -68,16 +77,26 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.maildock.android.ui.MailDockViewModel
 import com.maildock.android.ui.components.AccountBadgePill
+import com.maildock.android.ui.components.AttachmentThumbnailBox
 import com.maildock.android.ui.components.CategoryPill
+import com.maildock.android.ui.components.ImagePreviewDialog
 import com.maildock.android.ui.components.PinnedOtpHeroCard
 import com.maildock.android.ui.theme.MailDockThemeTokens
+import com.maildock.android.ui.util.attachmentFileKindLabel
 import com.maildock.android.ui.util.copyOtpToClipboard
+import com.maildock.android.ui.util.exportLocalAttachmentToUri
 import com.maildock.android.ui.util.folderLabel
+import com.maildock.android.ui.util.formatByteSize
 import com.maildock.android.ui.util.formatFullTimestamp
+import com.maildock.android.ui.util.isLocalAttachmentAvailable
+import com.maildock.android.ui.util.openLocalAttachment
 import com.maildock.android.ui.util.openSafeHttpsUrl
 import com.maildock.android.ui.util.rememberNowSecTicker
+import com.maildock.android.ui.util.shareLocalAttachment
 import kotlinx.coroutines.launch
 import uniffi.maildock_uniffi.FfiActionLink
+import uniffi.maildock_uniffi.FfiAttachmentFileKind
+import uniffi.maildock_uniffi.FfiAttachmentSummary
 import uniffi.maildock_uniffi.FfiMessageDetail
 import uniffi.maildock_uniffi.FfiThemeMode
 
@@ -92,8 +111,25 @@ fun MessageDetailScreen(
     val scope = rememberCoroutineScope()
     val settings by viewModel.settings.collectAsState()
     val mobilePrefs by viewModel.mobilePrefs.collectAsState()
+    val filesState by viewModel.filesState.collectAsState()
     val tokens = MailDockThemeTokens.colors
     val nowSec = rememberNowSecTicker()
+
+    var previewImageAttachment by remember(messageId) { mutableStateOf<FfiAttachmentSummary?>(null) }
+    var pendingSaveAttachment by remember(messageId) { mutableStateOf<FfiAttachmentSummary?>(null) }
+
+    val saveAttachmentLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("*/*"),
+    ) { uri ->
+        val att = pendingSaveAttachment
+        pendingSaveAttachment = null
+        val path = att?.localPath
+        if (uri == null || path == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val ok = exportLocalAttachmentToUri(context, path, uri)
+            viewModel.emitSnackbar(if (ok) "已保存到所选位置" else "保存文件失败")
+        }
+    }
 
     val isDarkApp = when (settings?.theme ?: FfiThemeMode.SYSTEM) {
         FfiThemeMode.SYSTEM -> isSystemInDarkTheme()
@@ -263,6 +299,70 @@ fun MessageDetailScreen(
                         )
                     }
 
+                    // In-Message Attachments Card
+                    if (current.attachments.isNotEmpty()) {
+                        MessageAttachmentsCard(
+                            attachments = current.attachments,
+                            downloadingIds = filesState.downloadingIds,
+                            onDownload = { att ->
+                                scope.launch {
+                                    viewModel.downloadAttachment(att.id)
+                                        .onSuccess { updated ->
+                                            detail = detail?.let { d ->
+                                                d.copy(
+                                                    attachments = d.attachments.map {
+                                                        if (it.id == updated.id) updated else it
+                                                    },
+                                                )
+                                            }
+                                            viewModel.emitSnackbar("已下载 ${updated.filename}")
+                                        }
+                                        .onFailure { err ->
+                                            viewModel.emitSnackbar("下载失败：${viewModel.friendlyError(err)}")
+                                        }
+                                }
+                            },
+                            onOpenOrPreview = { att ->
+                                val path = att.localPath
+                                if (path == null || !isLocalAttachmentAvailable(path)) {
+                                    viewModel.emitSnackbar("本地文件不存在，请先重新下载")
+                                } else if (att.fileKind == FfiAttachmentFileKind.IMAGE) {
+                                    previewImageAttachment = att
+                                } else if (!openLocalAttachment(context, path, att.mimeType)) {
+                                    viewModel.emitSnackbar("未找到可打开此文件的应用")
+                                }
+                            },
+                            onShare = { att ->
+                                val path = att.localPath
+                                if (path == null || !shareLocalAttachment(context, path, att.mimeType, att.filename)) {
+                                    viewModel.emitSnackbar("无法分享此附件")
+                                }
+                            },
+                            onDeleteLocal = { att ->
+                                scope.launch {
+                                    viewModel.deleteLocalAttachment(att.id)
+                                        .onSuccess { freed ->
+                                            detail = detail?.let { d ->
+                                                d.copy(
+                                                    attachments = d.attachments.map {
+                                                        if (it.id == att.id) {
+                                                            it.copy(localPath = null, downloadedAt = null)
+                                                        } else {
+                                                            it
+                                                        }
+                                                    },
+                                                )
+                                            }
+                                            viewModel.emitSnackbar("已删本地文件（释放 ${formatByteSize(freed.toLong())}）")
+                                        }
+                                        .onFailure { err ->
+                                            viewModel.emitSnackbar("删除失败：${viewModel.friendlyError(err)}")
+                                        }
+                                }
+                            },
+                        )
+                    }
+
                     // Body: Native Compose Text by default (0 WebView instantiated)
                     if (!htmlMode || !canShowHtml) {
                         NativeTextBodyCard(
@@ -297,6 +397,185 @@ fun MessageDetailScreen(
                                 }
                             },
                         )
+                    }
+                }
+            }
+        }
+    }
+
+    previewImageAttachment?.let { imgAtt ->
+        ImagePreviewDialog(
+            attachment = imgAtt,
+            onDismiss = { previewImageAttachment = null },
+            onOpenExternal = {
+                val path = imgAtt.localPath
+                if (path == null || !openLocalAttachment(context, path, imgAtt.mimeType)) {
+                    viewModel.emitSnackbar("未找到可打开此图片的应用")
+                }
+            },
+            onShare = {
+                val path = imgAtt.localPath
+                if (path == null || !shareLocalAttachment(context, path, imgAtt.mimeType, imgAtt.filename)) {
+                    viewModel.emitSnackbar("无法分享此图片")
+                }
+            },
+            onSaveAs = {
+                pendingSaveAttachment = imgAtt
+                saveAttachmentLauncher.launch(imgAtt.filename)
+            },
+        )
+    }
+}
+
+@Composable
+private fun MessageAttachmentsCard(
+    attachments: List<FfiAttachmentSummary>,
+    downloadingIds: Set<String>,
+    onDownload: (FfiAttachmentSummary) -> Unit,
+    onOpenOrPreview: (FfiAttachmentSummary) -> Unit,
+    onShare: (FfiAttachmentSummary) -> Unit,
+    onDeleteLocal: (FfiAttachmentSummary) -> Unit,
+) {
+    val tokens = MailDockThemeTokens.colors
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(containerColor = tokens.cardSurface),
+        border = BorderStroke(1.dp, tokens.subtleBorder),
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                text = "附件 (${attachments.size})",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            attachments.forEachIndexed { idx, att ->
+                if (idx > 0) HorizontalDivider(color = tokens.subtleBorder)
+                val isDownloaded = isLocalAttachmentAvailable(att.localPath)
+                val isDownloading = att.id in downloadingIds
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .let { mod ->
+                            if (isDownloaded) mod.clickable { onOpenOrPreview(att) } else mod
+                        },
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        AttachmentThumbnailBox(attachment = att, size = 44.dp)
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = att.filename,
+                                style = MaterialTheme.typography.titleSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = buildString {
+                                    append(attachmentFileKindLabel(att.fileKind))
+                                    append(" · ")
+                                    append(formatByteSize(att.sizeBytes.toLong()))
+                                    if (isDownloaded) append(" · 已下载")
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        if (!isDownloaded) {
+                            FilledTonalButton(
+                                onClick = { onDownload(att) },
+                                enabled = !isDownloading,
+                                shape = RoundedCornerShape(8.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            ) {
+                                if (isDownloading) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(14.dp),
+                                        strokeWidth = 2.dp,
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("下载中", style = MaterialTheme.typography.labelMedium)
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Download,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(15.dp),
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("下载", style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+                        }
+                    }
+
+                    if (isDownloaded) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            FilledTonalButton(
+                                onClick = { onOpenOrPreview(att) },
+                                shape = RoundedCornerShape(8.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
+                            ) {
+                                Icon(
+                                    imageVector = if (att.fileKind == FfiAttachmentFileKind.IMAGE) {
+                                        Icons.Outlined.Visibility
+                                    } else {
+                                        Icons.Outlined.OpenInNew
+                                    },
+                                    contentDescription = null,
+                                    modifier = Modifier.size(15.dp),
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = if (att.fileKind == FfiAttachmentFileKind.IMAGE) "预览" else "打开",
+                                    style = MaterialTheme.typography.labelMedium,
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = { onShare(att) },
+                                shape = RoundedCornerShape(8.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Share,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(15.dp),
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text("分享", style = MaterialTheme.typography.labelMedium)
+                            }
+                            Spacer(Modifier.weight(1f))
+                            TextButton(
+                                onClick = { onDeleteLocal(att) },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.DeleteOutline,
+                                    contentDescription = "删本地",
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(15.dp),
+                                )
+                                Spacer(Modifier.width(3.dp))
+                                Text(
+                                    text = "删本地",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                            }
+                        }
                     }
                 }
             }
