@@ -799,13 +799,14 @@ class MailDockViewModel(application: Application) : AndroidViewModel(application
     }
 
     suspend fun exportEncryptedConfig(
+        accountIds: List<String>? = null,
         includeProxy: Boolean,
         includePushPairing: Boolean,
         passphrase: String,
     ): Result<Pair<String, List<String>>> = runCatching {
         val sealed = repository.exportEncryptedConfig(
             FfiExportConfigInput(
-                accountIds = null,
+                accountIds = accountIds,
                 includeProxy = includeProxy,
                 includePushPairing = includePushPairing,
                 passphrase = passphrase,

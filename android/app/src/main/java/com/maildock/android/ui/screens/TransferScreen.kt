@@ -13,14 +13,17 @@ import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -31,13 +34,19 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.ContentPaste
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.FileOpen
 import androidx.compose.material.icons.outlined.QrCode2
 import androidx.compose.material.icons.outlined.Refresh
@@ -48,9 +57,11 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -67,6 +78,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -79,9 +91,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
@@ -91,20 +105,25 @@ import com.google.zxing.DecodeHintType
 import com.google.zxing.MultiFormatReader
 import com.google.zxing.PlanarYUVLuminanceSource
 import com.google.zxing.common.HybridBinarizer
+import com.maildock.android.transfer.MAX_SEALED_JSON_BYTES
 import com.maildock.android.transfer.QrAcceptResult
 import com.maildock.android.transfer.QrChunkCollector
 import com.maildock.android.transfer.QrScanProgress
+import com.maildock.android.transfer.generateTransferPassphrase
+import com.maildock.android.transfer.reconcileSelectedAccountIds
+import com.maildock.android.transfer.validatePastedSealedJson
 import com.maildock.android.ui.MailDockViewModel
 import com.maildock.android.ui.theme.MailDockThemeTokens
+import com.maildock.android.ui.util.copySensitiveTextToClipboard
+import com.maildock.android.ui.util.parseComposeColor
 import com.maildock.android.ui.util.renderQrImageBitmap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import uniffi.maildock_uniffi.FfiAccountSummary
 import uniffi.maildock_uniffi.FfiImportReport
 import java.util.concurrent.Executors
-
-private const val MAX_IMPORT_FILE_BYTES = 2 * 1024 * 1024
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -568,6 +587,24 @@ private fun FileAndExportTab(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val tokens = MailDockThemeTokens.colors
+    val accounts by viewModel.accounts.collectAsState()
+
+    var showPasteImport by remember { mutableStateOf(false) }
+    var pastedSealedJson by remember { mutableStateOf("") }
+    var pasteError by remember { mutableStateOf<String?>(null) }
+
+    var knownAccountIds by remember { mutableStateOf(accounts.map { it.id }.toSet()) }
+    var selectedAccountIds by remember { mutableStateOf(accounts.map { it.id }.toSet()) }
+
+    LaunchedEffect(accounts) {
+        val currentIds = accounts.map { it.id }.toSet()
+        selectedAccountIds = reconcileSelectedAccountIds(
+            currentAccountIds = currentIds,
+            previousKnownIds = knownAccountIds,
+            previousSelectedIds = selectedAccountIds,
+        )
+        knownAccountIds = currentIds
+    }
 
     var includeProxy by remember { mutableStateOf(true) }
     var includePushPairing by remember { mutableStateOf(true) }
@@ -589,7 +626,7 @@ private fun FileAndExportTab(
                 runCatching {
                     context.contentResolver.openInputStream(uri)?.use { input ->
                         val bytes = input.readBytes()
-                        require(bytes.size <= MAX_IMPORT_FILE_BYTES) { "文件过大（超过 2MB）" }
+                        require(bytes.size <= MAX_SEALED_JSON_BYTES) { "文件过大（超过 2MB）" }
                         bytes.decodeToString()
                     } ?: error("无法读取所选文件")
                 }
@@ -633,6 +670,12 @@ private fun FileAndExportTab(
         }
     }
 
+    val allAccountsSelected = accounts.isNotEmpty() && selectedAccountIds.size == accounts.size
+    val selectedVaultCount = accounts
+        .filter { it.id in selectedAccountIds }
+        .sumOf { it.vaultEntryCount.toInt() }
+    val hasExportSelection = selectedAccountIds.isNotEmpty() || includeProxy || includePushPairing
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -640,7 +683,7 @@ private fun FileAndExportTab(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        // Section 1: Import from .mdock file
+        // Section 1: Import from .mdock file or pasted sealed JSON
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(14.dp),
@@ -651,9 +694,9 @@ private fun FileAndExportTab(
                 modifier = Modifier.padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Text("从 .mdock 加密文件导入", style = MaterialTheme.typography.titleMedium)
+                Text("从 .mdock 加密文件或文本导入", style = MaterialTheme.typography.titleMedium)
                 Text(
-                    text = "选择电脑端或其他手机导出的 .mdock 加密备份文件，使用临时传输口令解密导入邮箱、代理及推送配对。",
+                    text = "选择电脑端或其他手机导出的 .mdock 加密备份文件，或直接粘贴加密 JSON 文本；使用临时传输口令解密后，将自动恢复邮箱、各邮箱关联的加密账密库/记事本、全局代理及推送配对。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -665,6 +708,85 @@ private fun FileAndExportTab(
                     Icon(Icons.Outlined.FileOpen, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
                     Text("选择 .mdock 加密文件导入")
+                }
+
+                OutlinedButton(
+                    onClick = { showPasteImport = !showPasteImport },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp),
+                ) {
+                    Icon(Icons.Outlined.ContentPaste, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "粘贴加密 JSON 文本导入",
+                        modifier = Modifier.weight(1f),
+                    )
+                    Icon(
+                        imageVector = if (showPasteImport) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+
+                AnimatedVisibility(visible = showPasteImport) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedTextField(
+                            value = pastedSealedJson,
+                            onValueChange = {
+                                pastedSealedJson = it
+                                if (pasteError != null) pasteError = null
+                            },
+                            label = { Text("粘贴 .mdock 加密 JSON 内容") },
+                            placeholder = { Text("{\"v\":1,\"kdf\":\"argon2id\",...}") },
+                            minLines = 3,
+                            maxLines = 6,
+                            isError = pasteError != null,
+                            supportingText = pasteError?.let { err -> { Text(err) } },
+                            textStyle = MaterialTheme.typography.bodySmall.copy(
+                                fontFamily = FontFamily.Monospace,
+                            ),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    pastedSealedJson = ""
+                                    pasteError = null
+                                },
+                                enabled = pastedSealedJson.isNotEmpty(),
+                                shape = RoundedCornerShape(10.dp),
+                            ) {
+                                Text("清空")
+                            }
+                            Button(
+                                onClick = {
+                                    validatePastedSealedJson(pastedSealedJson)
+                                        .onSuccess { trimmed ->
+                                            pasteError = null
+                                            pastedSealedJson = ""
+                                            onLoadedSealedJson(trimmed)
+                                        }
+                                        .onFailure { err ->
+                                            val message = err.message ?: "加密 JSON 格式无效"
+                                            pasteError = message
+                                            viewModel.emitSnackbar(message)
+                                        }
+                                },
+                                enabled = pastedSealedJson.isNotBlank(),
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(10.dp),
+                            ) {
+                                Text("解析并导入")
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -682,10 +804,84 @@ private fun FileAndExportTab(
             ) {
                 Text("导出本机配置", style = MaterialTheme.typography.titleMedium)
                 Text(
-                    text = "使用 Argon2id + AES-256-GCM 离线加密本机邮箱与凭据，可生成轮播二维码或保存为 .mdock 文件。",
+                    text = "使用 Argon2id + AES-256-GCM 离线加密所选邮箱凭据及各邮箱关联的加密账密库/记事本（Vault），可生成轮播二维码或保存为 .mdock 文件。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+
+                // Per-account export selection panel
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                    border = BorderStroke(1.dp, tokens.subtleBorder),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = "已选 ${selectedAccountIds.size} / ${accounts.size} 个邮箱",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Medium,
+                            )
+                            if (accounts.isNotEmpty()) {
+                                TextButton(
+                                    onClick = {
+                                        selectedAccountIds = if (allAccountsSelected) {
+                                            emptySet()
+                                        } else {
+                                            accounts.map { it.id }.toSet()
+                                        }
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                ) {
+                                    Text(if (allAccountsSelected) "全不选" else "全选")
+                                }
+                            }
+                        }
+
+                        if (accounts.isEmpty()) {
+                            Text(
+                                text = "当前暂无已添加的邮箱，仍可勾选导出全局代理或推送配对配置。",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(vertical = 4.dp),
+                            )
+                        } else {
+                            HorizontalDivider(color = tokens.subtleBorder)
+                            accounts.forEach { account ->
+                                val isSelected = account.id in selectedAccountIds
+                                ExportAccountSelectionRow(
+                                    account = account,
+                                    checked = isSelected,
+                                    onToggle = {
+                                        selectedAccountIds = if (isSelected) {
+                                            selectedAccountIds - account.id
+                                        } else {
+                                            selectedAccountIds + account.id
+                                        }
+                                    },
+                                )
+                            }
+                        }
+
+                        if (selectedVaultCount > 0) {
+                            Text(
+                                text = "已选邮箱含 $selectedVaultCount 条加密账密库/记事本，将随邮箱一并加密打包导出。",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(top = 4.dp, bottom = 2.dp),
+                            )
+                        }
+                    }
+                }
+
                 SettingSwitchRow(
                     title = "包含全局代理配置",
                     subtitle = "同步代理主机、端口与认证信息",
@@ -703,26 +899,88 @@ private fun FileAndExportTab(
                     onValueChange = { exportPassphrase = it },
                     label = { Text("设置临时传输口令（至少 6 位）") },
                     singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(
+                        fontFamily = FontFamily.Monospace,
+                    ),
                     visualTransformation = if (showExportPass) VisualTransformation.None else PasswordVisualTransformation(),
                     trailingIcon = {
                         IconButton(onClick = { showExportPass = !showExportPass }) {
                             Icon(
                                 imageVector = if (showExportPass) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
-                                contentDescription = null,
+                                contentDescription = if (showExportPass) "隐藏口令" else "显示口令",
                             )
                         }
                     },
                     modifier = Modifier.fillMaxWidth(),
                 )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            exportPassphrase = generateTransferPassphrase()
+                            showExportPass = true
+                        },
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(10.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.AutoAwesome,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text("随机生成")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            if (exportPassphrase.isNotEmpty()) {
+                                copySensitiveTextToClipboard(
+                                    context = context,
+                                    label = "MailDock Transfer Passphrase",
+                                    text = exportPassphrase,
+                                )
+                                viewModel.emitSnackbar("已复制传输口令")
+                            }
+                        },
+                        enabled = exportPassphrase.isNotEmpty(),
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(10.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.ContentCopy,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text("复制口令")
+                    }
+                }
+                if (!hasExportSelection) {
+                    Text(
+                        text = "请至少选择一个邮箱，或开启全局代理/推送配对开关后再导出。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
                 Button(
                     onClick = {
+                        if (!hasExportSelection) {
+                            viewModel.emitSnackbar("请至少选择一个邮箱账号，或勾选代理/推送配对配置")
+                            return@Button
+                        }
                         if (exportPassphrase.length < 6) {
                             viewModel.emitSnackbar("传输口令至少需要 6 位字符")
                             return@Button
                         }
+                        val orderedSelectedIds = accounts
+                            .filter { it.id in selectedAccountIds }
+                            .map { it.id }
                         scope.launch {
                             exporting = true
                             val res = viewModel.exportEncryptedConfig(
+                                accountIds = orderedSelectedIds,
                                 includeProxy = includeProxy,
                                 includePushPairing = includePushPairing,
                                 passphrase = exportPassphrase,
@@ -738,7 +996,7 @@ private fun FileAndExportTab(
                             }
                         }
                     },
-                    enabled = !exporting,
+                    enabled = !exporting && hasExportSelection,
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(10.dp),
                 ) {
@@ -835,6 +1093,72 @@ private fun FileAndExportTab(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun ExportAccountSelectionRow(
+    account: FfiAccountSummary,
+    checked: Boolean,
+    onToggle: () -> Unit,
+) {
+    val tokens = MailDockThemeTokens.colors
+    val dotColor = parseComposeColor(account.color, MaterialTheme.colorScheme.primary)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(onClick = onToggle)
+            .padding(vertical = 4.dp, horizontal = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Checkbox(
+            checked = checked,
+            onCheckedChange = { onToggle() },
+            modifier = Modifier.size(24.dp),
+        )
+        Box(
+            modifier = Modifier
+                .size(8.dp)
+                .clip(CircleShape)
+                .background(dotColor),
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = account.label,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (account.vaultEntryCount > 0u) {
+                    Surface(
+                        shape = RoundedCornerShape(4.dp),
+                        color = tokens.linkContainer,
+                    ) {
+                        Text(
+                            text = "${account.vaultEntryCount} 条账密/记事",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = tokens.linkContent,
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                        )
+                    }
+                }
+            }
+            Text(
+                text = account.email,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }
