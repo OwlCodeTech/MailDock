@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -73,8 +74,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -98,6 +97,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
 import androidx.core.content.ContextCompat
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.BinaryBitmap
@@ -113,6 +113,9 @@ import com.maildock.android.transfer.generateTransferPassphrase
 import com.maildock.android.transfer.reconcileSelectedAccountIds
 import com.maildock.android.transfer.validatePastedSealedJson
 import com.maildock.android.ui.MailDockViewModel
+import com.maildock.android.ui.components.LiquidGlassDialogSurface
+import com.maildock.android.ui.components.LiquidGlassTopBar
+import com.maildock.android.ui.components.LocalFloatingNavBarClearance
 import com.maildock.android.ui.theme.MailDockThemeTokens
 import com.maildock.android.ui.util.copySensitiveTextToClipboard
 import com.maildock.android.ui.util.parseComposeColor
@@ -140,21 +143,23 @@ fun TransferScreen(
     val scope = rememberCoroutineScope()
 
     Column(Modifier.fillMaxSize()) {
-        TopAppBar(
-            colors = TopAppBarDefaults.topAppBarColors(
-                containerColor = MaterialTheme.colorScheme.surface,
-            ),
-            navigationIcon = {
-                if (showBackButton) {
+        LiquidGlassTopBar(
+            navigationIcon = if (showBackButton) {
+                {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回")
                     }
                 }
+            } else {
+                null
             },
             title = { Text("多端加密同步", style = MaterialTheme.typography.titleLarge) },
         )
 
-        PrimaryTabRow(selectedTabIndex = selectedTab) {
+        PrimaryTabRow(
+            selectedTabIndex = selectedTab,
+            containerColor = MaterialTheme.colorScheme.background,
+        ) {
             Tab(
                 selected = selectedTab == 0,
                 onClick = { selectedTab = 0 },
@@ -247,12 +252,14 @@ private fun QrScanImportTab(
     var progress by remember { mutableStateOf(collector.progress) }
     var scanHint by remember { mutableStateOf("对准电脑端 MailDock 显示的同步二维码（支持多片乱序扫描）") }
     var decoding by remember { mutableStateOf(false) }
+    val bottomClearance = LocalFloatingNavBarClearance.current
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(16.dp),
+            .navigationBarsPadding()
+            .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = bottomClearance + 20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         if (!hasCameraPermission) {
@@ -675,12 +682,14 @@ private fun FileAndExportTab(
         .filter { it.id in selectedAccountIds }
         .sumOf { it.vaultEntryCount.toInt() }
     val hasExportSelection = selectedAccountIds.isNotEmpty() || includeProxy || includePushPairing
+    val bottomClearance = LocalFloatingNavBarClearance.current
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(16.dp),
+            .navigationBarsPadding()
+            .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = bottomClearance + 20.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         // Section 1: Import from .mdock file or pasted sealed JSON
@@ -1173,16 +1182,21 @@ private fun ImportPassphraseDialog(
     var showPass by remember { mutableStateOf(false) }
     var updateExisting by remember { mutableStateOf(true) }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("输入传输口令解密导入") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Dialog(onDismissRequest = onDismiss) {
+        LiquidGlassDialogSurface(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(22.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Text("输入传输口令解密导入", style = MaterialTheme.typography.titleLarge)
                 OutlinedTextField(
                     value = passphrase,
                     onValueChange = { passphrase = it },
                     label = { Text("临时传输口令") },
                     singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
                     visualTransformation = if (showPass) VisualTransformation.None else PasswordVisualTransformation(),
                     trailingIcon = {
                         IconButton(onClick = { showPass = !showPass }) {
@@ -1194,41 +1208,51 @@ private fun ImportPassphraseDialog(
                     },
                     modifier = Modifier.fillMaxWidth(),
                 )
-                Text("已有同名邮箱处理策略", style = MaterialTheme.typography.labelMedium)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        selected = updateExisting,
-                        onClick = { updateExisting = true },
-                        label = { Text("更新已有邮箱") },
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "已有同名邮箱处理策略",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    FilterChip(
-                        selected = !updateExisting,
-                        onClick = { updateExisting = false },
-                        label = { Text("跳过已有") },
-                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = updateExisting,
+                            onClick = { updateExisting = true },
+                            label = { Text("更新已有邮箱") },
+                        )
+                        FilterChip(
+                            selected = !updateExisting,
+                            onClick = { updateExisting = false },
+                            label = { Text("跳过已有") },
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TextButton(onClick = onDismiss, enabled = !importing) { Text("取消") }
+                    Spacer(Modifier.width(8.dp))
+                    Button(
+                        onClick = { onConfirm(passphrase, updateExisting) },
+                        enabled = !importing && passphrase.isNotBlank(),
+                        shape = RoundedCornerShape(12.dp),
+                    ) {
+                        if (importing) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onPrimary,
+                            )
+                        } else {
+                            Text("解密并导入")
+                        }
+                    }
                 }
             }
-        },
-        confirmButton = {
-            Button(
-                onClick = { onConfirm(passphrase, updateExisting) },
-                enabled = !importing && passphrase.isNotBlank(),
-            ) {
-                if (importing) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(16.dp),
-                        strokeWidth = 2.dp,
-                        color = MaterialTheme.colorScheme.onPrimary,
-                    )
-                } else {
-                    Text("解密并导入")
-                }
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss, enabled = !importing) { Text("取消") }
-        },
-    )
+        }
+    }
 }
 
 @Composable

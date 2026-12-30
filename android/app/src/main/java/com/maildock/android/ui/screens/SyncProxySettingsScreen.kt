@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -17,7 +18,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.Button
@@ -27,6 +27,7 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -34,10 +35,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -52,7 +50,11 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.maildock.android.ui.MailDockViewModel
+import com.maildock.android.ui.components.LiquidGlassTopBar
+import com.maildock.android.ui.components.ThemeAccentInlineSelector
+import com.maildock.android.ui.components.ThemePaletteSheet
 import com.maildock.android.ui.emptyUpdateSettingsInput
+import com.maildock.android.ui.theme.DEFAULT_ACCENT_COLOR_ID
 import com.maildock.android.ui.theme.MailDockThemeTokens
 import kotlinx.coroutines.launch
 import uniffi.maildock_uniffi.FfiProxyProtocol
@@ -85,6 +87,8 @@ fun SyncProxySettingsScreen(
         mutableStateOf((settings?.maxMessagesPerAccount ?: 50u).toString())
     }
     var theme by remember(settings) { mutableStateOf(settings?.theme ?: FfiThemeMode.SYSTEM) }
+    var accentColor by remember(settings) { mutableStateOf(settings?.accentColor ?: DEFAULT_ACCENT_COLOR_ID) }
+    var showPaletteSheet by remember { mutableStateOf(false) }
     var notifyOnOtp by remember(settings) { mutableStateOf(settings?.notifyOnOtp ?: true) }
     var autoCopyOtp by remember(settings) { mutableStateOf(settings?.autoCopyOtp ?: false) }
     var htmlDefault by remember(mobilePrefs.backgroundHtmlDefault) {
@@ -95,65 +99,35 @@ fun SyncProxySettingsScreen(
     var saving by remember { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize()) {
-        TopAppBar(
-            colors = TopAppBarDefaults.topAppBarColors(
-                containerColor = MaterialTheme.colorScheme.surface,
-            ),
+        LiquidGlassTopBar(
             navigationIcon = {
                 IconButton(onClick = onBack) {
                     Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回")
                 }
             },
-            title = { Text("网络代理、收信与外观", style = MaterialTheme.typography.titleLarge) },
+            title = { Text("网络代理与收信偏好", style = MaterialTheme.typography.titleLarge) },
         )
 
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             // 1. Global Proxy Card
             Card(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(18.dp),
                 colors = CardDefaults.cardColors(containerColor = tokens.cardSurface),
-                border = BorderStroke(1.dp, tokens.subtleBorder),
+                border = BorderStroke(0.8.dp, tokens.subtleBorder),
             ) {
                 Column(
-                    modifier = Modifier.padding(14.dp),
+                    modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text("全局网络代理", style = MaterialTheme.typography.titleMedium)
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = tokens.otpContainer,
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Lock,
-                                    contentDescription = null,
-                                    tint = tokens.otpAccent,
-                                    modifier = Modifier.size(12.dp),
-                                )
-                                Text(
-                                    text = "Keystore 加密",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = tokens.otpOnContainer,
-                                )
-                            }
-                        }
-                    }
+                    Text("全局网络代理", style = MaterialTheme.typography.titleMedium)
 
                     SettingSwitchRow(
                         title = "启用全局代理",
@@ -285,13 +259,13 @@ fun SyncProxySettingsScreen(
             // 3. Appearance, Reading & Notifications Card
             Card(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(18.dp),
                 colors = CardDefaults.cardColors(containerColor = tokens.cardSurface),
-                border = BorderStroke(1.dp, tokens.subtleBorder),
+                border = BorderStroke(0.8.dp, tokens.subtleBorder),
             ) {
                 Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Text("外观、通知与阅读体验", style = MaterialTheme.typography.titleMedium)
 
@@ -304,13 +278,31 @@ fun SyncProxySettingsScreen(
                         themes.forEachIndexed { idx, (mode, title) ->
                             SegmentedButton(
                                 selected = theme == mode,
-                                onClick = { theme = mode },
+                                onClick = {
+                                    theme = mode
+                                    scope.launch {
+                                        viewModel.updateSettings(emptyUpdateSettingsInput().copy(theme = mode))
+                                    }
+                                },
                                 shape = SegmentedButtonDefaults.itemShape(index = idx, count = themes.size),
                             ) {
                                 Text(title)
                             }
                         }
                     }
+
+                    ThemeAccentInlineSelector(
+                        currentAccentColor = accentColor,
+                        onSelectPreset = { nextAccent ->
+                            accentColor = nextAccent
+                            scope.launch {
+                                viewModel.updateSettings(emptyUpdateSettingsInput().copy(accentColor = nextAccent))
+                            }
+                        },
+                        onOpenPaletteSheet = { showPaletteSheet = true },
+                    )
+
+                    HorizontalDivider(thickness = 0.6.dp, color = tokens.subtleBorder)
 
                     SettingSwitchRow(
                         title = "新验证码系统通知",
@@ -382,6 +374,7 @@ fun SyncProxySettingsScreen(
                                 pollIntervalSec = pollSec.toULong(),
                                 maxMessagesPerAccount = maxMsg.toUInt(),
                                 theme = theme,
+                                accentColor = accentColor,
                                 notifyOnOtp = notifyOnOtp,
                                 autoCopyOtp = autoCopyOtp,
                                 outlookDefaultClientId = outlookClientId.trim(),
@@ -415,5 +408,28 @@ fun SyncProxySettingsScreen(
             }
             Spacer(Modifier.height(16.dp))
         }
+    }
+
+    if (showPaletteSheet) {
+        ThemePaletteSheet(
+            currentAccentColor = accentColor,
+            currentThemeMode = theme,
+            onSelectThemeMode = { nextMode ->
+                theme = nextMode
+                scope.launch {
+                    viewModel.updateSettings(emptyUpdateSettingsInput().copy(theme = nextMode))
+                }
+            },
+            onApplyAccentColor = { nextAccent ->
+                accentColor = nextAccent
+                scope.launch {
+                    viewModel.updateSettings(emptyUpdateSettingsInput().copy(accentColor = nextAccent))
+                        .onFailure { err ->
+                            viewModel.emitSnackbar("保存主题色失败：${viewModel.friendlyError(err)}")
+                        }
+                }
+            },
+            onDismiss = { showPaletteSheet = false },
+        )
     }
 }

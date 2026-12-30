@@ -1,18 +1,23 @@
 package com.maildock.android.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -20,41 +25,48 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.AlternateEmail
 import androidx.compose.material.icons.outlined.NotificationsActive
+import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.QrCodeScanner
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.maildock.android.BuildConfig
 import com.maildock.android.oem.OemKeepAliveHelper
 import com.maildock.android.ui.MailDockViewModel
+import com.maildock.android.ui.components.LiquidGlassTopBar
+import com.maildock.android.ui.components.LocalFloatingNavBarClearance
+import com.maildock.android.ui.components.ThemePaletteSheet
+import com.maildock.android.ui.emptyUpdateSettingsInput
+import com.maildock.android.ui.theme.DEFAULT_ACCENT_COLOR_ID
 import com.maildock.android.ui.theme.MailDockThemeTokens
+import com.maildock.android.ui.theme.resolveAccentColor
+import kotlinx.coroutines.launch
+import uniffi.maildock_uniffi.FfiThemeMode
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
     viewModel: MailDockViewModel,
@@ -67,11 +79,15 @@ fun SettingsScreen(
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val scope = rememberCoroutineScope()
     val accounts by viewModel.accounts.collectAsState()
     val pushStatus by viewModel.pushStatus.collectAsState()
     val mobilePrefs by viewModel.mobilePrefs.collectAsState()
     val settings by viewModel.settings.collectAsState()
     val tokens = MailDockThemeTokens.colors
+    val bottomClearance = LocalFloatingNavBarClearance.current
+
+    var showPaletteSheet by remember { mutableStateOf(false) }
 
     var batteryUnrestricted by remember {
         mutableStateOf(runCatching { OemKeepAliveHelper.isIgnoringBatteryOptimizations(context) }.getOrDefault(false))
@@ -89,17 +105,25 @@ fun SettingsScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
+    val currentThemeMode = settings?.theme ?: FfiThemeMode.SYSTEM
+    val currentAccentRaw = settings?.accentColor ?: DEFAULT_ACCENT_COLOR_ID
+    val resolvedAccent = remember(currentAccentRaw) { resolveAccentColor(currentAccentRaw) }
+    val themeModeLabel = when (currentThemeMode) {
+        FfiThemeMode.SYSTEM -> "跟随系统"
+        FfiThemeMode.LIGHT -> "浅色"
+        FfiThemeMode.DARK -> "深色"
+    }
+
     Column(Modifier.fillMaxSize()) {
-        TopAppBar(
-            colors = TopAppBarDefaults.topAppBarColors(
-                containerColor = MaterialTheme.colorScheme.surface,
-            ),
-            navigationIcon = {
-                if (showBackButton && onBack != null) {
+        LiquidGlassTopBar(
+            navigationIcon = if (showBackButton && onBack != null) {
+                {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回")
                     }
                 }
+            } else {
+                null
             },
             title = { Text("设置", style = MaterialTheme.typography.titleLarge) },
         )
@@ -108,22 +132,23 @@ fun SettingsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(16.dp),
+                .navigationBarsPadding()
+                .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = bottomClearance + 20.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            // Quick status summary card
+            // Clean status overview
             Card(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(18.dp),
                 colors = CardDefaults.cardColors(containerColor = tokens.cardSurface),
-                border = BorderStroke(1.dp, tokens.subtleBorder),
+                border = BorderStroke(0.8.dp, tokens.subtleBorder),
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Text(
-                        text = "运行状态总览",
+                        text = "状态概览",
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -147,8 +172,8 @@ fun SettingsScreen(
                         )
                     }
                     Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Row(
@@ -174,56 +199,151 @@ fun SettingsScreen(
             // Grouped Settings Menu
             Card(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(18.dp),
                 colors = CardDefaults.cardColors(containerColor = tokens.cardSurface),
-                border = BorderStroke(1.dp, tokens.subtleBorder),
+                border = BorderStroke(0.8.dp, tokens.subtleBorder),
             ) {
                 Column(Modifier.fillMaxWidth()) {
+                    // Quick Appearance & Theme Accent Row
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { showPaletteSheet = true }
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Palette,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(22.dp),
+                        )
+                        Spacer(Modifier.width(16.dp))
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(text = "外观与主题色", style = MaterialTheme.typography.titleMedium)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text(
+                                    text = themeModeLabel,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Text(
+                                    text = "·",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(10.dp)
+                                        .clip(CircleShape)
+                                        .background(resolvedAccent.swatchColor(tokens.isDark))
+                                        .border(0.6.dp, tokens.subtleBorder, CircleShape),
+                                )
+                                Text(
+                                    text = resolvedAccent.labelZh,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+
+                    HorizontalDivider(
+                        thickness = 0.6.dp,
+                        color = tokens.subtleBorder,
+                        modifier = Modifier.padding(start = 54.dp),
+                    )
                     SettingsMenuRow(
                         icon = Icons.Outlined.AlternateEmail,
                         title = "邮箱账号管理",
-                        subtitle = if (accounts.isEmpty()) "点击添加或管理 IMAP / OAuth2 邮箱"
+                        subtitle = if (accounts.isEmpty()) "添加或管理 IMAP / OAuth2 邮箱"
                         else "${accounts.count { it.enabled }} / ${accounts.size} 个账号已启用",
                         onClick = onOpenAccounts,
                     )
-                    HorizontalDivider(color = tokens.subtleBorder, modifier = Modifier.padding(start = 56.dp))
+                    HorizontalDivider(
+                        thickness = 0.6.dp,
+                        color = tokens.subtleBorder,
+                        modifier = Modifier.padding(start = 54.dp),
+                    )
                     SettingsMenuRow(
                         icon = Icons.Outlined.QrCodeScanner,
                         title = "多端加密同步",
-                        subtitle = "扫码从电脑导入、导出二维码或 .mdock 加密包",
+                        subtitle = "扫码从电脑导入、导出二维码或 .mdock 备份",
                         onClick = onOpenTransfer,
                     )
-                    HorizontalDivider(color = tokens.subtleBorder, modifier = Modifier.padding(start = 56.dp))
+                    HorizontalDivider(
+                        thickness = 0.6.dp,
+                        color = tokens.subtleBorder,
+                        modifier = Modifier.padding(start = 54.dp),
+                    )
                     SettingsMenuRow(
                         icon = Icons.Outlined.NotificationsActive,
                         title = "推送通道与国产机保活",
-                        subtitle = "FCM / UnifiedPush / ntfy WebSocket、E2EE 密钥与自启动",
+                        subtitle = "FCM / UnifiedPush / ntfy、E2EE 密钥与自启动",
                         onClick = onOpenPush,
                     )
-                    HorizontalDivider(color = tokens.subtleBorder, modifier = Modifier.padding(start = 56.dp))
+                    HorizontalDivider(
+                        thickness = 0.6.dp,
+                        color = tokens.subtleBorder,
+                        modifier = Modifier.padding(start = 54.dp),
+                    )
                     SettingsMenuRow(
                         icon = Icons.Outlined.Tune,
-                        title = "网络代理、收信与外观",
+                        title = "网络代理与收信偏好",
                         subtitle = buildString {
                             append(if (settings?.proxyEnabled == true) "代理已开启" else "直连")
                             append(" · ")
                             append("每 ${settings?.pollIntervalSec ?: 60uL}s 轮询")
                             append(" · ")
-                            append(if (mobilePrefs.backgroundHtmlDefault) "默认 HTML" else "纯文本省内存")
+                            append(if (mobilePrefs.backgroundHtmlDefault) "默认 HTML" else "纯文本优先")
                         },
                         onClick = onOpenSyncProxy,
                     )
                 }
             }
 
-            Spacer(Modifier.height(4.dp))
+            Spacer(Modifier.height(2.dp))
             Text(
-                text = "MailDock Android v${BuildConfig.VERSION_NAME} · ${if (BuildConfig.FCM_ENABLED) "FCM" else "No-FCM"} · Android Keystore 硬件加密",
+                text = "MailDock Android v${BuildConfig.VERSION_NAME} · ${if (BuildConfig.FCM_ENABLED) "FCM" else "No-FCM"}",
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
                 modifier = Modifier.padding(horizontal = 4.dp),
             )
         }
+    }
+
+    if (showPaletteSheet) {
+        ThemePaletteSheet(
+            currentAccentColor = currentAccentRaw,
+            currentThemeMode = currentThemeMode,
+            onSelectThemeMode = { nextMode ->
+                scope.launch {
+                    viewModel.updateSettings(
+                        emptyUpdateSettingsInput().copy(theme = nextMode),
+                    ).onFailure { err ->
+                        viewModel.emitSnackbar("切换外观失败：${viewModel.friendlyError(err)}")
+                    }
+                }
+            },
+            onApplyAccentColor = { nextAccent ->
+                scope.launch {
+                    viewModel.updateSettings(
+                        emptyUpdateSettingsInput().copy(accentColor = nextAccent),
+                    ).onFailure { err ->
+                        viewModel.emitSnackbar("保存主题色失败：${viewModel.friendlyError(err)}")
+                    }
+                }
+            },
+            onDismiss = { showPaletteSheet = false },
+        )
     }
 }
 
@@ -235,8 +355,8 @@ private fun StatusMetricTile(
 ) {
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(10.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant,
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),

@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -44,8 +45,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
@@ -72,6 +71,7 @@ import com.maildock.android.oem.OemKeepAliveHelper
 import com.maildock.android.push.DeviceEnvironmentDetector
 import com.maildock.android.push.OemBrand
 import com.maildock.android.ui.MailDockViewModel
+import com.maildock.android.ui.components.LiquidGlassTopBar
 import com.maildock.android.ui.theme.MailDockThemeTokens
 import com.maildock.android.ui.util.copyTextToClipboard
 import kotlinx.coroutines.launch
@@ -119,10 +119,7 @@ fun PushSettingsScreen(
     var showRegenKeyDialog by remember { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize()) {
-        TopAppBar(
-            colors = TopAppBarDefaults.topAppBarColors(
-                containerColor = MaterialTheme.colorScheme.surface,
-            ),
+        LiquidGlassTopBar(
             navigationIcon = {
                 IconButton(onClick = onBack) {
                     Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回")
@@ -135,6 +132,7 @@ fun PushSettingsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
@@ -342,8 +340,8 @@ fun PushSettingsScreen(
                         onValueChange = { wsToken = it; if (it.isNotEmpty()) clearWsToken = false },
                         label = {
                             Text(
-                                if (mobilePrefs.hasNtfyWsToken) "Bearer Token（已通过 Keystore 加密保存，留空不变）"
-                                else "Bearer Token（可选，Android Keystore 加密保存）",
+                                if (mobilePrefs.hasNtfyWsToken) "Bearer Token（已加密保存，留空不变）"
+                                else "Bearer Token（可选，本地加密保存）",
                             )
                         },
                         singleLine = true,

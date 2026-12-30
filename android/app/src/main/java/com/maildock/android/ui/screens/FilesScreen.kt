@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -54,8 +55,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -76,6 +75,9 @@ import com.maildock.android.ui.MailDockViewModel
 import com.maildock.android.ui.components.AccountBadgePill
 import com.maildock.android.ui.components.AttachmentThumbnailBox
 import com.maildock.android.ui.components.ImagePreviewDialog
+import com.maildock.android.ui.components.LiquidGlassPill
+import com.maildock.android.ui.components.LiquidGlassTopBar
+import com.maildock.android.ui.components.LocalFloatingNavBarClearance
 import com.maildock.android.ui.theme.MailDockThemeTokens
 import com.maildock.android.ui.util.attachmentFileKindLabel
 import com.maildock.android.ui.util.exportLocalAttachmentToUri
@@ -114,6 +116,7 @@ fun FilesScreen(
 
     val accounts by viewModel.accounts.collectAsState()
     val state by viewModel.filesState.collectAsState()
+    val bottomClearance = LocalFloatingNavBarClearance.current
 
     var searchExpanded by remember { mutableStateOf(state.searchQuery.isNotEmpty()) }
     var showClearCacheDialog by remember { mutableStateOf(false) }
@@ -154,16 +157,15 @@ fun FilesScreen(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background),
     ) {
-        TopAppBar(
-            colors = TopAppBarDefaults.topAppBarColors(
-                containerColor = MaterialTheme.colorScheme.surface,
-            ),
-            navigationIcon = {
-                if (showBackButton) {
+        LiquidGlassTopBar(
+            navigationIcon = if (showBackButton) {
+                {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回")
                     }
                 }
+            } else {
+                null
             },
             title = { Text("文件", style = MaterialTheme.typography.titleLarge) },
             actions = {
@@ -263,20 +265,24 @@ fun FilesScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 14.dp, vertical = 2.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                .padding(horizontal = 14.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
         ) {
             FileKindChoices.forEach { kind ->
-                FilterChip(
-                    selected = state.fileKind == kind,
+                val selected = state.fileKind == kind
+                LiquidGlassPill(
+                    selected = selected,
                     onClick = { viewModel.setFilesKindFilter(kind) },
-                    label = {
-                        Text(
-                            text = kind?.let { attachmentFileKindLabel(it) } ?: "全部",
-                            style = MaterialTheme.typography.labelMedium,
-                        )
-                    },
-                )
+                    contentPadding = PaddingValues(horizontal = 11.dp, vertical = 5.dp),
+                ) {
+                    Text(
+                        text = kind?.let { attachmentFileKindLabel(it) } ?: "全部",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                        color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         }
 
@@ -284,22 +290,38 @@ fun FilesScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 2.dp),
+                .padding(horizontal = 14.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            FilterChip(
+            LiquidGlassPill(
                 selected = !state.downloadedOnly,
                 onClick = { viewModel.setFilesDownloadedOnly(false) },
-                label = { Text("全部附件", style = MaterialTheme.typography.labelMedium) },
-            )
-            FilterChip(
+                contentPadding = PaddingValues(horizontal = 11.dp, vertical = 5.dp),
+            ) {
+                Text(
+                    text = "全部附件",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = if (!state.downloadedOnly) FontWeight.SemiBold else FontWeight.Medium,
+                    color = if (!state.downloadedOnly) MaterialTheme.colorScheme.onPrimaryContainer
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            LiquidGlassPill(
                 selected = state.downloadedOnly,
                 onClick = { viewModel.setFilesDownloadedOnly(true) },
-                label = { Text("仅看已下载", style = MaterialTheme.typography.labelMedium) },
-            )
+                contentPadding = PaddingValues(horizontal = 11.dp, vertical = 5.dp),
+            ) {
+                Text(
+                    text = "仅看已下载",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = if (state.downloadedOnly) FontWeight.SemiBold else FontWeight.Medium,
+                    color = if (state.downloadedOnly) MaterialTheme.colorScheme.onPrimaryContainer
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
 
-        HorizontalDivider(color = tokens.subtleBorder)
+        HorizontalDivider(thickness = 0.6.dp, color = tokens.subtleBorder)
 
         if (!state.errorMessage.isNullOrBlank()) {
             Surface(
@@ -359,7 +381,12 @@ fun FilesScreen(
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                    contentPadding = PaddingValues(
+                        start = 14.dp,
+                        end = 14.dp,
+                        top = 10.dp,
+                        bottom = bottomClearance + 20.dp,
+                    ),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     items(state.items, key = { it.id }) { att ->
@@ -431,6 +458,7 @@ fun FilesScreen(
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .navigationBarsPadding()
                                     .padding(vertical = 12.dp),
                                 contentAlignment = Alignment.Center,
                             ) {

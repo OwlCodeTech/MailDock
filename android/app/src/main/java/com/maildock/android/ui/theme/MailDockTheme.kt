@@ -1,19 +1,24 @@
 package com.maildock.android.ui.theme
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
 import uniffi.maildock_uniffi.FfiThemeMode
 
 @Immutable
@@ -38,113 +43,22 @@ data class MailDockExtraColors(
     val warningContent: Color,
     val subtleBorder: Color,
     val cardSurface: Color,
+    val glassTint: Color,
+    val glassSurface: Color,
+    val glassElevatedSurface: Color,
+    val glassCapsuleActive: Color,
+    val glassSpecularTop: Color,
+    val glassSpecularBottom: Color,
+    val glassSheenTop: Color,
+    val glassShadowAmbient: Color,
+    val isDark: Boolean,
 )
 
-private val LightExtraColors = MailDockExtraColors(
-    otpAccent = Color(0xFF059669),
-    otpContainer = Color(0xFFECFDF5),
-    otpOnContainer = Color(0xFF065F46),
-    otpMutedContainer = Color(0xFFF4F4F5),
-    otpMutedContent = Color(0xFF71717A),
-    unreadDot = Color(0xFF2563EB),
-    starAccent = Color(0xFFF59E0B),
-    securityAccent = Color(0xFFD97706),
-    securityContainer = Color(0xFFFFFBEB),
-    securityContent = Color(0xFFB45309),
-    billingContainer = Color(0xFFF5F3FF),
-    billingContent = Color(0xFF6D28D9),
-    orderContainer = Color(0xFFF0F9FF),
-    orderContent = Color(0xFF0369A1),
-    linkContainer = Color(0xFFEFF6FF),
-    linkContent = Color(0xFF1D4ED8),
-    warningContainer = Color(0xFFFFFBEB),
-    warningContent = Color(0xFF92400E),
-    subtleBorder = Color(0xFFE4E4E7),
-    cardSurface = Color(0xFFFFFFFF),
-)
+private val DefaultResolvedAccent = resolveAccentColor(DEFAULT_ACCENT_COLOR_ID)
+private val DefaultLightExtraColors = buildMailDockExtraColors(DefaultResolvedAccent, darkTheme = false)
 
-private val DarkExtraColors = MailDockExtraColors(
-    otpAccent = Color(0xFF34D399),
-    otpContainer = Color(0xFF064E3B),
-    otpOnContainer = Color(0xFFA7F3D0),
-    otpMutedContainer = Color(0xFF27272A),
-    otpMutedContent = Color(0xFFA1A1AA),
-    unreadDot = Color(0xFF60A5FA),
-    starAccent = Color(0xFFFBBF24),
-    securityAccent = Color(0xFFF59E0B),
-    securityContainer = Color(0xFF451A03),
-    securityContent = Color(0xFFFCD34D),
-    billingContainer = Color(0xFF2E1065),
-    billingContent = Color(0xFFC4B5FD),
-    orderContainer = Color(0xFF082F49),
-    orderContent = Color(0xFF7DD3FC),
-    linkContainer = Color(0xFF172554),
-    linkContent = Color(0xFF93C5FD),
-    warningContainer = Color(0xFF422006),
-    warningContent = Color(0xFFFDE68A),
-    subtleBorder = Color(0xFF27272A),
-    cardSurface = Color(0xFF141417),
-)
-
-val LocalMailDockColors = staticCompositionLocalOf { LightExtraColors }
-
-private val LightColorScheme = lightColorScheme(
-    primary = Color(0xFF059669),
-    onPrimary = Color(0xFFFFFFFF),
-    primaryContainer = Color(0xFFD1FAE5),
-    onPrimaryContainer = Color(0xFF064E3B),
-    secondary = Color(0xFF3F3F46),
-    onSecondary = Color(0xFFFFFFFF),
-    secondaryContainer = Color(0xFFF4F4F5),
-    onSecondaryContainer = Color(0xFF18181B),
-    tertiary = Color(0xFF2563EB),
-    onTertiary = Color(0xFFFFFFFF),
-    background = Color(0xFFFAFAFA),
-    onBackground = Color(0xFF09090B),
-    surface = Color(0xFFFFFFFF),
-    onSurface = Color(0xFF09090B),
-    surfaceVariant = Color(0xFFF4F4F5),
-    onSurfaceVariant = Color(0xFF52525B),
-    surfaceContainerLowest = Color(0xFFFFFFFF),
-    surfaceContainerLow = Color(0xFFFAFAFA),
-    surfaceContainer = Color(0xFFF4F4F5),
-    surfaceContainerHigh = Color(0xFFE4E4E7),
-    outline = Color(0xFFD4D4D8),
-    outlineVariant = Color(0xFFE4E4E7),
-    error = Color(0xFFDC2626),
-    onError = Color(0xFFFFFFFF),
-    errorContainer = Color(0xFFFEF2F2),
-    onErrorContainer = Color(0xFF991B1B),
-)
-
-private val DarkColorScheme = darkColorScheme(
-    primary = Color(0xFF34D399),
-    onPrimary = Color(0xFF022C22),
-    primaryContainer = Color(0xFF065F46),
-    onPrimaryContainer = Color(0xFFD1FAE5),
-    secondary = Color(0xFFA1A1AA),
-    onSecondary = Color(0xFF18181B),
-    secondaryContainer = Color(0xFF27272A),
-    onSecondaryContainer = Color(0xFFF4F4F5),
-    tertiary = Color(0xFF60A5FA),
-    onTertiary = Color(0xFF0C192C),
-    background = Color(0xFF09090B),
-    onBackground = Color(0xFFFAFAFA),
-    surface = Color(0xFF111114),
-    onSurface = Color(0xFFFAFAFA),
-    surfaceVariant = Color(0xFF18181B),
-    onSurfaceVariant = Color(0xFFA1A1AA),
-    surfaceContainerLowest = Color(0xFF09090B),
-    surfaceContainerLow = Color(0xFF111114),
-    surfaceContainer = Color(0xFF18181B),
-    surfaceContainerHigh = Color(0xFF27272A),
-    outline = Color(0xFF3F3F46),
-    outlineVariant = Color(0xFF27272A),
-    error = Color(0xFFF87171),
-    onError = Color(0xFF450A0A),
-    errorContainer = Color(0xFF450A0A),
-    onErrorContainer = Color(0xFFFECACA),
-)
+val LocalMailDockColors = staticCompositionLocalOf { DefaultLightExtraColors }
+val LocalMailDockAccent = staticCompositionLocalOf { DefaultResolvedAccent }
 
 val OtpHeroTextStyle = TextStyle(
     fontFamily = FontFamily.Monospace,
@@ -169,11 +83,13 @@ private val MailDockTypography = Typography(
         fontWeight = FontWeight.SemiBold,
         fontSize = 20.sp,
         lineHeight = 26.sp,
+        letterSpacing = (-0.2).sp,
     ),
     titleLarge = TextStyle(
         fontWeight = FontWeight.SemiBold,
         fontSize = 18.sp,
         lineHeight = 24.sp,
+        letterSpacing = (-0.15).sp,
     ),
     titleMedium = TextStyle(
         fontWeight = FontWeight.SemiBold,
@@ -188,7 +104,7 @@ private val MailDockTypography = Typography(
     bodyLarge = TextStyle(
         fontWeight = FontWeight.Normal,
         fontSize = 15.sp,
-        lineHeight = 22.sp,
+        lineHeight = 23.sp,
     ),
     bodyMedium = TextStyle(
         fontWeight = FontWeight.Normal,
@@ -220,11 +136,21 @@ private val MailDockTypography = Typography(
 object MailDockThemeTokens {
     val colors: MailDockExtraColors
         @Composable get() = LocalMailDockColors.current
+
+    val accent: ResolvedAccent
+        @Composable get() = LocalMailDockAccent.current
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }
 
 @Composable
 fun MailDockTheme(
     themeMode: FfiThemeMode = FfiThemeMode.SYSTEM,
+    accentColor: String = DEFAULT_ACCENT_COLOR_ID,
     content: @Composable () -> Unit,
 ) {
     val darkTheme = when (themeMode) {
@@ -232,10 +158,28 @@ fun MailDockTheme(
         FfiThemeMode.LIGHT -> false
         FfiThemeMode.DARK -> true
     }
-    val colorScheme = if (darkTheme) DarkColorScheme else LightColorScheme
-    val extraColors = if (darkTheme) DarkExtraColors else LightExtraColors
+    val resolvedAccent = remember(accentColor) { resolveAccentColor(accentColor) }
+    val colorScheme = remember(resolvedAccent, darkTheme) {
+        buildMailDockColorScheme(resolvedAccent, darkTheme)
+    }
+    val extraColors = remember(resolvedAccent, darkTheme) {
+        buildMailDockExtraColors(resolvedAccent, darkTheme)
+    }
 
-    CompositionLocalProvider(LocalMailDockColors provides extraColors) {
+    val view = LocalView.current
+    if (!view.isInEditMode) {
+        SideEffect {
+            val window = view.context.findActivity()?.window ?: return@SideEffect
+            val insetsController = WindowCompat.getInsetsController(window, view)
+            insetsController.isAppearanceLightStatusBars = !darkTheme
+            insetsController.isAppearanceLightNavigationBars = !darkTheme
+        }
+    }
+
+    CompositionLocalProvider(
+        LocalMailDockColors provides extraColors,
+        LocalMailDockAccent provides resolvedAccent,
+    ) {
         MaterialTheme(
             colorScheme = colorScheme,
             typography = MailDockTypography,
