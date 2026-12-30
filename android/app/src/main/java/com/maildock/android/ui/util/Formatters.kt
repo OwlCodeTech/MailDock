@@ -1,6 +1,10 @@
 package com.maildock.android.ui.util
 
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.graphics.Color
+import kotlinx.coroutines.delay
 import uniffi.maildock_uniffi.FfiAuthType
 import uniffi.maildock_uniffi.FfiFolderKind
 import uniffi.maildock_uniffi.FfiMailCategory
@@ -107,19 +111,34 @@ fun providerLabel(kind: FfiProviderKind): String = providerPreset(kind).displayN
 
 fun folderLabel(folder: FfiFolderKind): String = when (folder) {
     FfiFolderKind.INBOX -> "收件箱"
-    FfiFolderKind.JUNK -> "垃圾箱"
+    FfiFolderKind.JUNK -> "垃圾邮件"
     FfiFolderKind.SENT -> "已发送"
     FfiFolderKind.DRAFTS -> "草稿箱"
-    FfiFolderKind.TRASH -> "回收站"
+    FfiFolderKind.TRASH -> "已删除邮件"
 }
 
 fun categoryLabel(category: FfiMailCategory?): String = when (category) {
     null -> "全部"
     FfiMailCategory.OTP -> "验证码"
-    FfiMailCategory.SECURITY -> "安全"
+    FfiMailCategory.SECURITY -> "安全提醒"
     FfiMailCategory.BILLING -> "账单"
-    FfiMailCategory.ORDER -> "订单"
+    FfiMailCategory.ORDER -> "订单/物流"
     FfiMailCategory.GENERAL -> "普通"
+}
+
+@Suppress("ProduceStateDoesNotAssignValue")
+@Composable
+fun rememberNowSecTicker(intervalMs: Long = 30_000L): Long {
+    val nowSec by produceState(
+        initialValue = System.currentTimeMillis() / 1000L,
+        key1 = intervalMs,
+    ) {
+        while (true) {
+            delay(intervalMs)
+            value = System.currentTimeMillis() / 1000L
+        }
+    }
+    return nowSec
 }
 
 fun formatOtpCode(code: String): String {

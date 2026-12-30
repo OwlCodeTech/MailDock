@@ -142,7 +142,7 @@ fun ActionLinkPill(modifier: Modifier = Modifier) {
                 modifier = Modifier.size(12.dp),
             )
             Text(
-                text = "快捷链接",
+                text = "验证链接",
                 style = MaterialTheme.typography.labelMedium,
                 color = tokens.linkContent,
             )
@@ -154,11 +154,12 @@ fun ActionLinkPill(modifier: Modifier = Modifier) {
 fun InlineOtpChip(
     otpCode: String,
     dateTs: Long,
+    nowSec: Long,
     onCopy: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val tokens = MailDockThemeTokens.colors
-    val fresh = isOtpFresh(dateTs)
+    val fresh = isOtpFresh(dateTs, nowSec = nowSec)
     var copied by remember(otpCode) { mutableStateOf(false) }
 
     LaunchedEffect(copied) {
@@ -167,6 +168,19 @@ fun InlineOtpChip(
             copied = false
         }
     }
+
+    val pulseAlpha = if (fresh) {
+        val transition = rememberInfiniteTransition(label = "inline_otp_pulse")
+        transition.animateFloat(
+            initialValue = 0.3f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(900),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "inline_otp_pulse_alpha",
+        ).value
+    } else 1f
 
     val containerColor = if (fresh) tokens.otpContainer else tokens.otpMutedContainer
     val contentColor = if (fresh) tokens.otpOnContainer else tokens.otpMutedContent
@@ -183,14 +197,21 @@ fun InlineOtpChip(
             }
             .padding(horizontal = 8.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(7.dp),
     ) {
         if (fresh) {
             Box(
                 modifier = Modifier
                     .size(7.dp)
+                    .alpha(pulseAlpha)
                     .clip(CircleShape)
                     .background(tokens.otpAccent),
+            )
+            Text(
+                text = "新",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                color = tokens.otpAccent,
             )
         }
         Text(
@@ -227,12 +248,13 @@ fun InlineOtpChip(
 fun PinnedOtpHeroCard(
     otpCode: String,
     dateTs: Long,
+    nowSec: Long,
     onCopy: () -> Unit,
     modifier: Modifier = Modifier,
     subtitle: String? = null,
 ) {
     val tokens = MailDockThemeTokens.colors
-    val fresh = isOtpFresh(dateTs)
+    val fresh = isOtpFresh(dateTs, nowSec = nowSec)
     var copied by remember(otpCode) { mutableStateOf(false) }
 
     LaunchedEffect(copied) {
@@ -287,9 +309,9 @@ fun PinnedOtpHeroCard(
                     )
                     Text(
                         text = if (fresh) {
-                            "有效验证码 · ${formatRelativeTimeZh(dateTs)}"
+                            "有效验证码 · ${formatRelativeTimeZh(dateTs, nowMs = nowSec * 1000L)}"
                         } else {
-                            "历史验证码 · ${formatRelativeTimeZh(dateTs)}"
+                            "历史验证码（可能已过期） · ${formatRelativeTimeZh(dateTs, nowMs = nowSec * 1000L)}"
                         },
                         style = MaterialTheme.typography.labelMedium,
                         color = if (fresh) tokens.otpOnContainer else tokens.otpMutedContent,

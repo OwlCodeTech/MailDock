@@ -1,81 +1,72 @@
 package com.maildock.android.ui
 
 import android.net.Uri
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Inbox
-import androidx.compose.material.icons.filled.Key
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.outlined.Inbox
-import androidx.compose.material.icons.outlined.Key
-import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material3.Badge
-import androidx.compose.material3.BadgedBox
-import androidx.compose.material3.Icon
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
+import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.unit.dp
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.maildock.android.ui.components.MailDockCompactRail
+import com.maildock.android.ui.components.MailDockDrawerContent
 import com.maildock.android.ui.screens.AccountEditScreen
 import com.maildock.android.ui.screens.AccountsScreen
 import com.maildock.android.ui.screens.InboxScreen
 import com.maildock.android.ui.screens.MessageDetailScreen
-import com.maildock.android.ui.screens.OtpFeedScreen
 import com.maildock.android.ui.screens.PushSettingsScreen
 import com.maildock.android.ui.screens.SettingsScreen
 import com.maildock.android.ui.screens.SyncProxySettingsScreen
 import com.maildock.android.ui.screens.TransferScreen
 import com.maildock.android.ui.theme.MailDockTheme
+import com.maildock.android.ui.theme.MailDockThemeTokens
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import uniffi.maildock_uniffi.FfiProviderKind
 import uniffi.maildock_uniffi.FfiThemeMode
 
 object Routes {
     const val INBOX = "inbox"
-    const val OTP = "otp"
     const val SETTINGS = "settings"
     const val MESSAGE_DETAIL = "message/{messageId}"
     const val ACCOUNTS = "accounts"
-    const val ACCOUNT_EDIT_NEW = "account_edit"
+    const val ACCOUNT_EDIT_NEW = "account_edit?preset={preset}"
     const val ACCOUNT_EDIT = "account_edit/{accountId}"
     const val TRANSFER = "transfer"
     const val PUSH = "push"
     const val SYNC_PROXY = "sync_proxy"
 
     fun messageDetail(messageId: String) = "message/${Uri.encode(messageId)}"
+    fun accountEditNew(preset: FfiProviderKind? = null) =
+        if (preset == null) "account_edit" else "account_edit?preset=${preset.name}"
+
     fun accountEdit(accountId: String?) =
-        if (accountId.isNullOrBlank()) ACCOUNT_EDIT_NEW else "account_edit/${Uri.encode(accountId)}"
+        if (accountId.isNullOrBlank()) accountEditNew() else "account_edit/${Uri.encode(accountId)}"
 }
-
-private data class TopTab(
-    val route: String,
-    val label: String,
-    val selectedIcon: ImageVector,
-    val unselectedIcon: ImageVector,
-)
-
-private val TopTabs = listOf(
-    TopTab(Routes.INBOX, "收件箱", Icons.Filled.Inbox, Icons.Outlined.Inbox),
-    TopTab(Routes.OTP, "验证码", Icons.Filled.Key, Icons.Outlined.Key),
-    TopTab(Routes.SETTINGS, "设置", Icons.Filled.Settings, Icons.Outlined.Settings),
-)
 
 @Composable
 fun MailDockApp(
@@ -84,10 +75,20 @@ fun MailDockApp(
     onConsumeDeepLink: () -> Unit,
 ) {
     val settings by viewModel.settings.collectAsState()
+    val accounts by viewModel.accounts.collectAsState()
+    val inboxState by viewModel.inboxState.collectAsState()
     val globalCounts by viewModel.globalFolderCounts.collectAsState()
+    val isSyncing by viewModel.isSyncing.collectAsState()
+    val syncingAccountIds by viewModel.syncingAccountIds.collectAsState()
+    val mobilePrefs by viewModel.mobilePrefs.collectAsState()
     val pendingMessageId by deepLinkMessageId.collectAsState()
+
     val navController = rememberNavController()
     val snackbarHostState = remember { SnackbarHostState() }
+    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+    val scope = rememberCoroutineScope()
+
+    val isWideScreen = LocalConfiguration.current.screenWidthDp >= 600
 
     LaunchedEffect(Unit) {
         viewModel.snackbar.collect { msg ->
@@ -105,60 +106,36 @@ fun MailDockApp(
 
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
-    val showBottomBar = currentRoute in TopTabs.map { it.route }
-    val inboxUnread = globalCounts?.inboxUnread?.toInt() ?: 0
 
-    MailDockTheme(themeMode = settings?.theme ?: FfiThemeMode.SYSTEM) {
+    fun navigateToInboxIfNeeded() {
+        if (currentRoute != Routes.INBOX) {
+            navController.popBackStack(Routes.INBOX, inclusive = false)
+        }
+    }
+
+    fun closeDrawerIfPhone() {
+        if (!isWideScreen) {
+            scope.launch { drawerState.close() }
+        }
+    }
+
+    fun navigateFromDrawer(route: String) {
+        closeDrawerIfPhone()
+        navController.navigate(route) {
+            launchSingleTop = true
+        }
+    }
+
+    val mainNavContent: @Composable () -> Unit = {
         Scaffold(
             snackbarHost = { SnackbarHost(snackbarHostState) },
             containerColor = MaterialTheme.colorScheme.background,
-            bottomBar = {
-                if (showBottomBar) {
-                    NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                        TopTabs.forEach { tab ->
-                            val selected = currentRoute == tab.route
-                            NavigationBarItem(
-                                selected = selected,
-                                onClick = {
-                                    if (!selected) {
-                                        navController.navigate(tab.route) {
-                                            popUpTo(navController.graph.findStartDestination().id) {
-                                                saveState = true
-                                            }
-                                            launchSingleTop = true
-                                            restoreState = true
-                                        }
-                                    }
-                                },
-                                icon = {
-                                    if (tab.route == Routes.INBOX && inboxUnread > 0) {
-                                        BadgedBox(
-                                            badge = {
-                                                Badge {
-                                                    Text(if (inboxUnread > 99) "99+" else "$inboxUnread")
-                                                }
-                                            },
-                                        ) {
-                                            Icon(
-                                                imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                                contentDescription = tab.label,
-                                            )
-                                        }
-                                    } else {
-                                        Icon(
-                                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                            contentDescription = tab.label,
-                                        )
-                                    }
-                                },
-                                label = { Text(tab.label) },
-                            )
-                        }
-                    }
-                }
-            },
         ) { innerPadding ->
-            Box(Modifier.padding(innerPadding)) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding),
+            ) {
                 NavHost(
                     navController = navController,
                     startDestination = Routes.INBOX,
@@ -166,23 +143,18 @@ fun MailDockApp(
                     composable(Routes.INBOX) {
                         InboxScreen(
                             viewModel = viewModel,
+                            showDrawerMenuButton = !isWideScreen,
+                            onOpenDrawer = { scope.launch { drawerState.open() } },
                             onOpenMessage = { id -> navController.navigate(Routes.messageDetail(id)) },
                             onOpenScanTransfer = { navController.navigate(Routes.TRANSFER) },
-                            onOpenAddAccount = { navController.navigate(Routes.ACCOUNT_EDIT_NEW) },
+                            onOpenAddAccount = { navController.navigate(Routes.accountEditNew()) },
                             onOpenEditAccount = { accountId -> navController.navigate(Routes.accountEdit(accountId)) },
-                        )
-                    }
-                    composable(Routes.OTP) {
-                        OtpFeedScreen(
-                            viewModel = viewModel,
-                            onOpenMessage = { id -> navController.navigate(Routes.messageDetail(id)) },
-                            onOpenScanTransfer = { navController.navigate(Routes.TRANSFER) },
-                            onOpenAddAccount = { navController.navigate(Routes.ACCOUNT_EDIT_NEW) },
                         )
                     }
                     composable(Routes.SETTINGS) {
                         SettingsScreen(
                             viewModel = viewModel,
+                            onBack = { navController.popBackStack() },
                             onOpenAccounts = { navController.navigate(Routes.ACCOUNTS) },
                             onOpenTransfer = { navController.navigate(Routes.TRANSFER) },
                             onOpenPush = { navController.navigate(Routes.PUSH) },
@@ -204,13 +176,27 @@ fun MailDockApp(
                         AccountsScreen(
                             viewModel = viewModel,
                             onBack = { navController.popBackStack() },
-                            onAddAccount = { navController.navigate(Routes.ACCOUNT_EDIT_NEW) },
+                            onAddAccount = { navController.navigate(Routes.accountEditNew()) },
                             onEditAccount = { id -> navController.navigate(Routes.accountEdit(id)) },
                         )
                     }
-                    composable(Routes.ACCOUNT_EDIT_NEW) {
+                    composable(
+                        route = Routes.ACCOUNT_EDIT_NEW,
+                        arguments = listOf(
+                            navArgument("preset") {
+                                type = NavType.StringType
+                                nullable = true
+                                defaultValue = null
+                            },
+                        ),
+                    ) { entry ->
+                        val presetName = entry.arguments?.getString("preset")
+                        val initialPreset = presetName?.let { name ->
+                            FfiProviderKind.entries.find { it.name == name }
+                        }
                         AccountEditScreen(
                             accountId = null,
+                            initialPreset = initialPreset,
                             viewModel = viewModel,
                             onBack = { navController.popBackStack() },
                         )
@@ -222,6 +208,7 @@ fun MailDockApp(
                         val accountId = entry.arguments?.getString("accountId")
                         AccountEditScreen(
                             accountId = accountId,
+                            initialPreset = null,
                             viewModel = viewModel,
                             onBack = { navController.popBackStack() },
                         )
@@ -245,6 +232,125 @@ fun MailDockApp(
                         )
                     }
                 }
+            }
+        }
+    }
+
+    MailDockTheme(themeMode = settings?.theme ?: FfiThemeMode.SYSTEM) {
+        if (isWideScreen) {
+            val sideWidth by animateDpAsState(
+                targetValue = if (mobilePrefs.railCollapsed) 56.dp else 288.dp,
+                label = "drawer_rail_width",
+            )
+            Row(Modifier.fillMaxSize()) {
+                if (mobilePrefs.railCollapsed) {
+                    MailDockCompactRail(
+                        accounts = accounts,
+                        currentScope = inboxState.scope,
+                        currentViewMode = inboxState.viewMode,
+                        scopedCounts = inboxState.scopedCounts,
+                        onExpandRail = { viewModel.setRailCollapsed(false) },
+                        onSelectViewMode = { mode ->
+                            viewModel.setViewMode(mode)
+                            navigateToInboxIfNeeded()
+                        },
+                        onSelectScope = { nextScope ->
+                            viewModel.setInboxScope(nextScope)
+                            navigateToInboxIfNeeded()
+                        },
+                        onOpenTransfer = { navigateFromDrawer(Routes.TRANSFER) },
+                        onOpenPush = { navigateFromDrawer(Routes.PUSH) },
+                        onOpenAccounts = { navigateFromDrawer(Routes.ACCOUNTS) },
+                        onOpenSettings = { navigateFromDrawer(Routes.SETTINGS) },
+                        modifier = Modifier.width(sideWidth),
+                    )
+                } else {
+                    MailDockDrawerContent(
+                        accounts = accounts,
+                        currentScope = inboxState.scope,
+                        currentViewMode = inboxState.viewMode,
+                        scopedCounts = inboxState.scopedCounts,
+                        globalCounts = globalCounts,
+                        isSyncing = isSyncing,
+                        syncingAccountIds = syncingAccountIds,
+                        moreFoldersExpanded = mobilePrefs.moreFoldersExpanded,
+                        collapsedProviderGroups = mobilePrefs.collapsedProviderGroups,
+                        isWideScreen = true,
+                        onCollapseRail = { viewModel.setRailCollapsed(true) },
+                        onSyncAll = { viewModel.syncAllInbox() },
+                        onSelectViewMode = { mode ->
+                            viewModel.setViewMode(mode)
+                            navigateToInboxIfNeeded()
+                        },
+                        onToggleMoreFolders = { viewModel.setMoreFoldersExpanded(!mobilePrefs.moreFoldersExpanded) },
+                        onSelectScope = { nextScope ->
+                            viewModel.setInboxScope(nextScope)
+                            navigateToInboxIfNeeded()
+                        },
+                        onToggleProviderGroup = { groupId -> viewModel.toggleProviderGroupCollapsed(groupId) },
+                        onSyncProviderGroup = { groupId -> viewModel.syncProviderGroup(groupId) },
+                        onAddAccountWithPreset = { preset -> navigateFromDrawer(Routes.accountEditNew(preset)) },
+                        onEditAccount = { accId -> navigateFromDrawer(Routes.accountEdit(accId)) },
+                        onOpenTransfer = { navigateFromDrawer(Routes.TRANSFER) },
+                        onOpenPush = { navigateFromDrawer(Routes.PUSH) },
+                        onOpenAccounts = { navigateFromDrawer(Routes.ACCOUNTS) },
+                        onOpenSettings = { navigateFromDrawer(Routes.SETTINGS) },
+                        modifier = Modifier
+                            .width(sideWidth)
+                            .fillMaxHeight(),
+                    )
+                }
+                VerticalDivider(color = MailDockThemeTokens.colors.subtleBorder)
+                Box(Modifier.weight(1f).fillMaxHeight()) {
+                    mainNavContent()
+                }
+            }
+        } else {
+            ModalNavigationDrawer(
+                drawerState = drawerState,
+                gesturesEnabled = currentRoute == Routes.INBOX,
+                drawerContent = {
+                    ModalDrawerSheet(
+                        modifier = Modifier.width(304.dp),
+                        drawerContainerColor = MaterialTheme.colorScheme.surface,
+                    ) {
+                        MailDockDrawerContent(
+                            accounts = accounts,
+                            currentScope = inboxState.scope,
+                            currentViewMode = inboxState.viewMode,
+                            scopedCounts = inboxState.scopedCounts,
+                            globalCounts = globalCounts,
+                            isSyncing = isSyncing,
+                            syncingAccountIds = syncingAccountIds,
+                            moreFoldersExpanded = mobilePrefs.moreFoldersExpanded,
+                            collapsedProviderGroups = mobilePrefs.collapsedProviderGroups,
+                            isWideScreen = false,
+                            onCollapseRail = {},
+                            onSyncAll = { viewModel.syncAllInbox() },
+                            onSelectViewMode = { mode ->
+                                viewModel.setViewMode(mode)
+                                navigateToInboxIfNeeded()
+                                closeDrawerIfPhone()
+                            },
+                            onToggleMoreFolders = { viewModel.setMoreFoldersExpanded(!mobilePrefs.moreFoldersExpanded) },
+                            onSelectScope = { nextScope ->
+                                viewModel.setInboxScope(nextScope)
+                                navigateToInboxIfNeeded()
+                                closeDrawerIfPhone()
+                            },
+                            onToggleProviderGroup = { groupId -> viewModel.toggleProviderGroupCollapsed(groupId) },
+                            onSyncProviderGroup = { groupId -> viewModel.syncProviderGroup(groupId) },
+                            onAddAccountWithPreset = { preset -> navigateFromDrawer(Routes.accountEditNew(preset)) },
+                            onEditAccount = { accId -> navigateFromDrawer(Routes.accountEdit(accId)) },
+                            onOpenTransfer = { navigateFromDrawer(Routes.TRANSFER) },
+                            onOpenPush = { navigateFromDrawer(Routes.PUSH) },
+                            onOpenAccounts = { navigateFromDrawer(Routes.ACCOUNTS) },
+                            onOpenSettings = { navigateFromDrawer(Routes.SETTINGS) },
+                        )
+                    }
+                },
+            ) {
+                mainNavContent()
             }
         }
     }

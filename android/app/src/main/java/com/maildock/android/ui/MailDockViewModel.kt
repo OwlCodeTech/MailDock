@@ -9,6 +9,10 @@ import com.maildock.android.core.PushChannelChoice
 import com.maildock.android.core.mailDock
 import com.maildock.android.oauth.OAuthCallbackBus
 import com.maildock.android.sync.MailSyncForegroundService
+import com.maildock.android.ui.model.InboxScope
+import com.maildock.android.ui.model.MailboxViewMode
+import com.maildock.android.ui.model.ProviderGroupId
+import com.maildock.android.ui.model.shouldTriggerOnDemandSync
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -20,26 +24,12 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import uniffi.maildock_uniffi.*
 
-sealed interface InboxScope {
-    data object All : InboxScope
-    data class ProviderGroup(val provider: FfiProviderKind) : InboxScope
-    data class SingleAccount(val accountId: String) : InboxScope
-}
-
 data class InboxUiState(
     val scope: InboxScope = InboxScope.All,
-    val folder: FfiFolderKind = FfiFolderKind.INBOX,
+    val viewMode: MailboxViewMode = MailboxViewMode.Inbox,
     val category: FfiMailCategory? = null,
     val searchQuery: String = "",
     val scopedCounts: FfiFolderCounts? = null,
-    val messages: List<FfiMessageSummary> = emptyList(),
-    val isLoading: Boolean = true,
-    val isLoadingMore: Boolean = false,
-    val hasMore: Boolean = false,
-    val errorMessage: String? = null,
-)
-
-data class OtpFeedUiState(
     val messages: List<FfiMessageSummary> = emptyList(),
     val isLoading: Boolean = true,
     val isLoadingMore: Boolean = false,
@@ -55,6 +45,9 @@ data class MobilePrefSnapshot(
     val unifiedPushEndpoint: String?,
     val fcmDeviceToken: String?,
     val backgroundHtmlDefault: Boolean,
+    val moreFoldersExpanded: Boolean,
+    val collapsedProviderGroups: Set<String>,
+    val railCollapsed: Boolean,
 )
 
 fun emptyUpdateSettingsInput() = FfiUpdateSettingsInput(
@@ -99,8 +92,8 @@ class MailDockViewModel(application: Application) : AndroidViewModel(application
     private val _inboxState = MutableStateFlow(InboxUiState())
     val inboxState = _inboxState.asStateFlow()
 
-    private val _otpState = MutableStateFlow(OtpFeedUiState())
-    val otpState = _otpState.asStateFlow()
+    private val _syncingAccountIds = MutableStateFlow<Set<String>>(emptySet())
+    val syncingAccountIds = _syncingAccountIds.asStateFlow()
 
     private val _mobilePrefs = MutableStateFlow(readMobilePrefs())
     val mobilePrefs = _mobilePrefs.asStateFlow()
@@ -108,9 +101,9 @@ class MailDockViewModel(application: Application) : AndroidViewModel(application
     private val _snackbar = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val snackbar = _snackbar.asSharedFlow()
 
+    private val autoSyncedScopeFolders = mutableSetOf<Pair<InboxScope, FfiFolderKind>>()
     private var searchDebounceJob: Job? = null
     private var inboxLoadJob: Job? = null
-    private var otpLoadJob: Job? = null
 
     init {
         loadInitial()
@@ -126,11 +119,33 @@ class MailDockViewModel(application: Application) : AndroidViewModel(application
             unifiedPushEndpoint = preferences.unifiedPushEndpoint,
             fcmDeviceToken = preferences.fcmDeviceToken,
             backgroundHtmlDefault = preferences.backgroundHtmlDefault,
+            moreFoldersExpanded = preferences.moreFoldersExpanded,
+            collapsedProviderGroups = preferences.collapsedProviderGroups,
+            railCollapsed = preferences.railCollapsed,
         )
     }
 
     fun refreshMobilePrefs() {
         _mobilePrefs.value = readMobilePrefs()
+    }
+
+    fun setMoreFoldersExpanded(expanded: Boolean) {
+        preferences.moreFoldersExpanded = expanded
+        refreshMobilePrefs()
+    }
+
+    fun toggleProviderGroupCollapsed(groupId: ProviderGroupId) {
+        val current = preferences.collapsedProviderGroups.toMutableSet()
+        if (!current.add(groupId.name)) {
+            current.remove(groupId.name)
+        }
+        preferences.collapsedProviderGroups = current
+        refreshMobilePrefs()
+    }
+
+    fun setRailCollapsed(collapsed: Boolean) {
+        preferences.railCollapsed = collapsed
+        refreshMobilePrefs()
     }
 
     fun emitSnackbar(message: String) {
@@ -142,14 +157,12 @@ class MailDockViewModel(application: Application) : AndroidViewModel(application
             try {
                 repository.refresh()
                 refreshMobilePrefs()
-                loadInboxPage(reset = true)
-                loadOtpPage(reset = true)
+                loadInboxPage(reset = true, checkOnDemandSync = true)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
                 val msg = friendlyError(e)
                 _inboxState.update { it.copy(isLoading = false, errorMessage = msg) }
-                _otpState.update { it.copy(isLoading = false, errorMessage = msg) }
             }
         }
     }
@@ -157,19 +170,19 @@ class MailDockViewModel(application: Application) : AndroidViewModel(application
     fun setInboxScope(scope: InboxScope) {
         if (_inboxState.value.scope == scope) return
         _inboxState.update { it.copy(scope = scope) }
-        loadInboxPage(reset = true)
+        loadInboxPage(reset = true, checkOnDemandSync = true)
     }
 
-    fun setInboxFolder(folder: FfiFolderKind) {
-        if (_inboxState.value.folder == folder) return
-        _inboxState.update { it.copy(folder = folder) }
-        loadInboxPage(reset = true)
+    fun setViewMode(viewMode: MailboxViewMode) {
+        if (_inboxState.value.viewMode == viewMode) return
+        _inboxState.update { it.copy(viewMode = viewMode) }
+        loadInboxPage(reset = true, checkOnDemandSync = true)
     }
 
     fun setInboxCategory(category: FfiMailCategory?) {
         if (_inboxState.value.category == category) return
         _inboxState.update { it.copy(category = category) }
-        loadInboxPage(reset = true)
+        loadInboxPage(reset = true, checkOnDemandSync = false)
     }
 
     fun setSearchQuery(query: String) {
@@ -177,17 +190,11 @@ class MailDockViewModel(application: Application) : AndroidViewModel(application
         searchDebounceJob?.cancel()
         searchDebounceJob = viewModelScope.launch {
             delay(250)
-            loadInboxPage(reset = true)
+            loadInboxPage(reset = true, checkOnDemandSync = false)
         }
     }
 
-    private fun InboxScope.toQueryParams(): Pair<String?, List<FfiProviderKind>?> = when (this) {
-        InboxScope.All -> null to null
-        is InboxScope.ProviderGroup -> null to listOf(provider)
-        is InboxScope.SingleAccount -> accountId to null
-    }
-
-    fun loadInboxPage(reset: Boolean) {
+    fun loadInboxPage(reset: Boolean, checkOnDemandSync: Boolean = false) {
         val current = _inboxState.value
         if (!reset && (current.isLoading || current.isLoadingMore || !current.hasMore)) return
         if (reset) inboxLoadJob?.cancel()
@@ -201,17 +208,12 @@ class MailDockViewModel(application: Application) : AndroidViewModel(application
             try {
                 val state = _inboxState.value
                 val (accountId, providers) = state.scope.toQueryParams()
-                val filter = FfiMessageFilter(
-                    accountId = accountId,
-                    providers = providers,
-                    folder = state.folder,
+                val filter = state.viewMode.toMessageFilter(
+                    scope = state.scope,
                     category = state.category,
-                    search = state.searchQuery.trim().takeIf { it.isNotEmpty() },
-                    otpOnly = null,
-                    unreadOnly = null,
-                    starredOnly = null,
-                    limit = MailDockRepository.PAGE_SIZE.toUInt(),
-                    offset = offset.toUInt(),
+                    search = state.searchQuery,
+                    limit = MailDockRepository.PAGE_SIZE,
+                    offset = offset,
                 )
                 val page = repository.listMessages(filter)
                 val counts = if (reset) repository.getFolderCounts(accountId, providers) else state.scopedCounts
@@ -226,6 +228,20 @@ class MailDockViewModel(application: Application) : AndroidViewModel(application
                         errorMessage = null,
                     )
                 }
+
+                if (checkOnDemandSync && reset) {
+                    val more = state.viewMode as? MailboxViewMode.MoreFolder
+                    if (more != null) {
+                        val key = state.scope to more.folder
+                        val enabledCount = accounts.value.count { it.enabled && state.scope.matchesAccount(it) }
+                        if (key !in autoSyncedScopeFolders &&
+                            shouldTriggerOnDemandSync(more, counts, enabledCount)
+                        ) {
+                            autoSyncedScopeFolders.add(key)
+                            syncFolderSilently(more.folder, state.scope)
+                        }
+                    }
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
@@ -236,59 +252,37 @@ class MailDockViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun loadOtpPage(reset: Boolean) {
-        val current = _otpState.value
-        if (!reset && (current.isLoading || current.isLoadingMore || !current.hasMore)) return
-        if (reset) otpLoadJob?.cancel()
-
-        otpLoadJob = viewModelScope.launch {
-            val offset = if (reset) 0 else current.messages.size
-            _otpState.update {
-                if (reset) it.copy(isLoading = true, errorMessage = null)
-                else it.copy(isLoadingMore = true, errorMessage = null)
-            }
+    private fun syncFolderSilently(folder: FfiFolderKind, scope: InboxScope) {
+        val targetIds = accounts.value.filter { it.enabled && scope.matchesAccount(it) }.map { it.id }.toSet()
+        viewModelScope.launch {
+            _syncingAccountIds.update { it + targetIds }
             try {
-                val filter = FfiMessageFilter(
-                    accountId = null,
-                    providers = null,
-                    folder = null,
-                    category = null,
-                    search = null,
-                    otpOnly = true,
-                    unreadOnly = null,
-                    starredOnly = null,
-                    limit = MailDockRepository.PAGE_SIZE.toUInt(),
-                    offset = offset.toUInt(),
-                )
-                val page = repository.listMessages(filter)
-                _otpState.update {
-                    val combined = if (reset) page else (it.messages + page).distinctBy { m -> m.id }
-                    it.copy(
-                        messages = combined,
-                        isLoading = false,
-                        isLoadingMore = false,
-                        hasMore = page.size >= MailDockRepository.PAGE_SIZE,
-                        errorMessage = null,
-                    )
+                val (accountId, providers) = scope.toQueryParams()
+                repository.syncFolderForScope(folder, accountId, providers)
+                if (_inboxState.value.scope == scope &&
+                    _inboxState.value.viewMode == MailboxViewMode.MoreFolder(folder)
+                ) {
+                    loadInboxPage(reset = true, checkOnDemandSync = false)
                 }
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: Throwable) {
-                _otpState.update {
-                    it.copy(isLoading = false, isLoadingMore = false, errorMessage = friendlyError(e))
-                }
+            } catch (_: Throwable) {
+                // Scoped error banner surfaces account-level failures without interrupting navigation.
+            } finally {
+                _syncingAccountIds.update { it - targetIds }
             }
         }
     }
 
     fun syncCurrentInbox() {
+        val state = _inboxState.value
+        val targetIds = accounts.value.filter { it.enabled && state.scope.matchesAccount(it) }.map { it.id }.toSet()
         viewModelScope.launch {
+            _syncingAccountIds.update { it + targetIds }
             try {
-                val state = _inboxState.value
                 val (accountId, providers) = state.scope.toQueryParams()
-                val outcome = repository.syncFolderForScope(state.folder, accountId, providers)
-                loadInboxPage(reset = true)
-                loadOtpPage(reset = true)
+                val outcome = repository.syncFolderForScope(state.viewMode.syncTargetFolder, accountId, providers)
+                loadInboxPage(reset = true, checkOnDemandSync = false)
                 val failed = outcome.statuses.count { it.error != null }
                 val newTotal = outcome.statuses.sumOf { it.newCount.toInt() }
                 when {
@@ -301,16 +295,19 @@ class MailDockViewModel(application: Application) : AndroidViewModel(application
                 throw e
             } catch (e: Throwable) {
                 emitSnackbar(friendlyError(e))
+            } finally {
+                _syncingAccountIds.update { it - targetIds }
             }
         }
     }
 
     fun syncAllInbox() {
+        val targetIds = accounts.value.filter { it.enabled }.map { it.id }.toSet()
         viewModelScope.launch {
+            _syncingAccountIds.update { it + targetIds }
             try {
                 val outcome = repository.syncAllInbox()
-                loadInboxPage(reset = true)
-                loadOtpPage(reset = true)
+                loadInboxPage(reset = true, checkOnDemandSync = false)
                 val failed = outcome.statuses.count { it.error != null }
                 val newTotal = outcome.statuses.sumOf { it.newCount.toInt() }
                 when {
@@ -323,16 +320,50 @@ class MailDockViewModel(application: Application) : AndroidViewModel(application
                 throw e
             } catch (e: Throwable) {
                 emitSnackbar(friendlyError(e))
+            } finally {
+                _syncingAccountIds.update { it - targetIds }
+            }
+        }
+    }
+
+    fun syncProviderGroup(groupId: ProviderGroupId) {
+        val targetIds = accounts.value
+            .filter { it.enabled && groupId.contains(it.provider) }
+            .map { it.id }
+            .toSet()
+        viewModelScope.launch {
+            _syncingAccountIds.update { it + targetIds }
+            try {
+                val outcome = repository.syncFolderForScope(
+                    folder = FfiFolderKind.INBOX,
+                    accountId = null,
+                    providers = groupId.providers,
+                )
+                loadInboxPage(reset = true, checkOnDemandSync = false)
+                val failed = outcome.statuses.count { it.error != null }
+                val newTotal = outcome.statuses.sumOf { it.newCount.toInt() }
+                when {
+                    outcome.statuses.isEmpty() -> emitSnackbar("${groupId.label} 暂无已启用邮箱")
+                    failed > 0 -> emitSnackbar("${groupId.label} 同步完成，$failed 个失败")
+                    newTotal > 0 -> emitSnackbar("${groupId.label} 已同步 $newTotal 封新邮件")
+                    else -> emitSnackbar("${groupId.label} 已是最新")
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                emitSnackbar(friendlyError(e))
+            } finally {
+                _syncingAccountIds.update { it - targetIds }
             }
         }
     }
 
     fun syncSingleAccount(accountId: String) {
         viewModelScope.launch {
+            _syncingAccountIds.update { it + accountId }
             try {
                 val outcome = repository.syncAccountFolder(accountId, FfiFolderKind.INBOX)
-                loadInboxPage(reset = true)
-                loadOtpPage(reset = true)
+                loadInboxPage(reset = true, checkOnDemandSync = false)
                 if (outcome.status.error != null) {
                     emitSnackbar("同步失败：${outcome.status.error}")
                 } else {
@@ -343,32 +374,78 @@ class MailDockViewModel(application: Application) : AndroidViewModel(application
                 throw e
             } catch (e: Throwable) {
                 emitSnackbar(friendlyError(e))
+            } finally {
+                _syncingAccountIds.update { it - accountId }
             }
         }
     }
 
     fun markMessageRead(messageId: String, isRead: Boolean) {
+        val snapshotMessages = _inboxState.value.messages
+        val snapshotCounts = _inboxState.value.scopedCounts
+        val currentMode = _inboxState.value.viewMode
+
+        _inboxState.update { state ->
+            val updatedMessages = if (currentMode == MailboxViewMode.AllUnread && isRead) {
+                state.messages.filterNot { it.id == messageId }
+            } else {
+                state.messages.map {
+                    if (it.id == messageId) it.copy(isReadLocal = isRead) else it
+                }
+            }
+            state.copy(messages = updatedMessages)
+        }
+
         viewModelScope.launch {
             runCatching {
                 repository.markMessageRead(messageId, isRead)
-                _inboxState.update { state ->
-                    state.copy(
-                        messages = state.messages.map {
-                            if (it.id == messageId) it.copy(isReadLocal = isRead) else it
-                        },
-                    )
-                }
-                _otpState.update { state ->
-                    state.copy(
-                        messages = state.messages.map {
-                            if (it.id == messageId) it.copy(isReadLocal = isRead) else it
-                        },
-                    )
-                }
                 val (accountId, providers) = _inboxState.value.scope.toQueryParams()
                 val counts = repository.getFolderCounts(accountId, providers)
                 _inboxState.update { it.copy(scopedCounts = counts) }
-            }.onFailure { emitSnackbar(friendlyError(it)) }
+            }.onFailure { err ->
+                _inboxState.update { it.copy(messages = snapshotMessages, scopedCounts = snapshotCounts) }
+                emitSnackbar(friendlyError(err))
+            }
+        }
+    }
+
+    fun toggleMessageStarred(
+        messageId: String,
+        nextStarred: Boolean,
+        onResult: ((Boolean) -> Unit)? = null,
+    ) {
+        val snapshotMessages = _inboxState.value.messages
+        val snapshotCounts = _inboxState.value.scopedCounts
+        val currentMode = _inboxState.value.viewMode
+
+        _inboxState.update { state ->
+            val updatedMessages = if (currentMode == MailboxViewMode.Starred && !nextStarred) {
+                state.messages.filterNot { it.id == messageId }
+            } else {
+                state.messages.map {
+                    if (it.id == messageId) it.copy(isStarred = nextStarred) else it
+                }
+            }
+            val updatedCounts = state.scopedCounts?.let { counts ->
+                val delta = if (nextStarred) 1 else -1
+                counts.copy(starred = (counts.starred.toInt() + delta).coerceAtLeast(0).toUInt())
+            }
+            state.copy(messages = updatedMessages, scopedCounts = updatedCounts)
+        }
+
+        viewModelScope.launch {
+            runCatching {
+                repository.markMessageStarred(messageId, nextStarred)
+                val (accountId, providers) = _inboxState.value.scope.toQueryParams()
+                val refreshedCounts = repository.getFolderCounts(accountId, providers)
+                _inboxState.update { it.copy(scopedCounts = refreshedCounts) }
+            }.onSuccess {
+                onResult?.invoke(true)
+            }.onFailure { err ->
+                _inboxState.update { it.copy(messages = snapshotMessages, scopedCounts = snapshotCounts) }
+                emitSnackbar(friendlyError(err))
+                onResult?.invoke(false)
+            }
         }
     }
 
@@ -377,9 +454,8 @@ class MailDockViewModel(application: Application) : AndroidViewModel(application
             runCatching {
                 val state = _inboxState.value
                 val (accountId, providers) = state.scope.toQueryParams()
-                repository.markAllRead(accountId, providers, state.folder)
-                loadInboxPage(reset = true)
-                loadOtpPage(reset = true)
+                repository.markAllRead(accountId, providers, state.viewMode.queryFolder)
+                loadInboxPage(reset = true, checkOnDemandSync = false)
                 emitSnackbar("已全部标记为已读")
             }.onFailure { emitSnackbar(friendlyError(it)) }
         }
@@ -401,27 +477,29 @@ class MailDockViewModel(application: Application) : AndroidViewModel(application
 
     suspend fun createAccount(input: FfiCreateAccountInput): Result<FfiAccountSummary> = runCatching {
         val created = repository.createAccount(input)
-        loadInboxPage(reset = true)
-        loadOtpPage(reset = true)
+        loadInboxPage(reset = true, checkOnDemandSync = false)
         created
     }
 
     suspend fun updateAccount(input: FfiUpdateAccountInput): Result<FfiAccountSummary> = runCatching {
         val updated = repository.updateAccount(input)
-        loadInboxPage(reset = true)
-        loadOtpPage(reset = true)
+        loadInboxPage(reset = true, checkOnDemandSync = false)
         updated
     }
 
     suspend fun deleteAccount(accountId: String): Result<Unit> = runCatching {
         repository.deleteAccount(accountId)
-        if (_inboxState.value.scope is InboxScope.SingleAccount &&
-            (_inboxState.value.scope as InboxScope.SingleAccount).accountId == accountId
-        ) {
+        val remaining = accounts.value
+        val currentScope = _inboxState.value.scope
+        val scopeInvalidated = when (currentScope) {
+            InboxScope.All -> false
+            is InboxScope.SingleAccount -> currentScope.accountId == accountId
+            is InboxScope.ProviderGroup -> remaining.none { currentScope.groupId.contains(it.provider) }
+        }
+        if (scopeInvalidated) {
             _inboxState.update { it.copy(scope = InboxScope.All) }
         }
-        loadInboxPage(reset = true)
-        loadOtpPage(reset = true)
+        loadInboxPage(reset = true, checkOnDemandSync = false)
     }
 
     suspend fun beginOutlookOAuth(clientId: String, tenant: String): Result<FfiOutlookOAuthRequest> =
@@ -523,8 +601,7 @@ class MailDockViewModel(application: Application) : AndroidViewModel(application
         updateExisting: Boolean,
     ): Result<FfiImportReport> = runCatching {
         val report = repository.importEncryptedConfig(sealedJson, passphrase, updateExisting)
-        loadInboxPage(reset = true)
-        loadOtpPage(reset = true)
+        loadInboxPage(reset = true, checkOnDemandSync = false)
         if (report.pushPairingImported) {
             pushManager.initialize()
             refreshMobilePrefs()

@@ -85,6 +85,7 @@ fun AccountEditScreen(
     accountId: String?,
     viewModel: MailDockViewModel,
     onBack: () -> Unit,
+    initialPreset: FfiProviderKind? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -97,22 +98,22 @@ fun AccountEditScreen(
     }
     val isEditing = existing != null
 
-    var provider by remember(existing?.id) {
-        mutableStateOf(existing?.provider ?: FfiProviderKind.GMAIL)
+    var provider by remember(existing?.id, initialPreset) {
+        mutableStateOf(existing?.provider ?: initialPreset ?: FfiProviderKind.GMAIL)
     }
     val preset = providerPreset(provider)
 
-    var label by remember(existing?.id) { mutableStateOf(existing?.label ?: preset.shortName) }
-    var colorHex by remember(existing?.id) { mutableStateOf(existing?.color ?: preset.defaultColorHex) }
+    var label by remember(existing?.id, initialPreset) { mutableStateOf(existing?.label ?: preset.shortName) }
+    var colorHex by remember(existing?.id, initialPreset) { mutableStateOf(existing?.color ?: preset.defaultColorHex) }
     var email by remember(existing?.id) { mutableStateOf(existing?.email ?: "") }
     var password by remember(existing?.id) { mutableStateOf("") }
     var showPassword by remember { mutableStateOf(false) }
 
-    var imapHost by remember(existing?.id) { mutableStateOf(existing?.imapHost ?: preset.defaultHost) }
-    var imapPort by remember(existing?.id) {
+    var imapHost by remember(existing?.id, initialPreset) { mutableStateOf(existing?.imapHost ?: preset.defaultHost) }
+    var imapPort by remember(existing?.id, initialPreset) {
         mutableStateOf((existing?.imapPort?.toInt() ?: preset.defaultPort).toString())
     }
-    var useTls by remember(existing?.id) { mutableStateOf(existing?.useTls ?: preset.defaultTls) }
+    var useTls by remember(existing?.id, initialPreset) { mutableStateOf(existing?.useTls ?: preset.defaultTls) }
 
     var oauthClientId by remember(existing?.id, settings?.outlookDefaultClientId) {
         mutableStateOf(existing?.oauthClientId ?: settings?.outlookDefaultClientId.orEmpty())

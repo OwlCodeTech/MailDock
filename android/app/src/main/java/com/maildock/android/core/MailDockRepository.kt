@@ -10,7 +10,7 @@ import uniffi.maildock_uniffi.*
 
 class MailDockRepository internal constructor(
     private val open: () -> MailDockCore,
-    private val notifyOtp: (FfiNewOtpEvent) -> Unit,
+    private val notifyOtp: suspend (FfiNewOtpEvent, FfiAppSettingsView) -> Unit,
 ) {
     companion object {
         const val PAGE_SIZE = 25
@@ -106,7 +106,10 @@ class MailDockRepository internal constructor(
             syncing.value = true
             try {
                 val result = block(this)
-                if (refreshSettings().notifyOnOtp) events(result).forEach(notifyOtp)
+                val currentSettings = refreshSettings()
+                if (currentSettings.notifyOnOtp || currentSettings.autoCopyOtp) {
+                    events(result).forEach { notifyOtp(it, currentSettings) }
+                }
                 refreshMail()
                 result
             } catch (e: Exception) {

@@ -25,12 +25,15 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.Drafts
 import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.MarkEmailUnread
 import androidx.compose.material.icons.outlined.OpenInBrowser
+import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material.icons.automirrored.outlined.Subject
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -72,6 +75,7 @@ import com.maildock.android.ui.util.copyOtpToClipboard
 import com.maildock.android.ui.util.folderLabel
 import com.maildock.android.ui.util.formatFullTimestamp
 import com.maildock.android.ui.util.openSafeHttpsUrl
+import com.maildock.android.ui.util.rememberNowSecTicker
 import kotlinx.coroutines.launch
 import uniffi.maildock_uniffi.FfiActionLink
 import uniffi.maildock_uniffi.FfiMessageDetail
@@ -88,6 +92,8 @@ fun MessageDetailScreen(
     val scope = rememberCoroutineScope()
     val settings by viewModel.settings.collectAsState()
     val mobilePrefs by viewModel.mobilePrefs.collectAsState()
+    val tokens = MailDockThemeTokens.colors
+    val nowSec = rememberNowSecTicker()
 
     val isDarkApp = when (settings?.theme ?: FfiThemeMode.SYSTEM) {
         FfiThemeMode.SYSTEM -> isSystemInDarkTheme()
@@ -152,6 +158,26 @@ fun MessageDetailScreen(
             },
             actions = {
                 if (current != null) {
+                    val isStarred = current.summary.isStarred
+                    IconButton(onClick = {
+                        val nextStarred = !isStarred
+                        detail = current.copy(summary = current.summary.copy(isStarred = nextStarred))
+                        viewModel.toggleMessageStarred(current.summary.id, nextStarred) { ok ->
+                            if (ok) {
+                                viewModel.emitSnackbar(if (nextStarred) "已加星标（免受自动清理）" else "已取消星标")
+                            } else {
+                                detail = detail?.let {
+                                    it.copy(summary = it.summary.copy(isStarred = isStarred))
+                                }
+                            }
+                        }
+                    }) {
+                        Icon(
+                            imageVector = if (isStarred) Icons.Filled.Star else Icons.Outlined.StarOutline,
+                            contentDescription = if (isStarred) "取消星标" else "加星标",
+                            tint = if (isStarred) tokens.starAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                     val isRead = current.summary.isReadLocal
                     IconButton(onClick = {
                         val nextRead = !isRead
@@ -169,16 +195,6 @@ fun MessageDetailScreen(
                             Icon(
                                 imageVector = if (htmlMode) Icons.AutoMirrored.Outlined.Subject else Icons.Outlined.Code,
                                 contentDescription = if (htmlMode) "切回纯文本" else "查看原版 HTML",
-                            )
-                        }
-                    }
-                    if (htmlMode && isDarkApp) {
-                        IconButton(onClick = { darkReaderEnabled = !darkReaderEnabled }) {
-                            Icon(
-                                imageVector = Icons.Outlined.DarkMode,
-                                contentDescription = "切换深色阅读",
-                                tint = if (darkReaderEnabled) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                     }
@@ -222,6 +238,7 @@ fun MessageDetailScreen(
                         PinnedOtpHeroCard(
                             otpCode = otpCode,
                             dateTs = current.summary.dateTs,
+                            nowSec = nowSec,
                             onCopy = {
                                 copyOtpToClipboard(context, otpCode)
                                 viewModel.emitSnackbar("验证码 $otpCode 已复制")
@@ -263,6 +280,9 @@ fun MessageDetailScreen(
                         HardenedHtmlWebViewCard(
                             sanitizedHtml = current.sanitizedHtml.orEmpty(),
                             allowNetwork = current.remoteImagesLoaded,
+                            showDarkReaderToggle = isDarkApp,
+                            darkReaderEnabled = darkReaderEnabled,
+                            onToggleDarkReader = { darkReaderEnabled = !darkReaderEnabled },
                             onSwitchToText = { htmlMode = false },
                             onLinkClicked = { rawUrl ->
                                 scope.launch {
@@ -500,6 +520,9 @@ private fun RemoteImagesPrivacyBanner(onLoadImages: () -> Unit) {
 private fun HardenedHtmlWebViewCard(
     sanitizedHtml: String,
     allowNetwork: Boolean,
+    showDarkReaderToggle: Boolean,
+    darkReaderEnabled: Boolean,
+    onToggleDarkReader: () -> Unit,
     onSwitchToText: () -> Unit,
     onLinkClicked: (String) -> Unit,
 ) {
@@ -529,15 +552,46 @@ private fun HardenedHtmlWebViewCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Text(
-                    text = "沙箱 HTML 模式（已禁用 JS / 本地文件）",
+                    text = "沙箱 HTML",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
+                if (showDarkReaderToggle) {
+                    Surface(
+                        onClick = onToggleDarkReader,
+                        shape = RoundedCornerShape(8.dp),
+                        color = if (darkReaderEnabled) MaterialTheme.colorScheme.primaryContainer
+                        else MaterialTheme.colorScheme.surfaceVariant,
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(
+                                imageVector = if (darkReaderEnabled) Icons.Outlined.DarkMode else Icons.Outlined.LightMode,
+                                contentDescription = null,
+                                tint = if (darkReaderEnabled) MaterialTheme.colorScheme.onPrimaryContainer
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(14.dp),
+                            )
+                            Text(
+                                text = if (darkReaderEnabled) "深色阅读" else "原始白底",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (darkReaderEnabled) MaterialTheme.colorScheme.onPrimaryContainer
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
                 TextButton(onClick = onSwitchToText) {
                     Text("切回纯文本")
                 }

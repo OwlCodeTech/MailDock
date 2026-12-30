@@ -86,6 +86,7 @@ fun SyncProxySettingsScreen(
     }
     var theme by remember(settings) { mutableStateOf(settings?.theme ?: FfiThemeMode.SYSTEM) }
     var notifyOnOtp by remember(settings) { mutableStateOf(settings?.notifyOnOtp ?: true) }
+    var autoCopyOtp by remember(settings) { mutableStateOf(settings?.autoCopyOtp ?: false) }
     var htmlDefault by remember(mobilePrefs.backgroundHtmlDefault) {
         mutableStateOf(mobilePrefs.backgroundHtmlDefault)
     }
@@ -319,6 +320,13 @@ fun SyncProxySettingsScreen(
                     )
 
                     SettingSwitchRow(
+                        title = "收到新验证码时自动复制到剪贴板",
+                        subtitle = "仅对增量新到达邮件生效，首次历史回填 30 封不会覆盖剪贴板",
+                        checked = autoCopyOtp,
+                        onCheckedChange = { autoCopyOtp = it },
+                    )
+
+                    SettingSwitchRow(
                         title = "正文默认加载 HTML（关闭更省内存）",
                         subtitle = "关闭时零 WebView 启动，阅读邮件秒开且内存极低；仍可按需点开单封 HTML",
                         checked = htmlDefault,
@@ -375,6 +383,7 @@ fun SyncProxySettingsScreen(
                                 maxMessagesPerAccount = maxMsg.toUInt(),
                                 theme = theme,
                                 notifyOnOtp = notifyOnOtp,
+                                autoCopyOtp = autoCopyOtp,
                                 outlookDefaultClientId = outlookClientId.trim(),
                             ),
                         )

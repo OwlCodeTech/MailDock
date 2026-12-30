@@ -24,6 +24,7 @@ data class OtpAlert(
     val otpCode: String,
     val dedupKey: String,
     val localMessageId: String? = null,
+    val autoCopied: Boolean = false,
 ) {
     // Reserve positive IDs for the ongoing service.
     val notificationId get() = ("$accountId\u0000$dedupKey".hashCode() or Int.MIN_VALUE)
@@ -33,12 +34,28 @@ data class OtpAlert(
             mid?.trim()?.takeIf(String::isNotEmpty)?.let { "mid:$it" } ?: "uid:$validity:$uid"
 
         fun from(event: FfiNewOtpEvent) = with(event) {
-            OtpAlert(accountId, accountLabel, fromName, subject, otpCode,
-                key(messageId, uidValidity, uid), localMessageId)
+            OtpAlert(
+                accountId = accountId,
+                accountLabel = accountLabel,
+                fromName = fromName,
+                subject = subject,
+                otpCode = otpCode,
+                dedupKey = key(messageId, uidValidity, uid),
+                localMessageId = localMessageId,
+                autoCopied = autoCopied,
+            )
         }
 
         fun from(event: FfiPushOtpPayload) = with(event) {
-            OtpAlert(accountId, accountLabel, fromName, subject, otpCode, key(messageId, uidValidity, uid))
+            OtpAlert(
+                accountId = accountId,
+                accountLabel = accountLabel,
+                fromName = fromName,
+                subject = subject,
+                otpCode = otpCode,
+                dedupKey = key(messageId, uidValidity, uid),
+                autoCopied = false,
+            )
         }
     }
 }
@@ -46,6 +63,12 @@ data class OtpAlert(
 fun formatOtpDisplay(code: String) = when (code.length) {
     6, 8 -> code.chunked(code.length / 2).joinToString(" ")
     else -> code
+}
+
+fun formatOtpNotificationTitle(otp: OtpAlert): String = if (otp.autoCopied) {
+    "验证码 ${formatOtpDisplay(otp.otpCode)}（已自动复制） · ${otp.accountLabel}"
+} else {
+    "验证码 ${formatOtpDisplay(otp.otpCode)} · ${otp.accountLabel}"
 }
 
 class OtpNotificationManager(private val context: Context) {
@@ -95,7 +118,7 @@ class OtpNotificationManager(private val context: Context) {
             .putExtra(EXTRA_NOTIFICATION_ID, id)
         val notification = NotificationCompat.Builder(context, OTP)
             .setSmallIcon(R.drawable.ic_maildock)
-            .setContentTitle("验证码 ${formatOtpDisplay(otp.otpCode)} · ${otp.accountLabel}")
+            .setContentTitle(formatOtpNotificationTitle(otp))
             .setContentText("${otp.fromName} — ${otp.subject}")
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setVisibility(NotificationCompat.VISIBILITY_SECRET)

@@ -1,6 +1,9 @@
 package com.maildock.android.ui
 
+import com.maildock.android.notification.OtpAlert
+import com.maildock.android.notification.formatOtpNotificationTitle
 import com.maildock.android.ui.util.OTP_FRESH_WINDOW_SEC
+import com.maildock.android.ui.util.folderLabel
 import com.maildock.android.ui.util.formatOtpCode
 import com.maildock.android.ui.util.formatRelativeTimeZh
 import com.maildock.android.ui.util.isOtpFresh
@@ -11,6 +14,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import uniffi.maildock_uniffi.FfiFolderKind
 import uniffi.maildock_uniffi.FfiProviderKind
 import java.time.ZoneId
 import java.time.ZonedDateTime
@@ -87,6 +91,37 @@ class FormattersTest {
         assertEquals(
             "pass word",
             normalizePasswordForProvider(FfiProviderKind.CUSTOM, " pass word "),
+        )
+    }
+
+    @Test
+    fun folderLabelsIncludeTrashAndJunkInChinese() {
+        assertEquals("收件箱", folderLabel(FfiFolderKind.INBOX))
+        assertEquals("垃圾邮件", folderLabel(FfiFolderKind.JUNK))
+        assertEquals("已发送", folderLabel(FfiFolderKind.SENT))
+        assertEquals("草稿箱", folderLabel(FfiFolderKind.DRAFTS))
+        assertEquals("已删除邮件", folderLabel(FfiFolderKind.TRASH))
+    }
+
+    @Test
+    fun otpNotificationTitleReflectsAutoCopiedState() {
+        val base = OtpAlert(
+            accountId = "acc-1",
+            accountLabel = "工作 Gmail",
+            fromName = "GitHub",
+            subject = "Verification code",
+            otpCode = "482910",
+            dedupKey = "mid:1",
+            localMessageId = "msg-1",
+            autoCopied = false,
+        )
+        assertEquals(
+            "验证码 482 910 · 工作 Gmail",
+            formatOtpNotificationTitle(base),
+        )
+        assertEquals(
+            "验证码 482 910（已自动复制） · 工作 Gmail",
+            formatOtpNotificationTitle(base.copy(autoCopied = true)),
         )
     }
 }

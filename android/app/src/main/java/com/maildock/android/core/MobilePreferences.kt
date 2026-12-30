@@ -47,4 +47,16 @@ class MobilePreferences(context: Context, private val vault: ForeignSecretVault)
     var backgroundHtmlDefault: Boolean
         get() = prefs.getBoolean("htmlDefault", false)
         set(value) = prefs.edit { putBoolean("htmlDefault", value) }
+
+    var moreFoldersExpanded: Boolean
+        get() = prefs.getBoolean("moreFoldersExpanded", false)
+        set(value) = prefs.edit { putBoolean("moreFoldersExpanded", value) }
+
+    var collapsedProviderGroups: Set<String>
+        get() = prefs.getStringSet("collapsedProviderGroups", emptySet())?.toSet().orEmpty()
+        set(value) = prefs.edit { putStringSet("collapsedProviderGroups", value.toSet()) }
+
+    var railCollapsed: Boolean
+        get() = prefs.getBoolean("railCollapsed", false)
+        set(value) = prefs.edit { putBoolean("railCollapsed", value) }
 }
