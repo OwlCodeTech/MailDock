@@ -97,6 +97,17 @@ pub fn run() {
             commands::get_or_create_push_e2ee_key,
             commands::regenerate_push_e2ee_key,
             commands::test_push_relay,
+            commands::list_vault_entries,
+            commands::create_vault_entry,
+            commands::update_vault_entry,
+            commands::delete_vault_entry,
+            commands::list_attachments,
+            commands::get_attachment_cache_stats,
+            commands::download_attachment,
+            commands::delete_local_attachment_file,
+            commands::clear_local_attachment_cache,
+            commands::open_local_attachment,
+            commands::reveal_local_attachment,
         ])
         .run(tauri::generate_context!())
         .expect("error while running MailDock");

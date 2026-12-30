@@ -11,10 +11,60 @@ use maildock_core::{
     service,
     transfer::*,
 };
-use tauri::{AppHandle, State};
+use std::path::{Path, PathBuf};
+use tauri::{AppHandle, Manager, State};
 use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_opener::OpenerExt;
 use uuid::Uuid;
+
+fn attachments_root_dir(app: &AppHandle) -> AppResult<PathBuf> {
+    Ok(app
+        .path()
+        .app_data_dir()
+        .map_err(|e| AppError::Internal(format!("无法获取应用数据目录: {e}")))?
+        .join("attachments"))
+}
+
+fn verify_attachment_path_within_root(root_dir: &Path, raw_path: &str) -> AppResult<String> {
+    let canonical_root = std::fs::canonicalize(root_dir)
+        .map_err(|_| AppError::NotFound("附件缓存目录不存在".into()))?;
+    let canonical_file = std::fs::canonicalize(raw_path)
+        .map_err(|_| AppError::NotFound("本地附件文件不存在或已被移除".into()))?;
+    if !canonical_file.is_file()
+        || canonical_file == canonical_root
+        || !canonical_file.starts_with(&canonical_root)
+    {
+        return Err(AppError::Validation("附件路径无效或超出允许范围".into()));
+    }
+    let path_str = canonical_file
+        .to_str()
+        .ok_or_else(|| AppError::Validation("本地附件路径编码无效".into()))?;
+    #[cfg(windows)]
+    let path_str = if !path_str.starts_with(r"\\?\UNC\") {
+        path_str.strip_prefix(r"\\?\").unwrap_or(path_str)
+    } else {
+        path_str
+    };
+    Ok(path_str.to_owned())
+}
+
+fn resolve_verified_local_attachment(
+    app: &AppHandle,
+    state: &AppState,
+    attachment_id: &str,
+) -> AppResult<String> {
+    let record = state
+        .db
+        .get_attachment_record(attachment_id)?
+        .ok_or_else(|| AppError::NotFound("附件不存在".into()))?;
+    let raw_path = record
+        .summary
+        .local_path
+        .as_deref()
+        .ok_or_else(|| AppError::Validation("附件尚未下载到本地".into()))?;
+    let root_dir = attachments_root_dir(app)?;
+    verify_attachment_path_within_root(&root_dir, raw_path)
+}
 
 #[tauri::command]
 pub fn list_accounts(state: State<'_, AppState>) -> AppResult<Vec<AccountSummary>> {
@@ -285,4 +335,143 @@ pub async fn test_push_relay(state: State<'_, AppState>) -> AppResult<()> {
         date_ts: Utc::now().timestamp(),
     };
     dispatch_push_notification(&config, &payload, Some(&state.db.get_proxy_config()?)).await
+}
+
+#[tauri::command]
+pub fn list_vault_entries(
+    state: State<'_, AppState>,
+    account_id: Option<String>,
+    search: Option<String>,
+) -> AppResult<Vec<AccountVaultEntry>> {
+    state
+        .db
+        .list_vault_entries(account_id.as_deref(), search.as_deref())
+}
+
+#[tauri::command]
+pub fn create_vault_entry(
+    state: State<'_, AppState>,
+    input: CreateVaultEntryInput,
+) -> AppResult<AccountVaultEntry> {
+    state.db.create_vault_entry(input)
+}
+
+#[tauri::command]
+pub fn update_vault_entry(
+    state: State<'_, AppState>,
+    input: UpdateVaultEntryInput,
+) -> AppResult<AccountVaultEntry> {
+    state.db.update_vault_entry(input)
+}
+
+#[tauri::command]
+pub fn delete_vault_entry(state: State<'_, AppState>, entry_id: String) -> AppResult<()> {
+    state.db.delete_vault_entry(&entry_id)
+}
+
+#[tauri::command]
+pub fn list_attachments(
+    state: State<'_, AppState>,
+    filter: AttachmentFilter,
+) -> AppResult<Vec<AttachmentSummary>> {
+    state.db.list_attachments(&filter)
+}
+
+#[tauri::command]
+pub fn get_attachment_cache_stats(
+    state: State<'_, AppState>,
+    account_id: Option<String>,
+) -> AppResult<AttachmentCacheStats> {
+    state.db.get_attachment_cache_stats(account_id.as_deref())
+}
+
+#[tauri::command]
+pub async fn download_attachment(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    attachment_id: String,
+) -> AppResult<AttachmentSummary> {
+    let dest_dir = attachments_root_dir(&app)?;
+    service::download_attachment(&state, &attachment_id, &dest_dir).await
+}
+
+#[tauri::command]
+pub fn delete_local_attachment_file(
+    state: State<'_, AppState>,
+    attachment_id: String,
+) -> AppResult<u64> {
+    service::delete_local_attachment_file(&state.db, &attachment_id)
+}
+
+#[tauri::command]
+pub fn clear_local_attachment_cache(
+    state: State<'_, AppState>,
+    account_id: Option<String>,
+) -> AppResult<u64> {
+    service::clear_local_attachment_cache(&state.db, account_id.as_deref())
+}
+
+#[tauri::command]
+pub fn open_local_attachment(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    attachment_id: String,
+) -> AppResult<()> {
+    let path_str = resolve_verified_local_attachment(&app, &state, &attachment_id)?;
+    app.opener()
+        .open_path(&path_str, None::<&str>)
+        .map_err(|_| AppError::Internal("无法打开本地附件".into()))
+}
+
+#[tauri::command]
+pub fn reveal_local_attachment(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    attachment_id: String,
+) -> AppResult<()> {
+    let path_str = resolve_verified_local_attachment(&app, &state, &attachment_id)?;
+    app.opener()
+        .reveal_item_in_dir(&path_str)
+        .map_err(|_| AppError::Internal("无法在文件管理器中显示附件".into()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn verifies_attachment_path_confined_to_root() -> AppResult<()> {
+        let root = tempfile::tempdir()?;
+        let outside = tempfile::tempdir()?;
+        let acc_dir = root.path().join("acc-1");
+        std::fs::create_dir_all(&acc_dir)?;
+
+        let valid_file = acc_dir.join("abcd_report.pdf");
+        std::fs::write(&valid_file, b"hello")?;
+        let outside_file = outside.path().join("secret.txt");
+        std::fs::write(&outside_file, b"nope")?;
+
+        let verified = verify_attachment_path_within_root(
+            root.path(),
+            valid_file.to_str().unwrap(),
+        )?;
+        assert!(Path::new(&verified).is_file());
+
+        // Reject outside file, directory itself, and missing file
+        assert!(
+            verify_attachment_path_within_root(root.path(), outside_file.to_str().unwrap())
+                .is_err()
+        );
+        assert!(
+            verify_attachment_path_within_root(root.path(), acc_dir.to_str().unwrap()).is_err()
+        );
+        assert!(
+            verify_attachment_path_within_root(root.path(), root.path().to_str().unwrap()).is_err()
+        );
+        let missing = acc_dir.join("missing.pdf");
+        assert!(
+            verify_attachment_path_within_root(root.path(), missing.to_str().unwrap()).is_err()
+        );
+        Ok(())
+    }
 }

@@ -8,6 +8,7 @@ import {
   Inbox,
   KeyRound,
   Link2,
+  Loader2,
   Package,
   Plus,
   Receipt,
@@ -48,10 +49,13 @@ interface MessageListProps {
   searchQuery: string;
   syncStatusMap: Record<string, SyncStatusEvent>;
   isLoading: boolean;
+  isLoadingMore: boolean;
+  hasMore: boolean;
   isSyncing: boolean;
   onSearchChange: (value: string) => void;
   onSelectCategory: (category: MailCategory | null) => void;
   onSelectMessage: (message: MessageSummary) => void;
+  onLoadMore: () => void;
   onToggleStar: (messageId: string, nextStarred: boolean) => void;
   onMarkAllRead: () => void;
   onCopyOtp: (code: string) => Promise<void>;
@@ -92,10 +96,13 @@ export const MessageList = forwardRef<HTMLInputElement, MessageListProps>(
       searchQuery,
       syncStatusMap,
       isLoading,
+      isLoadingMore,
+      hasMore,
       isSyncing,
       onSearchChange,
       onSelectCategory,
       onSelectMessage,
+      onLoadMore,
       onToggleStar,
       onMarkAllRead,
       onCopyOtp,
@@ -203,6 +210,14 @@ export const MessageList = forwardRef<HTMLInputElement, MessageListProps>(
         }, 1800);
       } catch {
         // Error toast handled in parent
+      }
+    };
+
+    const handleListScroll = (e: React.UIEvent<HTMLDivElement>) => {
+      if (!hasMore || isLoading || isLoadingMore) return;
+      const el = e.currentTarget;
+      if (el.scrollHeight - el.scrollTop - el.clientHeight < 120) {
+        onLoadMore();
       }
     };
 
@@ -359,7 +374,10 @@ export const MessageList = forwardRef<HTMLInputElement, MessageListProps>(
         )}
 
         {/* Scrollable Message List */}
-        <div className="min-h-0 flex-1 overflow-y-auto">
+        <div
+          onScroll={handleListScroll}
+          className="min-h-0 flex-1 overflow-y-auto"
+        >
           {accounts.length === 0 ? (
             /* Zero Accounts Onboarding Empty State */
             <div className="flex h-full flex-col items-center justify-center px-6 py-8 text-center">
@@ -699,6 +717,27 @@ export const MessageList = forwardRef<HTMLInputElement, MessageListProps>(
                   </div>
                 );
               })}
+
+              {/* Pagination Footer */}
+              <div className="flex items-center justify-center px-4 py-3">
+                {hasMore ? (
+                  <button
+                    type="button"
+                    onClick={onLoadMore}
+                    disabled={isLoadingMore}
+                    className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-zinc-200/90 bg-zinc-50/80 px-4 text-xs font-medium text-zinc-700 transition-colors hover:bg-zinc-100 disabled:opacity-55 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
+                  >
+                    {isLoadingMore && (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    )}
+                    <span>{isLoadingMore ? "正在加载更多..." : "加载更多"}</span>
+                  </button>
+                ) : (
+                  <span className="text-[11px] text-zinc-400 dark:text-zinc-500">
+                    已显示全部 {messages.length} 封邮件
+                  </span>
+                )}
+              </div>
             </div>
           )}
         </div>

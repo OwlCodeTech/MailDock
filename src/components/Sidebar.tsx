@@ -1,16 +1,19 @@
 import { useEffect, useState } from "react";
 import {
   AlertCircle,
+  BookLock,
   ChevronDown,
   ChevronRight,
   FileEdit,
   Inbox,
+  KeyRound,
   Loader2,
   Mail,
   Monitor,
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
+  Paperclip,
   Pencil,
   Plus,
   RefreshCw,
@@ -36,6 +39,7 @@ import type {
   SyncStatusEvent,
   ThemeMode,
   ViewScope,
+  WorkspaceMode,
 } from "../types";
 
 interface SidebarProps {
@@ -43,6 +47,7 @@ interface SidebarProps {
   collapsed: boolean;
   accounts: AccountSummary[];
   settings: AppSettingsView;
+  workspaceMode: WorkspaceMode;
   viewScope: ViewScope;
   quickView: QuickViewMode;
   activeFolder: FolderKind;
@@ -54,6 +59,8 @@ interface SidebarProps {
   onSelectScope: (scope: ViewScope) => void;
   onSelectQuickView: (view: QuickViewMode) => void;
   onSelectFolder: (folder: FolderKind) => void;
+  onOpenVault: (accountId?: string | null) => void;
+  onOpenFiles: (accountId?: string | null) => void;
   onRefreshAll: () => void;
   onSyncProviderGroup: (providers: ProviderKind[]) => void;
   onSyncAccount: (accountId: string) => void;
@@ -128,6 +135,7 @@ export function Sidebar({
   collapsed,
   accounts,
   settings,
+  workspaceMode,
   viewScope,
   quickView,
   activeFolder,
@@ -139,6 +147,8 @@ export function Sidebar({
   onSelectScope,
   onSelectQuickView,
   onSelectFolder,
+  onOpenVault,
+  onOpenFiles,
   onRefreshAll,
   onSyncProviderGroup,
   onSyncAccount,
@@ -220,9 +230,18 @@ export function Sidebar({
     }
   };
 
-  const isInboxActive = quickView === "folder" && activeFolder === "inbox";
-  const isUnreadActive = quickView === "unread";
-  const isStarredActive = quickView === "starred";
+  const isInboxActive =
+    workspaceMode === "mail" &&
+    quickView === "folder" &&
+    activeFolder === "inbox";
+  const isUnreadActive = workspaceMode === "mail" && quickView === "unread";
+  const isStarredActive = workspaceMode === "mail" && quickView === "starred";
+  const isVaultActive = workspaceMode === "vault";
+  const isFilesActive = workspaceMode === "files";
+  const totalVaultEntries = accounts.reduce(
+    (sum, acc) => sum + acc.vaultEntryCount,
+    0
+  );
 
   if (collapsed) {
     return (
@@ -347,6 +366,47 @@ export function Sidebar({
                   : folderCounts.starred}
               </span>
             )}
+          </button>
+
+          <div className="my-0.5 h-px w-6 bg-zinc-200/80 dark:bg-zinc-800/80" />
+
+          {/* Vault */}
+          <button
+            type="button"
+            onClick={() => onOpenVault()}
+            title={
+              totalVaultEntries > 0
+                ? `账密 / 记事本（${totalVaultEntries} 条加密记录）`
+                : "账密 / 记事本"
+            }
+            aria-label="账密 / 记事本"
+            className={`relative inline-flex h-9 w-9 items-center justify-center rounded-lg transition-colors ${
+              isVaultActive
+                ? "bg-zinc-200/90 text-zinc-950 dark:bg-zinc-800 dark:text-zinc-50"
+                : "text-zinc-500 hover:bg-zinc-200/50 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-900 dark:hover:text-zinc-100"
+            }`}
+          >
+            <BookLock className="h-4 w-4" />
+            {totalVaultEntries > 0 && (
+              <span className="absolute top-0.5 right-0.5 inline-flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-zinc-700 px-1 font-mono text-[8.5px] leading-none font-semibold tabular-nums text-white dark:bg-zinc-200 dark:text-zinc-950">
+                {totalVaultEntries > 99 ? "99" : totalVaultEntries}
+              </span>
+            )}
+          </button>
+
+          {/* Files / Attachments Hub */}
+          <button
+            type="button"
+            onClick={() => onOpenFiles()}
+            title="文件 / 附件"
+            aria-label="文件 / 附件"
+            className={`relative inline-flex h-9 w-9 items-center justify-center rounded-lg transition-colors ${
+              isFilesActive
+                ? "bg-zinc-200/90 text-zinc-950 dark:bg-zinc-800 dark:text-zinc-50"
+                : "text-zinc-500 hover:bg-zinc-200/50 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-900 dark:hover:text-zinc-100"
+            }`}
+          >
+            <Paperclip className="h-4 w-4" />
           </button>
         </div>
 
@@ -678,7 +738,9 @@ export function Sidebar({
             <div className="mt-0.5 space-y-0.5 pl-2">
               {MORE_FOLDER_ITEMS.map(({ id, label, Icon }) => {
                 const isActive =
-                  quickView === "folder" && activeFolder === id;
+                  workspaceMode === "mail" &&
+                  quickView === "folder" &&
+                  activeFolder === id;
                 const badge = getMoreFolderBadge(id);
                 const isSyncingThis = syncingFolder === id;
                 const isJunkUnread = id === "junk" && badge > 0;
@@ -729,6 +791,50 @@ export function Sidebar({
               })}
             </div>
           )}
+        </div>
+
+        {/* Dedicated Local Hubs: Vault & Files/Attachments */}
+        <div className="mt-2 space-y-0.5 border-t border-zinc-200/60 pt-2 dark:border-zinc-800/60">
+          <button
+            type="button"
+            onClick={() => onOpenVault()}
+            className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[13px] font-medium transition-colors ${
+              isVaultActive
+                ? "bg-zinc-200/85 text-zinc-950 dark:bg-zinc-800/90 dark:text-zinc-50"
+                : "text-zinc-600 hover:bg-zinc-200/45 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-900 dark:hover:text-zinc-100"
+            }`}
+          >
+            <span className="flex min-w-0 items-center gap-2.5">
+              <BookLock className="h-4 w-4 shrink-0" />
+              <span className="truncate">账密 / 记事本</span>
+            </span>
+            {totalVaultEntries > 0 && (
+              <span
+                className={`ml-2 inline-flex min-w-5 items-center justify-center rounded-full px-1.5 py-0.5 font-mono text-[10.5px] leading-none font-medium tabular-nums ${
+                  isVaultActive
+                    ? "bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-950"
+                    : "bg-zinc-200/90 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300"
+                }`}
+              >
+                {formatBadgeCount(totalVaultEntries)}
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onOpenFiles()}
+            className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[13px] font-medium transition-colors ${
+              isFilesActive
+                ? "bg-zinc-200/85 text-zinc-950 dark:bg-zinc-800/90 dark:text-zinc-50"
+                : "text-zinc-600 hover:bg-zinc-200/45 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-900 dark:hover:text-zinc-100"
+            }`}
+          >
+            <span className="flex min-w-0 items-center gap-2.5">
+              <Paperclip className="h-4 w-4 shrink-0" />
+              <span className="truncate">文件 / 附件</span>
+            </span>
+          </button>
         </div>
       </div>
 
@@ -1011,6 +1117,17 @@ export function Sidebar({
                                   type="button"
                                   onClick={(e) => {
                                     e.stopPropagation();
+                                    onOpenVault(account.id);
+                                  }}
+                                  title="打开此邮箱的账密 / 记事本"
+                                  className="inline-flex h-5.5 w-5.5 items-center justify-center rounded-md text-zinc-500 transition-colors hover:bg-zinc-300/60 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-700/70 dark:hover:text-zinc-100"
+                                >
+                                  <BookLock className="h-3 w-3" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
                                     onSyncAccount(account.id);
                                   }}
                                   disabled={isSyncing || !account.enabled}
@@ -1032,7 +1149,21 @@ export function Sidebar({
                                 </button>
                               </div>
 
-                              {/* Unread badge (hidden while hovering) */}
+                              {/* Per-account Vault badge & Unread badge (hidden while hovering) */}
+                              {account.vaultEntryCount > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onOpenVault(account.id);
+                                  }}
+                                  title={`查看此邮箱的 ${account.vaultEntryCount} 条加密账密 / 记事`}
+                                  className="inline-flex items-center gap-0.5 rounded-full bg-blue-500/10 px-1.5 py-0.5 font-mono text-[9.5px] leading-none font-medium tabular-nums text-blue-700 transition-colors hover:bg-blue-500/20 group-hover:hidden dark:bg-blue-500/15 dark:text-blue-300"
+                                >
+                                  <KeyRound className="h-2.5 w-2.5" />
+                                  <span>{formatBadgeCount(account.vaultEntryCount)}</span>
+                                </button>
+                              )}
                               {account.unreadCount > 0 && (
                                 <span className="inline-flex min-w-4.5 items-center justify-center rounded-full bg-zinc-200 px-1.5 py-0.5 font-mono text-[10.5px] leading-none font-medium tabular-nums text-zinc-700 group-hover:hidden dark:bg-zinc-800 dark:text-zinc-200">
                                   {formatBadgeCount(account.unreadCount)}

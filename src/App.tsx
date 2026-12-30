@@ -1,13 +1,21 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AccountModal } from "./components/AccountModal";
+import { FilesPanel } from "./components/FilesPanel";
 import { MessageList } from "./components/MessageList";
 import { MessageReader } from "./components/MessageReader";
 import { SettingsModal } from "./components/SettingsModal";
 import { Sidebar } from "./components/Sidebar";
 import { ToastContainer } from "./components/Toast";
-import { DEFAULT_FOLDER_COUNTS, FOLDER_LABELS } from "./lib/format";
+import { VaultPanel } from "./components/VaultPanel";
+import {
+  DEFAULT_FOLDER_COUNTS,
+  FOLDER_LABELS,
+  formatByteSize,
+} from "./lib/format";
 import {
   copyToClipboard,
+  deleteLocalAttachmentFile,
+  downloadAttachment,
   formatError,
   getFolderCounts,
   getMessageDetail,
@@ -22,6 +30,8 @@ import {
   onNewOtp,
   onSyncStatus,
   openExternalUrl,
+  openLocalAttachment,
+  revealLocalAttachment,
   syncAccountNow,
   syncAllNow,
   syncFolderNow,
@@ -32,10 +42,12 @@ import {
   DEFAULT_SETTINGS,
   type AccountSummary,
   type AppSettingsView,
+  type AttachmentSummary,
   type FolderCounts,
   type FolderKind,
   type MailCategory,
   type MessageDetail,
+  type MessageFilter,
   type MessageSummary,
   type ProviderKind,
   type QuickViewMode,
@@ -44,9 +56,11 @@ import {
   type ThemeMode,
   type ToastItem,
   type ViewScope,
+  type WorkspaceMode,
 } from "./types";
 
 const THEME_CYCLE: ThemeMode[] = ["system", "light", "dark"];
+const MESSAGE_PAGE_SIZE = 50;
 
 const SIDEBAR_WIDTH_KEY = "maildock:sidebar-width";
 const SIDEBAR_COLLAPSED_KEY = "maildock:sidebar-collapsed";
@@ -108,6 +122,13 @@ function getScopeQueryParams(scope: ViewScope): {
 export default function App() {
   const [accounts, setAccounts] = useState<AccountSummary[]>([]);
   const [settings, setSettings] = useState<AppSettingsView>(DEFAULT_SETTINGS);
+  const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>("mail");
+  const [vaultAccountFilter, setVaultAccountFilter] = useState<string | null>(
+    null
+  );
+  const [filesAccountFilter, setFilesAccountFilter] = useState<string | null>(
+    null
+  );
   const [viewScope, setViewScope] = useState<ViewScope>({ kind: "all" });
   const [quickView, setQuickView] = useState<QuickViewMode>("folder");
   const [activeFolder, setActiveFolder] = useState<FolderKind>("inbox");
@@ -168,6 +189,8 @@ export default function App() {
 
   const [messages, setMessages] = useState<MessageSummary[]>([]);
   const [messagesLoading, setMessagesLoading] = useState(false);
+  const [hasMoreMessages, setHasMoreMessages] = useState(false);
+  const [loadingMoreMessages, setLoadingMoreMessages] = useState(false);
 
   const [searchQuery, setSearchQuery] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
@@ -358,56 +381,69 @@ export default function App() {
     }
   }, [viewScope]);
 
+  const buildMessageFilter = useCallback(
+    (offset: number, limit: number): MessageFilter => {
+      const { accountId, providers } = getScopeQueryParams(viewScope);
+      const trimmedSearch = debouncedSearch.trim()
+        ? debouncedSearch.trim()
+        : null;
+      if (quickView === "unread") {
+        return {
+          accountId,
+          providers,
+          folder: null,
+          unreadOnly: true,
+          starredOnly: null,
+          category: activeCategory,
+          search: trimmedSearch,
+          otpOnly: null,
+          limit,
+          offset,
+        };
+      }
+      if (quickView === "starred") {
+        return {
+          accountId,
+          providers,
+          folder: null,
+          unreadOnly: null,
+          starredOnly: true,
+          category: activeCategory,
+          search: trimmedSearch,
+          otpOnly: null,
+          limit,
+          offset,
+        };
+      }
+      return {
+        accountId,
+        providers,
+        folder: activeFolder,
+        unreadOnly: null,
+        starredOnly: null,
+        category: activeCategory,
+        search: trimmedSearch,
+        otpOnly: null,
+        limit,
+        offset,
+      };
+    },
+    [viewScope, quickView, activeFolder, activeCategory, debouncedSearch]
+  );
+
   // Fetch messages for current scope, quick view / folder & filters
   const refreshMessages = useCallback(async () => {
     if (!isTauriRuntime()) return;
     const reqId = ++messagesReqIdRef.current;
     setMessagesLoading(true);
-    const { accountId, providers } = getScopeQueryParams(viewScope);
-    const trimmedSearch = debouncedSearch.trim() ? debouncedSearch.trim() : null;
+    setLoadingMoreMessages(false);
     try {
       const result = await listMessages(
-        quickView === "unread"
-          ? {
-              accountId,
-              providers,
-              folder: null,
-              unreadOnly: true,
-              starredOnly: null,
-              category: activeCategory,
-              search: trimmedSearch,
-              otpOnly: null,
-              limit: 200,
-              offset: 0,
-            }
-          : quickView === "starred"
-            ? {
-                accountId,
-                providers,
-                folder: null,
-                unreadOnly: null,
-                starredOnly: true,
-                category: activeCategory,
-                search: trimmedSearch,
-                otpOnly: null,
-                limit: 200,
-                offset: 0,
-              }
-            : {
-                accountId,
-                providers,
-                folder: activeFolder,
-                unreadOnly: null,
-                starredOnly: null,
-                category: activeCategory,
-                search: trimmedSearch,
-                otpOnly: null,
-                limit: 200,
-                offset: 0,
-              }
+        buildMessageFilter(0, MESSAGE_PAGE_SIZE)
       );
       if (reqId === messagesReqIdRef.current) {
         setMessages(result);
+        setHasMoreMessages(result.length >= MESSAGE_PAGE_SIZE);
       }
     } catch (err) {
       if (reqId === messagesReqIdRef.current) {
@@ -422,12 +458,51 @@ export default function App() {
         setMessagesLoading(false);
       }
     }
+  }, [buildMessageFilter, pushToast]);
+
+  // Paginated load more for current message filter
+  const loadMoreMessages = useCallback(async () => {
+    if (
+      !isTauriRuntime() ||
+      messagesLoading ||
+      loadingMoreMessages ||
+      !hasMoreMessages
+    ) {
+      return;
+    }
+    const reqId = messagesReqIdRef.current;
+    setLoadingMoreMessages(true);
+    try {
+      const result = await listMessages(
+        buildMessageFilter(messages.length, MESSAGE_PAGE_SIZE)
+      );
+      if (reqId === messagesReqIdRef.current) {
+        setMessages((prev) => {
+          const seen = new Set(prev.map((m) => m.id));
+          const appended = result.filter((m) => !seen.has(m.id));
+          return [...prev, ...appended];
+        });
+        setHasMoreMessages(result.length >= MESSAGE_PAGE_SIZE);
+      }
+    } catch (err) {
+      if (reqId === messagesReqIdRef.current) {
+        pushToast({
+          kind: "error",
+          title: "加载更多邮件失败",
+          description: formatError(err),
+        });
+      }
+    } finally {
+      if (reqId === messagesReqIdRef.current) {
+        setLoadingMoreMessages(false);
+      }
+    }
   }, [
-    viewScope,
-    quickView,
-    activeFolder,
-    activeCategory,
-    debouncedSearch,
+    messagesLoading,
+    loadingMoreMessages,
+    hasMoreMessages,
+    buildMessageFilter,
+    messages.length,
     pushToast,
   ]);
 
@@ -815,6 +890,7 @@ export default function App() {
   );
 
   const handleSelectQuickView = useCallback((nextView: QuickViewMode) => {
+    setWorkspaceMode("mail");
     setQuickView(nextView);
     if (nextView === "folder") {
       setActiveFolder("inbox");
@@ -823,6 +899,7 @@ export default function App() {
 
   const handleSelectFolder = useCallback(
     (nextFolder: FolderKind) => {
+      setWorkspaceMode("mail");
       setQuickView("folder");
       setActiveFolder(nextFolder);
       if (nextFolder === "inbox" || accounts.length === 0 || !isTauriRuntime()) {
@@ -1131,6 +1208,7 @@ export default function App() {
 
   const handleOpenMessageFromToast = useCallback(
     (messageId: string) => {
+      setWorkspaceMode("mail");
       setSelectedMessageId(messageId);
       void loadMessageDetailById(messageId, false);
       void markMessageRead(messageId, true)
@@ -1144,6 +1222,199 @@ export default function App() {
         .catch(() => {});
     },
     [loadMessageDetailById, refreshAccounts, refreshFolderCounts, refreshMessages]
+  );
+
+  const handleCopyLabeledText = useCallback(
+    async (label: string, value: string) => {
+      try {
+        await copyToClipboard(value);
+        pushToast({
+          kind: "success",
+          title: `已复制${label}`,
+        });
+      } catch (err) {
+        pushToast({
+          kind: "error",
+          title: `复制${label}失败`,
+          description: formatError(err),
+        });
+        throw err;
+      }
+    },
+    [pushToast]
+  );
+
+  const handleOpenVault = useCallback(
+    (accountId?: string | null) => {
+      if (accountId !== undefined) {
+        setVaultAccountFilter(accountId);
+      } else if (workspaceMode !== "vault") {
+        setVaultAccountFilter(
+          viewScope.kind === "account" ? viewScope.accountId : null
+        );
+      }
+      setWorkspaceMode("vault");
+    },
+    [workspaceMode, viewScope]
+  );
+
+  const handleOpenFiles = useCallback(
+    (accountId?: string | null) => {
+      if (accountId !== undefined) {
+        setFilesAccountFilter(accountId);
+      } else if (workspaceMode !== "files") {
+        setFilesAccountFilter(
+          viewScope.kind === "account" ? viewScope.accountId : null
+        );
+      }
+      setWorkspaceMode("files");
+    },
+    [workspaceMode, viewScope]
+  );
+
+  const handleDownloadAttachmentInReader = useCallback(
+    async (attachmentId: string) => {
+      if (!isTauriRuntime()) return;
+      try {
+        const updated = await downloadAttachment(attachmentId);
+        setMessageDetail((prev) =>
+          prev
+            ? {
+                ...prev,
+                attachments: prev.attachments.map((item) =>
+                  item.id === updated.id ? updated : item
+                ),
+              }
+            : prev
+        );
+        pushToast({
+          kind: "success",
+          title: "附件下载完成",
+          description: `${updated.filename} (${formatByteSize(updated.sizeBytes)})`,
+        });
+      } catch (err) {
+        pushToast({
+          kind: "error",
+          title: "下载附件失败",
+          description: formatError(err),
+        });
+      }
+    },
+    [pushToast]
+  );
+
+  const handleOpenLocalAttachmentInReader = useCallback(
+    async (attachmentId: string) => {
+      if (!isTauriRuntime()) return;
+      try {
+        await openLocalAttachment(attachmentId);
+      } catch (err) {
+        pushToast({
+          kind: "error",
+          title: "打开本地附件失败",
+          description: formatError(err),
+        });
+      }
+    },
+    [pushToast]
+  );
+
+  const handleRevealLocalAttachmentInReader = useCallback(
+    async (attachmentId: string) => {
+      if (!isTauriRuntime()) return;
+      try {
+        await revealLocalAttachment(attachmentId);
+      } catch (err) {
+        pushToast({
+          kind: "error",
+          title: "无法在文件夹中显示附件",
+          description: formatError(err),
+        });
+      }
+    },
+    [pushToast]
+  );
+
+  const handleDeleteLocalAttachmentInReader = useCallback(
+    async (attachmentId: string) => {
+      if (!isTauriRuntime()) return;
+      try {
+        const freed = await deleteLocalAttachmentFile(attachmentId);
+        setMessageDetail((prev) =>
+          prev
+            ? {
+                ...prev,
+                attachments: prev.attachments.map((item) =>
+                  item.id === attachmentId
+                    ? { ...item, localPath: null, downloadedAt: null }
+                    : item
+                ),
+              }
+            : prev
+        );
+        pushToast({
+          kind: "info",
+          title: "已删除本地附件文件",
+          description:
+            freed > 0
+              ? `已释放 ${formatByteSize(freed)}（邮件索引保留）`
+              : "本地缓存记录已清理",
+        });
+      } catch (err) {
+        pushToast({
+          kind: "error",
+          title: "删除本地附件失败",
+          description: formatError(err),
+        });
+      }
+    },
+    [pushToast]
+  );
+
+  const handleAttachmentMutatedFromHub = useCallback(
+    (
+      event:
+        | { kind: "updated"; attachment: AttachmentSummary }
+        | { kind: "deleted"; attachmentId: string }
+        | { kind: "cleared"; accountId: string | null }
+    ) => {
+      setMessageDetail((prev) => {
+        if (!prev) return prev;
+        if (event.kind === "updated") {
+          return {
+            ...prev,
+            attachments: prev.attachments.map((item) =>
+              item.id === event.attachment.id ? event.attachment : item
+            ),
+          };
+        }
+        if (event.kind === "deleted") {
+          return {
+            ...prev,
+            attachments: prev.attachments.map((item) =>
+              item.id === event.attachmentId
+                ? { ...item, localPath: null, downloadedAt: null }
+                : item
+            ),
+          };
+        }
+        if (
+          event.accountId === null ||
+          prev.summary.accountId === event.accountId
+        ) {
+          return {
+            ...prev,
+            attachments: prev.attachments.map((item) => ({
+              ...item,
+              localPath: null,
+              downloadedAt: null,
+            })),
+          };
+        }
+        return prev;
+      });
+    },
+    []
   );
 
   // Refs for live event subscriptions so listeners never go stale
@@ -1224,9 +1495,11 @@ export default function App() {
       }
 
       if (mod && e.key.toLowerCase() === "k") {
-        e.preventDefault();
-        searchInputRef.current?.focus();
-        searchInputRef.current?.select();
+        if (workspaceMode === "mail") {
+          e.preventDefault();
+          searchInputRef.current?.focus();
+          searchInputRef.current?.select();
+        }
         return;
       }
 
@@ -1250,6 +1523,7 @@ export default function App() {
         !mod &&
         !e.altKey &&
         e.key.toLowerCase() === "s" &&
+        workspaceMode === "mail" &&
         !accountModalOpen &&
         !settingsModalOpen &&
         selectedMessageId
@@ -1279,6 +1553,7 @@ export default function App() {
       // Arrow key navigation through message list
       if (
         (e.key === "ArrowDown" || e.key === "ArrowUp") &&
+        workspaceMode === "mail" &&
         !accountModalOpen &&
         !settingsModalOpen &&
         messages.length > 0
@@ -1313,6 +1588,7 @@ export default function App() {
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [
+    workspaceMode,
     accountModalOpen,
     settingsModalOpen,
     messages,
@@ -1382,6 +1658,7 @@ export default function App() {
         collapsed={sidebarCollapsed}
         accounts={accounts}
         settings={settings}
+        workspaceMode={workspaceMode}
         viewScope={viewScope}
         quickView={quickView}
         activeFolder={activeFolder}
@@ -1390,9 +1667,14 @@ export default function App() {
         isSyncingAll={isSyncingAll}
         syncingFolder={syncingFolder}
         onToggleCollapse={() => setSidebarCollapsed((prev) => !prev)}
-        onSelectScope={(scope) => setViewScope(scope)}
+        onSelectScope={(scope) => {
+          setWorkspaceMode("mail");
+          setViewScope(scope);
+        }}
         onSelectQuickView={handleSelectQuickView}
         onSelectFolder={handleSelectFolder}
+        onOpenVault={handleOpenVault}
+        onOpenFiles={handleOpenFiles}
         onRefreshAll={() => void handleRefreshAll()}
         onSyncProviderGroup={(providers) =>
           void handleSyncProviderGroup(providers)
@@ -1404,7 +1686,7 @@ export default function App() {
         onCycleTheme={() => void handleCycleTheme()}
       />
 
-      {/* Resize Handle: Sidebar <-> MessageList (hidden when sidebar is collapsed) */}
+      {/* Resize Handle: Sidebar <-> Workspace (hidden when sidebar is collapsed) */}
       {!sidebarCollapsed && (
         <div
           role="separator"
@@ -1425,95 +1707,128 @@ export default function App() {
         </div>
       )}
 
-      {/* Middle Pane: Unified / Filtered Timeline */}
-      <MessageList
-        ref={searchInputRef}
-        width={listWidth}
-        accounts={accounts}
-        messages={messages}
-        viewScope={viewScope}
-        quickView={quickView}
-        activeFolder={activeFolder}
-        activeCategory={activeCategory}
-        selectedMessageId={selectedMessageId}
-        searchQuery={searchQuery}
-        syncStatusMap={syncStatusMap}
-        isLoading={messagesLoading}
-        isSyncing={anySyncing}
-        onSearchChange={setSearchQuery}
-        onSelectCategory={setActiveCategory}
-        onSelectMessage={handleSelectMessage}
-        onToggleStar={(id, nextStarred) =>
-          void handleToggleStar(id, nextStarred)
-        }
-        onMarkAllRead={() => void handleMarkAllRead()}
-        onCopyOtp={handleCopyOtp}
-        onAddAccountWithPreset={handleOpenAddAccount}
-        onRefresh={() => {
-          if (quickView === "folder" && activeFolder !== "inbox") {
-            void handleSyncFolder(activeFolder);
-          } else if (viewScope.kind === "account") {
-            void handleSyncAccount(viewScope.accountId);
-          } else if (viewScope.kind === "provider") {
-            void handleSyncProviderGroup(viewScope.providers);
-          } else {
-            void handleRefreshAll();
-          }
-        }}
-        onRetryAccount={(accountId) => void handleSyncAccount(accountId)}
-        onEditAccount={handleOpenEditAccount}
-        onClearFilters={() => {
-          setSearchQuery("");
-          setDebouncedSearch("");
-          setActiveCategory(null);
-        }}
-      />
-
-      {/* Resize Handle: MessageList <-> MessageReader */}
-      <div
-        role="separator"
-        aria-orientation="vertical"
-        aria-label="调整邮件列表宽度"
-        onMouseDown={(e) => startResize("list", e)}
-        className="group relative z-20 w-0 shrink-0 cursor-col-resize"
-      >
-        <div className="absolute inset-y-0 -left-[3px] w-[7px]">
-          <div
-            className={`mx-auto h-full w-px transition-colors ${
-              draggingPane === "list"
-                ? "bg-blue-500/55"
-                : "bg-transparent group-hover:bg-blue-500/40"
-            }`}
+      {workspaceMode === "vault" ? (
+        <VaultPanel
+          accounts={accounts}
+          selectedAccountId={vaultAccountFilter}
+          onSelectAccountId={setVaultAccountFilter}
+          onAddAccount={() => handleOpenAddAccount()}
+          onVaultChanged={refreshAccounts}
+          onCopyText={handleCopyLabeledText}
+          onOpenExternalUrl={handleOpenExternalUrl}
+          onNotify={(toast) => pushToast(toast)}
+        />
+      ) : workspaceMode === "files" ? (
+        <FilesPanel
+          accounts={accounts}
+          selectedAccountId={filesAccountFilter}
+          onSelectAccountId={setFilesAccountFilter}
+          onOpenSourceMessage={handleOpenMessageFromToast}
+          onAttachmentMutated={handleAttachmentMutatedFromHub}
+          onNotify={(toast) => pushToast(toast)}
+        />
+      ) : (
+        <>
+          {/* Middle Pane: Unified / Filtered Timeline */}
+          <MessageList
+            ref={searchInputRef}
+            width={listWidth}
+            accounts={accounts}
+            messages={messages}
+            viewScope={viewScope}
+            quickView={quickView}
+            activeFolder={activeFolder}
+            activeCategory={activeCategory}
+            selectedMessageId={selectedMessageId}
+            searchQuery={searchQuery}
+            syncStatusMap={syncStatusMap}
+            isLoading={messagesLoading}
+            isLoadingMore={loadingMoreMessages}
+            hasMore={hasMoreMessages}
+            isSyncing={anySyncing}
+            onSearchChange={setSearchQuery}
+            onSelectCategory={setActiveCategory}
+            onSelectMessage={handleSelectMessage}
+            onLoadMore={() => void loadMoreMessages()}
+            onToggleStar={(id, nextStarred) =>
+              void handleToggleStar(id, nextStarred)
+            }
+            onMarkAllRead={() => void handleMarkAllRead()}
+            onCopyOtp={handleCopyOtp}
+            onAddAccountWithPreset={handleOpenAddAccount}
+            onRefresh={() => {
+              if (quickView === "folder" && activeFolder !== "inbox") {
+                void handleSyncFolder(activeFolder);
+              } else if (viewScope.kind === "account") {
+                void handleSyncAccount(viewScope.accountId);
+              } else if (viewScope.kind === "provider") {
+                void handleSyncProviderGroup(viewScope.providers);
+              } else {
+                void handleRefreshAll();
+              }
+            }}
+            onRetryAccount={(accountId) => void handleSyncAccount(accountId)}
+            onEditAccount={handleOpenEditAccount}
+            onClearFilters={() => {
+              setSearchQuery("");
+              setDebouncedSearch("");
+              setActiveCategory(null);
+            }}
           />
-        </div>
-      </div>
 
-      {/* Right Pane: Sandboxed Email Reader + OTP Hero + Magic Links + Dark Reader */}
-      <MessageReader
-        detail={messageDetail}
-        isLoading={detailLoading}
-        isLoadingImages={detailLoadingImages}
-        isDarkTheme={isDarkTheme}
-        useDarkReader={useDarkReader}
-        error={detailError}
-        onRetry={() => {
-          if (selectedMessageId) {
-            void loadMessageDetailById(selectedMessageId, false);
-          }
-        }}
-        onLoadRemoteImages={() => {
-          if (selectedMessageId) {
-            void loadMessageDetailById(selectedMessageId, true);
-          }
-        }}
-        onToggleDarkReader={handleToggleDarkReader}
-        onToggleRead={(id, nextIsRead) => void handleToggleRead(id, nextIsRead)}
-        onToggleStar={(id, nextStarred) =>
-          void handleToggleStar(id, nextStarred)
-        }
-        onCopyOtp={handleCopyOtp}
-        onOpenExternalUrl={handleOpenExternalUrl}
-      />
+          {/* Resize Handle: MessageList <-> MessageReader */}
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="调整邮件列表宽度"
+            onMouseDown={(e) => startResize("list", e)}
+            className="group relative z-20 w-0 shrink-0 cursor-col-resize"
+          >
+            <div className="absolute inset-y-0 -left-[3px] w-[7px]">
+              <div
+                className={`mx-auto h-full w-px transition-colors ${
+                  draggingPane === "list"
+                    ? "bg-blue-500/55"
+                    : "bg-transparent group-hover:bg-blue-500/40"
+                }`}
+              />
+            </div>
+          </div>
+
+          {/* Right Pane: Sandboxed Email Reader + OTP Hero + Magic Links + Attachments + Dark Reader */}
+          <MessageReader
+            detail={messageDetail}
+            isLoading={detailLoading}
+            isLoadingImages={detailLoadingImages}
+            isDarkTheme={isDarkTheme}
+            useDarkReader={useDarkReader}
+            error={detailError}
+            onRetry={() => {
+              if (selectedMessageId) {
+                void loadMessageDetailById(selectedMessageId, false);
+              }
+            }}
+            onLoadRemoteImages={() => {
+              if (selectedMessageId) {
+                void loadMessageDetailById(selectedMessageId, true);
+              }
+            }}
+            onToggleDarkReader={handleToggleDarkReader}
+            onToggleRead={(id, nextIsRead) =>
+              void handleToggleRead(id, nextIsRead)
+            }
+            onToggleStar={(id, nextStarred) =>
+              void handleToggleStar(id, nextStarred)
+            }
+            onCopyOtp={handleCopyOtp}
+            onOpenExternalUrl={handleOpenExternalUrl}
+            onDownloadAttachment={handleDownloadAttachmentInReader}
+            onOpenLocalAttachment={handleOpenLocalAttachmentInReader}
+            onRevealLocalAttachment={handleRevealLocalAttachmentInReader}
+            onDeleteLocalAttachment={handleDeleteLocalAttachmentInReader}
+          />
+        </>
+      )}
 
       {/* Add / Edit Account Modal */}
       <AccountModal

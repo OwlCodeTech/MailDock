@@ -164,6 +164,9 @@ export function TransferPanel({
 
   const allSelected =
     accounts.length > 0 && selectedIds.length === accounts.length;
+  const selectedVaultCount = accounts
+    .filter((a) => selectedIds.includes(a.id))
+    .reduce((sum, a) => sum + a.vaultEntryCount, 0);
 
   const toggleAccount = (id: string) => {
     setSelectedIds((prev) =>
@@ -365,6 +368,11 @@ export function TransferPanel({
                       <span className="truncate font-medium text-zinc-800 dark:text-zinc-200">
                         {acc.label}
                       </span>
+                      {acc.vaultEntryCount > 0 && (
+                        <span className="shrink-0 rounded bg-blue-500/10 px-1.5 py-0.25 text-[10px] font-medium text-blue-700 dark:bg-blue-500/20 dark:text-blue-300">
+                          {acc.vaultEntryCount} 条账密/记事
+                        </span>
+                      )}
                       <span className="ml-auto truncate font-mono text-[11px] text-zinc-400 dark:text-zinc-500">
                         {acc.email}
                       </span>
@@ -375,26 +383,32 @@ export function TransferPanel({
             )}
 
             {/* Additional options */}
-            <div className="mt-2.5 flex flex-wrap gap-x-5 gap-y-2 border-t border-zinc-200/70 pt-2.5 dark:border-zinc-800/70">
-              <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-zinc-700 dark:text-zinc-300">
-                <input
-                  type="checkbox"
-                  checked={includeProxy}
-                  onChange={(e) => setIncludeProxy(e.target.checked)}
-                  className="h-3.5 w-3.5 rounded accent-zinc-900 dark:accent-zinc-100"
-                />
-                <span>包含全局代理配置</span>
-              </label>
+            <div className="mt-2.5 space-y-2 border-t border-zinc-200/70 pt-2.5 dark:border-zinc-800/70">
+              <div className="flex flex-wrap gap-x-5 gap-y-2">
+                <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-zinc-700 dark:text-zinc-300">
+                  <input
+                    type="checkbox"
+                    checked={includeProxy}
+                    onChange={(e) => setIncludeProxy(e.target.checked)}
+                    className="h-3.5 w-3.5 rounded accent-zinc-900 dark:accent-zinc-100"
+                  />
+                  <span>包含全局代理配置</span>
+                </label>
 
-              <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-zinc-700 dark:text-zinc-300">
-                <input
-                  type="checkbox"
-                  checked={includePushPairing}
-                  onChange={(e) => setIncludePushPairing(e.target.checked)}
-                  className="h-3.5 w-3.5 rounded accent-zinc-900 dark:accent-zinc-100"
-                />
-                <span>包含协同推送与 E2EE 配对密钥</span>
-              </label>
+                <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-zinc-700 dark:text-zinc-300">
+                  <input
+                    type="checkbox"
+                    checked={includePushPairing}
+                    onChange={(e) => setIncludePushPairing(e.target.checked)}
+                    className="h-3.5 w-3.5 rounded accent-zinc-900 dark:accent-zinc-100"
+                  />
+                  <span>包含协同推送与 E2EE 配对密钥</span>
+                </label>
+              </div>
+              <p className="text-[11px] leading-relaxed text-zinc-500 dark:text-zinc-400">
+                已选邮箱关联的加密账密与记事本（共 {selectedVaultCount} 条 Vault
+                条目）将随邮箱配置一并加密打包进 .mdock 文件与二维码。
+              </p>
             </div>
           </div>
 
@@ -585,7 +599,7 @@ export function TransferPanel({
                   选择加密备份文件（.mdock / .json）
                 </div>
                 <div className="mt-0.5 text-[11px] text-zinc-500 dark:text-zinc-400">
-                  支持从其他 MailDock 桌面端或手机端导出的加密备份
+                  支持从其他 MailDock 桌面端或手机端导出的加密备份（含各邮箱关联的账密与记事本）
                 </div>
               </div>
               <input

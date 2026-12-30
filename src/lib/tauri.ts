@@ -2,8 +2,13 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   AccountSummary,
+  AccountVaultEntry,
   AppSettingsView,
+  AttachmentCacheStats,
+  AttachmentFilter,
+  AttachmentSummary,
   CreateAccountInput,
+  CreateVaultEntryInput,
   ExportConfigInput,
   ExportConfigOutput,
   FolderCounts,
@@ -21,6 +26,7 @@ import type {
   TestConnectionResult,
   UpdateAccountInput,
   UpdateSettingsInput,
+  UpdateVaultEntryInput,
 } from "../types";
 
 export function isTauriRuntime(): boolean {
@@ -216,6 +222,76 @@ export async function regeneratePushE2eeKey(): Promise<string> {
 
 export async function testPushRelay(): Promise<void> {
   return invoke<void>("test_push_relay");
+}
+
+export async function listVaultEntries(
+  accountId?: string | null,
+  search?: string | null
+): Promise<AccountVaultEntry[]> {
+  return invoke<AccountVaultEntry[]>("list_vault_entries", {
+    accountId: accountId ?? null,
+    search: search ?? null,
+  });
+}
+
+export async function createVaultEntry(
+  input: CreateVaultEntryInput
+): Promise<AccountVaultEntry> {
+  return invoke<AccountVaultEntry>("create_vault_entry", { input });
+}
+
+export async function updateVaultEntry(
+  input: UpdateVaultEntryInput
+): Promise<AccountVaultEntry> {
+  return invoke<AccountVaultEntry>("update_vault_entry", { input });
+}
+
+export async function deleteVaultEntry(entryId: string): Promise<void> {
+  return invoke<void>("delete_vault_entry", { entryId });
+}
+
+export async function listAttachments(
+  filter: AttachmentFilter
+): Promise<AttachmentSummary[]> {
+  return invoke<AttachmentSummary[]>("list_attachments", { filter });
+}
+
+export async function getAttachmentCacheStats(
+  accountId?: string | null
+): Promise<AttachmentCacheStats> {
+  return invoke<AttachmentCacheStats>("get_attachment_cache_stats", {
+    accountId: accountId ?? null,
+  });
+}
+
+export async function downloadAttachment(
+  attachmentId: string
+): Promise<AttachmentSummary> {
+  return invoke<AttachmentSummary>("download_attachment", { attachmentId });
+}
+
+export async function deleteLocalAttachmentFile(
+  attachmentId: string
+): Promise<number> {
+  return invoke<number>("delete_local_attachment_file", { attachmentId });
+}
+
+export async function clearLocalAttachmentCache(
+  accountId?: string | null
+): Promise<number> {
+  return invoke<number>("clear_local_attachment_cache", {
+    accountId: accountId ?? null,
+  });
+}
+
+export async function openLocalAttachment(attachmentId: string): Promise<void> {
+  return invoke<void>("open_local_attachment", { attachmentId });
+}
+
+export async function revealLocalAttachment(
+  attachmentId: string
+): Promise<void> {
+  return invoke<void>("reveal_local_attachment", { attachmentId });
 }
 
 export async function copyToClipboard(text: string): Promise<void> {

@@ -2,10 +2,16 @@ import { useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
   Check,
+  CheckCircle2,
   Code2,
   Copy,
+  Download,
   ExternalLink,
+  File,
+  FileArchive,
   FileText,
+  Film,
+  FolderOpen,
   Image as ImageIcon,
   KeyRound,
   Link2,
@@ -14,19 +20,24 @@ import {
   Mail,
   MailOpen,
   Moon,
+  Music,
+  Paperclip,
   RefreshCw,
   ShieldCheck,
   Star,
   Sun,
+  Trash2,
 } from "lucide-react";
 import {
+  ATTACHMENT_KIND_META,
   FOLDER_LABELS,
+  formatByteSize,
   formatFullDateTime,
   formatOtpDisplay,
   isOtpFresh,
   PROVIDER_META,
 } from "../lib/format";
-import type { MessageDetail } from "../types";
+import type { AttachmentFileKind, MessageDetail } from "../types";
 
 interface MessageReaderProps {
   detail: MessageDetail | null;
@@ -42,6 +53,27 @@ interface MessageReaderProps {
   onToggleStar: (messageId: string, nextStarred: boolean) => void;
   onCopyOtp: (code: string) => Promise<void>;
   onOpenExternalUrl: (url: string) => Promise<void>;
+  onDownloadAttachment: (attachmentId: string) => Promise<void>;
+  onOpenLocalAttachment: (attachmentId: string) => Promise<void>;
+  onRevealLocalAttachment: (attachmentId: string) => Promise<void>;
+  onDeleteLocalAttachment: (attachmentId: string) => Promise<void>;
+}
+
+function AttachmentKindIcon({ kind }: { kind: AttachmentFileKind }) {
+  switch (kind) {
+    case "image":
+      return <ImageIcon className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />;
+    case "document":
+      return <FileText className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />;
+    case "archive":
+      return <FileArchive className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />;
+    case "video":
+      return <Film className="h-3.5 w-3.5 text-violet-600 dark:text-violet-400" />;
+    case "audio":
+      return <Music className="h-3.5 w-3.5 text-pink-600 dark:text-pink-400" />;
+    default:
+      return <File className="h-3.5 w-3.5 text-zinc-500 dark:text-zinc-400" />;
+  }
 }
 
 export function MessageReader({
@@ -58,10 +90,17 @@ export function MessageReader({
   onToggleStar,
   onCopyOtp,
   onOpenExternalUrl,
+  onDownloadAttachment,
+  onOpenLocalAttachment,
+  onRevealLocalAttachment,
+  onDeleteLocalAttachment,
 }: MessageReaderProps) {
   const [viewMode, setViewMode] = useState<"html" | "text">("html");
   const [copiedOtp, setCopiedOtp] = useState(false);
   const [openingUrl, setOpeningUrl] = useState<string | null>(null);
+  const [busyAttachments, setBusyAttachments] = useState<
+    Record<string, "downloading" | "opening" | "revealing" | "deleting">
+  >({});
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const copyTimerRef = useRef<number | null>(null);
 
@@ -108,6 +147,23 @@ export function MessageReader({
       await onOpenExternalUrl(url);
     } finally {
       setOpeningUrl((current) => (current === url ? null : current));
+    }
+  };
+
+  const runAttachmentAction = async (
+    attachmentId: string,
+    kind: "downloading" | "opening" | "revealing" | "deleting",
+    action: () => Promise<void>
+  ) => {
+    setBusyAttachments((prev) => ({ ...prev, [attachmentId]: kind }));
+    try {
+      await action();
+    } finally {
+      setBusyAttachments((prev) => {
+        const next = { ...prev };
+        delete next[attachmentId];
+        return next;
+      });
     }
   };
 
@@ -470,6 +526,146 @@ export function MessageReader({
             </div>
           </div>
         </div>
+
+        {/* Attachments Card */}
+        {detail.attachments.length > 0 && (
+          <div className="mt-3.5 shrink-0 rounded-xl border border-zinc-200/85 bg-zinc-50/70 px-3.5 py-2.5 dark:border-zinc-800/85 dark:bg-zinc-900/55">
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-800 dark:text-zinc-200">
+                <Paperclip className="h-3.5 w-3.5 shrink-0 text-zinc-500 dark:text-zinc-400" />
+                <span>附件（{detail.attachments.length}）</span>
+              </div>
+              <span className="text-[10.5px] text-zinc-400 dark:text-zinc-500">
+                按需只读下载，不修改邮箱服务器
+              </span>
+            </div>
+
+            <div className="max-h-40 space-y-1.5 overflow-y-auto pr-0.5">
+              {detail.attachments.map((att) => {
+                const kindMeta = ATTACHMENT_KIND_META[att.fileKind];
+                const isDownloaded = Boolean(att.localPath);
+                const busy = busyAttachments[att.id];
+
+                return (
+                  <div
+                    key={att.id}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-zinc-200/75 bg-white/90 px-2.5 py-1.5 dark:border-zinc-800 dark:bg-zinc-950/65"
+                  >
+                    <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+                      <AttachmentKindIcon kind={att.fileKind} />
+                      <span
+                        title={att.filename}
+                        className="max-w-[260px] truncate text-xs font-medium text-zinc-800 dark:text-zinc-200"
+                      >
+                        {att.filename}
+                      </span>
+                      <span
+                        className={`inline-flex shrink-0 items-center rounded border px-1.5 py-0.25 text-[10px] font-medium ${kindMeta.badgeClass}`}
+                      >
+                        {kindMeta.label}
+                      </span>
+                      <span className="shrink-0 font-mono text-[10.5px] tabular-nums text-zinc-500 dark:text-zinc-400">
+                        {formatByteSize(att.sizeBytes)}
+                      </span>
+                      {isDownloaded && (
+                        <span className="inline-flex shrink-0 items-center gap-0.5 rounded border border-emerald-200/80 bg-emerald-50 px-1.5 py-0.25 text-[10px] font-medium text-emerald-700 dark:border-emerald-500/25 dark:bg-emerald-500/10 dark:text-emerald-300">
+                          <CheckCircle2 className="h-2.5 w-2.5" />
+                          <span>已下载</span>
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex shrink-0 items-center gap-1">
+                      {!isDownloaded ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void runAttachmentAction(
+                              att.id,
+                              "downloading",
+                              () => onDownloadAttachment(att.id)
+                            )
+                          }
+                          disabled={Boolean(busy)}
+                          className="inline-flex h-6.5 items-center gap-1 rounded-md bg-zinc-900 px-2 text-[11px] font-medium text-white shadow-2xs transition-colors hover:bg-zinc-800 disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200"
+                        >
+                          {busy === "downloading" ? (
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                          ) : (
+                            <Download className="h-3 w-3" />
+                          )}
+                          <span>
+                            {busy === "downloading" ? "下载中..." : "下载"}
+                          </span>
+                        </button>
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void runAttachmentAction(att.id, "opening", () =>
+                                onOpenLocalAttachment(att.id)
+                              )
+                            }
+                            disabled={Boolean(busy)}
+                            className="inline-flex h-6.5 items-center gap-1 rounded-md bg-blue-600 px-2 text-[11px] font-medium text-white shadow-2xs transition-colors hover:bg-blue-700 disabled:opacity-50 dark:bg-blue-500 dark:hover:bg-blue-400"
+                          >
+                            {busy === "opening" ? (
+                              <Loader2 className="h-3 w-3 animate-spin" />
+                            ) : (
+                              <ExternalLink className="h-3 w-3" />
+                            )}
+                            <span>打开</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void runAttachmentAction(
+                                att.id,
+                                "revealing",
+                                () => onRevealLocalAttachment(att.id)
+                              )
+                            }
+                            disabled={Boolean(busy)}
+                            title="在文件夹中显示"
+                            className="inline-flex h-6.5 items-center gap-1 rounded-md border border-zinc-200/90 bg-white px-2 text-[11px] font-medium text-zinc-700 transition-colors hover:bg-zinc-100 disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
+                          >
+                            {busy === "revealing" ? (
+                              <Loader2 className="h-3 w-3 animate-spin" />
+                            ) : (
+                              <FolderOpen className="h-3 w-3" />
+                            )}
+                            <span>在文件夹中显示</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void runAttachmentAction(
+                                att.id,
+                                "deleting",
+                                () => onDeleteLocalAttachment(att.id)
+                              )
+                            }
+                            disabled={Boolean(busy)}
+                            title="仅删除本地缓存文件"
+                            className="inline-flex h-6.5 items-center gap-1 rounded-md border border-zinc-200/90 bg-white px-2 text-[11px] font-medium text-zinc-600 transition-colors hover:border-red-200 hover:bg-red-50 hover:text-red-700 disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:border-red-500/30 dark:hover:bg-red-500/10 dark:hover:text-red-300"
+                          >
+                            {busy === "deleting" ? (
+                              <Loader2 className="h-3 w-3 animate-spin" />
+                            ) : (
+                              <Trash2 className="h-3 w-3" />
+                            )}
+                            <span>删本地</span>
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         {/* Magic Link Safe Confirmation Banner */}
         {detail.actionLinks.length > 0 && (

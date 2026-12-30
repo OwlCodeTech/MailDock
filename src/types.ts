@@ -75,6 +75,7 @@ export interface AccountSummary {
   messageCount: number;
   unreadCount: number;
   otpCount: number;
+  vaultEntryCount: number;
   createdAt: number;
   notifyEnabled: boolean;
 }
@@ -206,6 +207,85 @@ export interface MessageSummary {
   fetchedAt: number;
 }
 
+export type VaultEntryKind = "credential" | "note";
+
+export interface AccountVaultEntry {
+  id: string;
+  accountId: string;
+  accountLabel: string;
+  accountColor: string;
+  accountEmail: string;
+  entryKind: VaultEntryKind;
+  title: string;
+  username: string | null;
+  password: string | null;
+  url: string | null;
+  note: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface CreateVaultEntryInput {
+  accountId: string;
+  entryKind: VaultEntryKind;
+  title: string;
+  username?: string | null;
+  password?: string | null;
+  url?: string | null;
+  note?: string;
+}
+
+export interface UpdateVaultEntryInput {
+  id: string;
+  entryKind?: VaultEntryKind | null;
+  title?: string | null;
+  username?: string | null;
+  password?: string | null;
+  url?: string | null;
+  note?: string | null;
+}
+
+export type AttachmentFileKind =
+  | "image"
+  | "video"
+  | "document"
+  | "audio"
+  | "archive"
+  | "other";
+
+export interface AttachmentSummary {
+  id: string;
+  messageId: string | null;
+  accountId: string;
+  accountLabel: string;
+  accountColor: string;
+  accountEmail: string;
+  messageSubject: string | null;
+  partIndex: number;
+  filename: string;
+  mimeType: string;
+  fileKind: AttachmentFileKind;
+  sizeBytes: number;
+  localPath: string | null;
+  downloadedAt: number | null;
+  createdAt: number;
+}
+
+export interface AttachmentFilter {
+  accountId?: string | null;
+  fileKind?: AttachmentFileKind | null;
+  downloadedOnly?: boolean | null;
+  search?: string | null;
+  limit?: number | null;
+  offset?: number | null;
+}
+
+export interface AttachmentCacheStats {
+  totalCount: number;
+  downloadedCount: number;
+  downloadedBytes: number;
+}
+
 export interface MessageDetail {
   summary: MessageSummary;
   toRaw: string;
@@ -215,6 +295,7 @@ export interface MessageDetail {
   hasRemoteImages: boolean;
   remoteImagesLoaded: boolean;
   actionLinks: ActionLink[];
+  attachments: AttachmentSummary[];
   darkReaderApplied: boolean;
 }
 
@@ -263,6 +344,8 @@ export interface NewOtpEvent {
   dateTs: number;
   autoCopied: boolean;
 }
+
+export type WorkspaceMode = "mail" | "vault" | "files";
 
 export type ViewScope =
   | { kind: "all" }
