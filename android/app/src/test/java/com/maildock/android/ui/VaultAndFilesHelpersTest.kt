@@ -2,14 +2,19 @@ package com.maildock.android.ui
 
 import com.maildock.android.ui.util.attachmentFileKindLabel
 import com.maildock.android.ui.util.calculateInSampleSize
+import com.maildock.android.ui.util.extractRecipientAlias
 import com.maildock.android.ui.util.formatByteSize
+import com.maildock.android.ui.util.generateDomainAlias
 import com.maildock.android.ui.util.generateStrongPassword
+import com.maildock.android.ui.util.normalizeAliasDomainInput
 import com.maildock.android.ui.util.vaultEntryKindLabel
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import uniffi.maildock_uniffi.FfiAttachmentFileKind
 import uniffi.maildock_uniffi.FfiVaultEntryKind
+import java.security.SecureRandom
 
 class VaultAndFilesHelpersTest {
 
@@ -82,5 +87,117 @@ class VaultAndFilesHelpersTest {
 
         assertEquals("注册服务", vaultEntryKindLabel(FfiVaultEntryKind.CREDENTIAL))
         assertEquals("备忘笔记", vaultEntryKindLabel(FfiVaultEntryKind.NOTE))
+    }
+
+    @Test
+    fun normalizeAliasDomainInputTrimsAtPrefixAndLowercases() {
+        assertEquals("example.com", normalizeAliasDomainInput("  @Example.COM  "))
+        assertEquals("sub.mydomain.io", normalizeAliasDomainInput("Sub.MyDomain.IO"))
+        assertEquals("", normalizeAliasDomainInput("   @   "))
+    }
+
+    @Test
+    fun extractRecipientAliasFollowsPrioritiesAndSuppression() {
+        val domains = listOf("@MyDomain.com", "work.io")
+
+        // Priority 1: custom alias domain takes precedence over +tag and other recipients
+        assertEquals(
+            "github@mydomain.com",
+            extractRecipientAlias(
+                toRaw = "me+tag@gmail.com, \"GitHub\" <GitHub@MyDomain.COM>; bob@other.com",
+                accountEmail = "me@gmail.com",
+                aliasDomains = domains,
+            ),
+        )
+
+        // Priority 2: same-host +tag subaddress works even with multiple recipients
+        assertEquals(
+            "me+openai@gmail.com",
+            extractRecipientAlias(
+                toRaw = "team@other.com, Alice <ME+OpenAI@Gmail.com>",
+                accountEmail = "me@gmail.com",
+                aliasDomains = domains,
+            ),
+        )
+        // Empty +tag is ignored
+        assertNull(
+            extractRecipientAlias(
+                toRaw = "me+@gmail.com, other@example.com",
+                accountEmail = "me@gmail.com",
+                aliasDomains = domains,
+            ),
+        )
+
+        // Priority 3: single-recipient catch-all fallback when aliasDomains is empty
+        assertEquals(
+            "billing@unlisted.dev",
+            extractRecipientAlias(
+                toRaw = "Service <Billing@Unlisted.DEV>",
+                accountEmail = "me@gmail.com",
+                aliasDomains = emptyList(),
+            ),
+        )
+
+        // Multi-recipient group email without custom domain or +tag match is suppressed
+        assertNull(
+            extractRecipientAlias(
+                toRaw = "a@other.com, b@other.com",
+                accountEmail = "me@gmail.com",
+                aliasDomains = emptyList(),
+            ),
+        )
+        assertNull(
+            extractRecipientAlias(
+                toRaw = "me@gmail.com, bob@other.com",
+                accountEmail = "me@gmail.com",
+                aliasDomains = domains,
+            ),
+        )
+
+        // Exact-match suppression (case-insensitive, even if domain is in aliasDomains)
+        assertNull(
+            extractRecipientAlias(
+                toRaw = "Me <ME@MYDOMAIN.COM>",
+                accountEmail = "me@mydomain.com",
+                aliasDomains = domains,
+            ),
+        )
+
+        // Blank or malformed headers return null
+        assertNull(extractRecipientAlias("", "me@gmail.com", domains))
+        assertNull(extractRecipientAlias("not-an-email, bad@@host.com", "me@gmail.com", domains))
+    }
+
+    @Test
+    fun generateDomainAliasHandlesSlugFallbackAndDomainNormalization() {
+        val allowedChars = "abcdefghjkmnpqrstuvwxyz23456789".toSet()
+
+        // ASCII service title uses slug-rand4@domain
+        val gh = generateDomainAlias("example.com", "GitHub", SecureRandom())
+        assertTrue("Unexpected format: $gh", Regex("^github-[a-hjkmnp-z2-9]{4}@example\\.com$").matches(gh))
+
+        // Punctuation collapses to single hyphen and truncates slug to 16 chars
+        val longService = generateDomainAlias("example.com", "OpenAI / Super Long Cloud Service", SecureRandom())
+        val longLocal = longService.substringBefore('@')
+        val longPrefix = longLocal.substringBeforeLast('-')
+        val longSuffix = longLocal.substringAfterLast('-')
+        assertTrue(longPrefix.length in 2..16)
+        assertTrue(longPrefix.startsWith("openai-super"))
+        assertEquals(4, longSuffix.length)
+        assertTrue(longSuffix.all { it in allowedChars })
+
+        // Chinese or empty title falls back to 8-char random token
+        val zh = generateDomainAlias("example.com", "阿里云", SecureRandom())
+        assertTrue("Unexpected Chinese fallback: $zh", Regex("^[a-hjkmnp-z2-9]{8}@example\\.com$").matches(zh))
+
+        val empty = generateDomainAlias("example.com", "", SecureRandom())
+        assertTrue("Unexpected empty fallback: $empty", Regex("^[a-hjkmnp-z2-9]{8}@example\\.com$").matches(empty))
+
+        val singleChar = generateDomainAlias("example.com", "X", SecureRandom())
+        assertTrue("Unexpected single-char fallback: $singleChar", Regex("^[a-hjkmnp-z2-9]{8}@example\\.com$").matches(singleChar))
+
+        // @Domain.COM normalization
+        val normalized = generateDomainAlias("  @Domain.COM  ", "Steam", SecureRandom())
+        assertTrue("Unexpected normalized domain: $normalized", Regex("^steam-[a-hjkmnp-z2-9]{4}@domain\\.com$").matches(normalized))
     }
 }

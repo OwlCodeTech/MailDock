@@ -7,6 +7,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -27,6 +29,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.AlternateEmail
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
@@ -89,6 +92,7 @@ import com.maildock.android.ui.theme.MailDockThemeTokens
 import com.maildock.android.ui.util.copySensitiveTextToClipboard
 import com.maildock.android.ui.util.copyTextToClipboard
 import com.maildock.android.ui.util.formatRelativeTimeZh
+import com.maildock.android.ui.util.generateDomainAlias
 import com.maildock.android.ui.util.generateStrongPassword
 import com.maildock.android.ui.util.openSafeHttpsUrl
 import com.maildock.android.ui.util.vaultEntryKindLabel
@@ -113,9 +117,11 @@ fun AccountVaultScreen(
     val tokens = MailDockThemeTokens.colors
 
     val accounts by viewModel.accounts.collectAsState()
+    val settings by viewModel.settings.collectAsState()
     val entries by viewModel.vaultEntries.collectAsState()
     val isLoading by viewModel.vaultLoading.collectAsState()
     val errorMessage by viewModel.vaultError.collectAsState()
+    val aliasDomains = settings?.aliasDomains.orEmpty()
 
     val currentAccount = remember(accounts, accountId) {
         accountId?.let { id -> accounts.find { it.id == id } }
@@ -396,6 +402,7 @@ fun AccountVaultScreen(
         VaultEntryEditorDialog(
             fixedAccountId = accountId,
             accounts = accounts,
+            aliasDomains = aliasDomains,
             existing = editingEntry,
             onDismiss = { showEditor = false },
             onAddAccount = {
@@ -754,11 +761,12 @@ private fun VaultEntryCard(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun VaultEntryEditorDialog(
     fixedAccountId: String?,
     accounts: List<FfiAccountSummary>,
+    aliasDomains: List<String>,
     existing: FfiAccountVaultEntry?,
     onDismiss: () -> Unit,
     onAddAccount: () -> Unit,
@@ -804,6 +812,9 @@ private fun VaultEntryEditorDialog(
     }
     var title by remember(existing) { mutableStateOf(existing?.title.orEmpty()) }
     var username by remember(existing) { mutableStateOf(existing?.username.orEmpty()) }
+    var selectedAliasDomain by remember(aliasDomains) {
+        mutableStateOf(aliasDomains.firstOrNull().orEmpty())
+    }
     var password by remember(existing) { mutableStateOf(existing?.password.orEmpty()) }
     var showPassword by remember { mutableStateOf(false) }
     var url by remember(existing) { mutableStateOf(existing?.url.orEmpty()) }
@@ -905,7 +916,7 @@ private fun VaultEntryEditorDialog(
                     )
 
                     if (entryKind == FfiVaultEntryKind.CREDENTIAL) {
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             OutlinedTextField(
                                 value = username,
                                 onValueChange = { username = it },
@@ -914,17 +925,67 @@ private fun VaultEntryEditorDialog(
                                 modifier = Modifier.fillMaxWidth(),
                             )
                             val emailToFill = selectedAccount?.email
-                            if (!emailToFill.isNullOrBlank()) {
-                                AssistChip(
-                                    onClick = { username = emailToFill },
-                                    label = { Text("填入本邮箱", style = MaterialTheme.typography.labelMedium) },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Outlined.MailOutline,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(15.dp),
+                            val activeAliasDomain = selectedAliasDomain
+                                .takeIf { it in aliasDomains }
+                                ?: aliasDomains.firstOrNull().orEmpty()
+                            if (!emailToFill.isNullOrBlank() || aliasDomains.isNotEmpty()) {
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    if (!emailToFill.isNullOrBlank()) {
+                                        AssistChip(
+                                            onClick = { username = emailToFill },
+                                            label = { Text("填入本邮箱", style = MaterialTheme.typography.labelMedium) },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.MailOutline,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(15.dp),
+                                                )
+                                            },
                                         )
-                                    },
+                                    }
+                                    if (aliasDomains.isNotEmpty()) {
+                                        AssistChip(
+                                            onClick = {
+                                                username = generateDomainAlias(activeAliasDomain, title)
+                                            },
+                                            label = { Text("生成别名", style = MaterialTheme.typography.labelMedium) },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.AlternateEmail,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(15.dp),
+                                                )
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                            if (aliasDomains.size > 1) {
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    aliasDomains.forEach { domain ->
+                                        FilterChip(
+                                            selected = domain == activeAliasDomain,
+                                            onClick = { selectedAliasDomain = domain },
+                                            label = {
+                                                Text(
+                                                    text = "@$domain",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                )
+                                            },
+                                        )
+                                    }
+                                }
+                            } else if (aliasDomains.isEmpty()) {
+                                Text(
+                                    text = "在「设置 → 自定义域名与无限别名」添加域名后可一键生成专属别名",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
                         }
