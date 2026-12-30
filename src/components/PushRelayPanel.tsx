@@ -25,6 +25,7 @@ import type { AppSettingsView, PushRelayMode } from "../types";
 
 interface PushRelayPanelProps {
   settings: AppSettingsView;
+  vaultLabel?: string;
   pushRelayEnabled: boolean;
   setPushRelayEnabled: (val: boolean | ((prev: boolean) => boolean)) => void;
   pushRelayMode: PushRelayMode;
@@ -55,6 +56,7 @@ const PUSH_MODES: { id: PushRelayMode; label: string; desc: string }[] = [
 
 export function PushRelayPanel({
   settings,
+  vaultLabel = "Windows DPAPI",
   pushRelayEnabled,
   setPushRelayEnabled,
   pushRelayMode,
@@ -264,7 +266,7 @@ export function PushRelayPanel({
                 <div className="flex items-center gap-2">
                   <span className="inline-flex items-center gap-1 text-[11px] text-emerald-700 dark:text-emerald-400">
                     <ShieldCheck className="h-3 w-3" />
-                    <span>已通过 Windows DPAPI 加密保存</span>
+                    <span>已通过 {vaultLabel} 加密保存</span>
                   </span>
                   <label className="inline-flex cursor-pointer items-center gap-1 text-[11px] text-red-600 dark:text-red-400">
                     <input

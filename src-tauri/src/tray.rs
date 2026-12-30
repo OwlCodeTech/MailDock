@@ -13,7 +13,7 @@ pub fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
     let mut tray = TrayIconBuilder::new()
         .tooltip("MailDock — 多邮箱验证码收信工具")
         .menu(&menu)
-        .show_menu_on_left_click(false)
+        .show_menu_on_left_click(cfg!(target_os = "linux"))
         .on_menu_event(|app, event| match event.id.as_ref() {
             "open" => show_and_focus_main_window(app),
             "sync" => {

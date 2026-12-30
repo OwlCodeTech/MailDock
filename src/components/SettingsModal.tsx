@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import {
   formatError,
+  getPlatformInfo,
   getSettings,
   testPushRelay,
   updateSettings,
@@ -23,14 +24,17 @@ import { resolveIsDarkTheme } from "../lib/theme";
 import { PushRelayPanel } from "./PushRelayPanel";
 import { ThemePalettePicker } from "./ThemePalettePicker";
 import { TransferPanel } from "./TransferPanel";
-import type {
-  AccountSummary,
-  AppSettingsView,
-  ProxyProtocol,
-  PushRelayMode,
-  SettingsSection,
-  ThemeMode,
-  UpdateSettingsInput,
+import {
+  DEFAULT_PLATFORM_INFO,
+  formatVaultBackendLabel,
+  type AccountSummary,
+  type AppSettingsView,
+  type PlatformInfo,
+  type ProxyProtocol,
+  type PushRelayMode,
+  type SettingsSection,
+  type ThemeMode,
+  type UpdateSettingsInput,
 } from "../types";
 
 interface SettingsModalProps {
@@ -129,7 +133,26 @@ export function SettingsModal({
 
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [platformInfo, setPlatformInfo] = useState<PlatformInfo>(
+    DEFAULT_PLATFORM_INFO
+  );
   const wasOpenRef = useRef(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    void getPlatformInfo()
+      .then((info) => {
+        if (!cancelled) {
+          setPlatformInfo(info);
+        }
+      })
+      .catch(() => {
+        // Keep safe default fallback
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const syncDraftFromSettings = (next: AppSettingsView) => {
     setProxyEnabled(next.proxyEnabled);
@@ -180,6 +203,7 @@ export function SettingsModal({
 
   if (!isOpen) return null;
 
+  const vaultLabel = formatVaultBackendLabel(platformInfo.vaultBackend);
   const previewIsDark =
     theme === settings.theme ? isDarkTheme : resolveIsDarkTheme(theme);
 
@@ -569,7 +593,7 @@ export function SettingsModal({
                       <div className="flex items-center gap-2">
                         <span className="inline-flex items-center gap-1 text-[11px] text-emerald-700 dark:text-emerald-400">
                           <ShieldCheck className="h-3 w-3" />
-                          <span>已通过 Windows DPAPI 加密保存</span>
+                          <span>已通过 {vaultLabel} 加密保存</span>
                         </span>
                         <label className="inline-flex cursor-pointer items-center gap-1 text-[11px] text-red-600 dark:text-red-400">
                           <input
@@ -598,7 +622,7 @@ export function SettingsModal({
                         ? "保存后将清除已存储的代理密码"
                         : settings.proxyHasPassword
                           ? "留空保持原密码，或输入新密码覆盖"
-                          : "可选，保存时自动 DPAPI 加密"
+                          : `可选，保存时自动通过 ${vaultLabel} 加密`
                     }
                     className="input-surface h-8.5 w-full rounded-lg px-3 font-mono text-xs disabled:cursor-not-allowed disabled:opacity-50"
                   />
@@ -739,6 +763,7 @@ export function SettingsModal({
           {section === "push" && (
             <PushRelayPanel
               settings={settings}
+              vaultLabel={vaultLabel}
               pushRelayEnabled={pushRelayEnabled}
               setPushRelayEnabled={setPushRelayEnabled}
               pushRelayMode={pushRelayMode}
@@ -822,7 +847,7 @@ export function SettingsModal({
                 <label className="flex cursor-pointer items-center justify-between gap-3">
                   <div>
                     <div className="text-xs font-medium text-[var(--text-primary)]">
-                      收到新验证码时弹出 Windows 系统通知
+                      收到新验证码时弹出系统通知
                     </div>
                     <div className="mt-0.5 text-[11px] text-[var(--text-muted)]">
                       后台检测到登录/注册验证码邮件时立即桌面提醒
@@ -857,6 +882,11 @@ export function SettingsModal({
                     <div className="mt-0.5 text-[11px] text-[var(--text-muted)]">
                       保持后台静默收信与验证码捕获，可从托盘图标随时唤出
                     </div>
+                    {platformInfo.os === "linux" && !platformInfo.trayAvailable && (
+                      <div className="mt-1 text-[11px] text-amber-700 dark:text-amber-300">
+                        当前桌面环境未检测到系统托盘，关闭窗口时将直接退出应用。
+                      </div>
+                    )}
                   </div>
                   <button
                     type="button"
@@ -883,10 +913,12 @@ export function SettingsModal({
                   <label className="flex cursor-pointer items-center justify-between gap-3">
                     <div>
                       <div className="text-xs font-medium text-[var(--text-primary)]">
-                        Windows 开机自动启动
+                        开机自动启动
                       </div>
                       <div className="mt-0.5 text-[11px] text-[var(--text-muted)]">
-                        写入当前用户启动项（HKCU Run），登录桌面后自动开始后台收信
+                        {platformInfo.os === "linux"
+                          ? "写入当前用户 XDG 自启动项（~/.config/autostart），登录桌面后自动开始后台收信"
+                          : "写入当前用户启动项（HKCU Run），登录桌面后自动开始后台收信"}
                       </div>
                     </div>
                     <button
@@ -917,7 +949,7 @@ export function SettingsModal({
                           开机时静默最小化到系统托盘
                         </div>
                         <div className="mt-0.5 text-[11px] text-[var(--text-muted)]">
-                          启动时不弹出主窗口，静默运行在右下角托盘区
+                          启动时不弹出主窗口，静默运行在系统托盘区
                         </div>
                       </div>
                       <button

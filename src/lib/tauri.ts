@@ -1,32 +1,34 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import type {
-  AccountSummary,
-  AccountVaultEntry,
-  AppSettingsView,
-  AttachmentCacheStats,
-  AttachmentFilter,
-  AttachmentSummary,
-  CreateAccountInput,
-  CreateVaultEntryInput,
-  ExportConfigInput,
-  ExportConfigOutput,
-  FolderCounts,
-  FolderKind,
-  ImportReport,
-  MailUpdatedEvent,
-  MessageDetail,
-  MessageFilter,
-  MessageSummary,
-  NewOtpEvent,
-  OAuthStartResult,
-  ProviderKind,
-  SyncStatusEvent,
-  TestConnectionInput,
-  TestConnectionResult,
-  UpdateAccountInput,
-  UpdateSettingsInput,
-  UpdateVaultEntryInput,
+import {
+  DEFAULT_PLATFORM_INFO,
+  type AccountSummary,
+  type AccountVaultEntry,
+  type AppSettingsView,
+  type AttachmentCacheStats,
+  type AttachmentFilter,
+  type AttachmentSummary,
+  type CreateAccountInput,
+  type CreateVaultEntryInput,
+  type ExportConfigInput,
+  type ExportConfigOutput,
+  type FolderCounts,
+  type FolderKind,
+  type ImportReport,
+  type MailUpdatedEvent,
+  type MessageDetail,
+  type MessageFilter,
+  type MessageSummary,
+  type NewOtpEvent,
+  type OAuthStartResult,
+  type PlatformInfo,
+  type ProviderKind,
+  type SyncStatusEvent,
+  type TestConnectionInput,
+  type TestConnectionResult,
+  type UpdateAccountInput,
+  type UpdateSettingsInput,
+  type UpdateVaultEntryInput,
 } from "../types";
 
 export function isTauriRuntime(): boolean {
@@ -54,6 +56,13 @@ export function formatError(err: unknown): string {
   } catch {
     return String(err);
   }
+}
+
+export async function getPlatformInfo(): Promise<PlatformInfo> {
+  if (!isTauriRuntime()) {
+    return DEFAULT_PLATFORM_INFO;
+  }
+  return invoke<PlatformInfo>("get_platform_info");
 }
 
 export async function listAccounts(): Promise<AccountSummary[]> {

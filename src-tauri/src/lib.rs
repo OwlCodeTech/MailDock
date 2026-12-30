@@ -9,8 +9,30 @@ use maildock_core::{
     sync::{SyncEngine, SyncPolicy},
 };
 pub use maildock_core::{error, models, service::MailService as AppState};
+use serde::Serialize;
 use std::sync::Arc;
 use tauri::Manager;
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlatformInfo {
+    pub os: String,
+    pub vault_backend: crypto::VaultBackend,
+    pub autostart_supported: bool,
+    pub tray_available: bool,
+}
+
+fn current_os_name() -> &'static str {
+    if cfg!(windows) {
+        "windows"
+    } else if cfg!(target_os = "linux") {
+        "linux"
+    } else if cfg!(target_os = "macos") {
+        "macos"
+    } else {
+        std::env::consts::OS
+    }
+}
 
 pub fn show_and_focus_main_window(app: &tauri::AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
@@ -38,18 +60,11 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .setup(|app| {
-            if std::env::args().any(|arg| arg == "--minimized") {
-                if let Some(window) = app.get_webview_window("main") {
-                    let _ = window.hide();
-                }
-            }
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&dir)?;
-            let db = Arc::new(Database::open(
-                &dir.join("maildock.db"),
-                Arc::new(crypto::dpapi::DpapiVault),
-            )?);
-            #[cfg(windows)]
+            let (vault, vault_backend) = crypto::platform_vault(&dir)?;
+            let db = Arc::new(Database::open(&dir.join("maildock.db"), vault)?);
+            #[cfg(any(windows, target_os = "linux"))]
             match autostart::read_autostart() {
                 Ok(enabled) if db.get_settings_view()?.launch_on_startup != enabled => {
                     db.update_settings(&models::UpdateSettingsInput {
@@ -73,13 +88,37 @@ pub fn run() {
                 oauth_store: Arc::new(PendingOAuthStore::default()),
                 sync_manager: sync_manager.clone(),
             });
-            tray::setup_tray(app.handle())?;
+            #[cfg(target_os = "linux")]
+            let tray_available = match tray::setup_tray(app.handle()) {
+                Ok(()) => true,
+                Err(e) => {
+                    tracing::warn!("系统托盘不可用，已降级为普通窗口模式: {e}");
+                    false
+                }
+            };
+            #[cfg(not(target_os = "linux"))]
+            let tray_available = {
+                tray::setup_tray(app.handle())?;
+                true
+            };
+            app.manage(PlatformInfo {
+                os: current_os_name().to_string(),
+                vault_backend,
+                autostart_supported: cfg!(any(windows, target_os = "linux")),
+                tray_available,
+            });
+            if tray_available && std::env::args().any(|arg| arg == "--minimized") {
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.hide();
+                }
+            }
             tauri::async_runtime::spawn(sync_manager.polling_loop());
             Ok(())
         })
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 if window.label() == "main"
+                    && window.state::<PlatformInfo>().tray_available
                     && window
                         .state::<AppState>()
                         .db
@@ -92,6 +131,7 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            commands::get_platform_info,
             commands::list_accounts,
             commands::create_account,
             commands::update_account,

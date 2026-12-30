@@ -1,4 +1,4 @@
-use crate::{autostart, AppState};
+use crate::{autostart, AppState, PlatformInfo};
 use chrono::Utc;
 use maildock_core::{
     error::{AppError, AppResult},
@@ -64,6 +64,11 @@ fn resolve_verified_local_attachment(
         .ok_or_else(|| AppError::Validation("附件尚未下载到本地".into()))?;
     let root_dir = attachments_root_dir(app)?;
     verify_attachment_path_within_root(&root_dir, raw_path)
+}
+
+#[tauri::command]
+pub fn get_platform_info(info: State<'_, PlatformInfo>) -> PlatformInfo {
+    info.inner().clone()
 }
 
 #[tauri::command]

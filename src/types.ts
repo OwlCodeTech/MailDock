@@ -374,6 +374,36 @@ export type ToastItem =
       otp: NewOtpEvent;
     };
 
+export type VaultBackend =
+  | "windows_dpapi"
+  | "linux_secret_service"
+  | "linux_key_file";
+
+export interface PlatformInfo {
+  os: "windows" | "linux" | "macos" | string;
+  vaultBackend: VaultBackend;
+  autostartSupported: boolean;
+  trayAvailable: boolean;
+}
+
+export const DEFAULT_PLATFORM_INFO: PlatformInfo = {
+  os: "windows",
+  vaultBackend: "windows_dpapi",
+  autostartSupported: true,
+  trayAvailable: true,
+};
+
+export function formatVaultBackendLabel(backend: VaultBackend): string {
+  switch (backend) {
+    case "windows_dpapi":
+      return "Windows DPAPI";
+    case "linux_secret_service":
+      return "Linux 系统密钥环 (Secret Service)";
+    case "linux_key_file":
+      return "本机 0600 密钥文件";
+  }
+}
+
 export const DEFAULT_SETTINGS: AppSettingsView = {
   proxyEnabled: false,
   proxyProtocol: "http",

@@ -29,6 +29,9 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "category": "Productivity",
+    "shortDescription": "Minimalist local multi-mailbox unified inbox & verification code catcher",
+    "longDescription": "MailDock is a local-first multi-mailbox desktop email client and verification code catcher with encrypted local credential storage, instant OTP extraction, and cross-device sync.",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -40,6 +43,18 @@
         "languages": ["SimpChinese", "English"],
         "installMode": "currentUser",
         "displayLanguageSelector": false
+      }
+    },
+    "linux": {
+      "deb": {
+        "depends": [
+          "libwebkit2gtk-4.1-0",
+          "libayatana-appindicator3-1 | libappindicator3-1"
+        ],
+        "section": "mail"
+      },
+      "appimage": {
+        "bundleMediaFramework": false
       }
     }
   }
