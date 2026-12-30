@@ -1,17 +1,9 @@
-use crate::AppState;
+use crate::{show_and_focus_main_window, AppState};
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     AppHandle, Manager,
 };
-
-fn show_main(app: &AppHandle) {
-    if let Some(window) = app.get_webview_window("main") {
-        let _ = window.show();
-        let _ = window.unminimize();
-        let _ = window.set_focus();
-    }
-}
 
 pub fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
     let open = MenuItem::with_id(app, "open", "打开 MailDock", true, None::<&str>)?;
@@ -23,7 +15,7 @@ pub fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id.as_ref() {
-            "open" => show_main(app),
+            "open" => show_and_focus_main_window(app),
             "sync" => {
                 let app = app.clone();
                 let manager = app.state::<AppState>().sync_manager.clone();
@@ -41,7 +33,7 @@ pub fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
                 ..
             } = event
             {
-                show_main(tray.app_handle());
+                show_and_focus_main_window(tray.app_handle());
             }
         });
     if let Some(icon) = app.default_window_icon() {
