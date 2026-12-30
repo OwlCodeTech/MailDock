@@ -544,8 +544,12 @@ pub struct AppSettingsView {
     #[serde(default = "default_accent_color")]
     pub accent_color: String,
     pub notify_on_otp: bool,
+    #[serde(default = "default_true")]
+    pub notify_on_new_mail: bool,
     #[serde(default)]
     pub auto_copy_otp: bool,
+    #[serde(default = "default_true")]
+    pub auto_load_remote_images: bool,
     #[serde(default)]
     pub launch_on_startup: bool,
     #[serde(default = "default_true")]
@@ -587,12 +591,14 @@ impl Default for AppSettingsView {
             proxy_port: 7890,
             proxy_username: None,
             proxy_has_password: false,
-            poll_interval_sec: 60,
+            poll_interval_sec: 30,
             max_messages_per_account: 30,
             theme: ThemeMode::System,
             accent_color: DEFAULT_ACCENT_COLOR.to_string(),
             notify_on_otp: true,
+            notify_on_new_mail: true,
             auto_copy_otp: false,
+            auto_load_remote_images: true,
             launch_on_startup: false,
             start_minimized: true,
             close_to_tray: true,
@@ -625,7 +631,11 @@ pub struct UpdateSettingsInput {
     #[serde(default)]
     pub accent_color: Option<String>,
     pub notify_on_otp: Option<bool>,
+    #[serde(default)]
+    pub notify_on_new_mail: Option<bool>,
     pub auto_copy_otp: Option<bool>,
+    #[serde(default)]
+    pub auto_load_remote_images: Option<bool>,
     pub launch_on_startup: Option<bool>,
     pub start_minimized: Option<bool>,
     pub close_to_tray: Option<bool>,
@@ -766,6 +776,23 @@ pub struct NewOtpEvent {
     pub from_name: String,
     pub subject: String,
     pub otp_code: String,
+    pub date_ts: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NewMailEvent {
+    pub local_message_id: String,
+    pub message_id: Option<String>,
+    pub uid_validity: u32,
+    pub uid: u32,
+    pub account_id: String,
+    pub account_label: String,
+    pub account_color: String,
+    pub from_name: String,
+    pub from_email: String,
+    pub subject: String,
+    pub snippet: String,
     pub date_ts: i64,
 }
 

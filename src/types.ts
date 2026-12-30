@@ -143,7 +143,9 @@ export interface AppSettingsView {
   theme: ThemeMode;
   accentColor: string;
   notifyOnOtp: boolean;
+  notifyOnNewMail: boolean;
   autoCopyOtp: boolean;
+  autoLoadRemoteImages: boolean;
   closeToTray: boolean;
   launchOnStartup: boolean;
   startMinimized: boolean;
@@ -171,7 +173,9 @@ export interface UpdateSettingsInput {
   theme?: ThemeMode | null;
   accentColor?: string | null;
   notifyOnOtp?: boolean | null;
+  notifyOnNewMail?: boolean | null;
   autoCopyOtp?: boolean | null;
+  autoLoadRemoteImages?: boolean | null;
   closeToTray?: boolean | null;
   launchOnStartup?: boolean | null;
   startMinimized?: boolean | null;
@@ -350,6 +354,21 @@ export interface NewOtpEvent {
   autoCopied: boolean;
 }
 
+export interface NewMailEvent {
+  localMessageId: string;
+  messageId: string | null;
+  uidValidity: number;
+  uid: number;
+  accountId: string;
+  accountLabel: string;
+  accountColor: string;
+  fromName: string;
+  fromEmail: string;
+  subject: string;
+  snippet: string;
+  dateTs: number;
+}
+
 export type WorkspaceMode = "mail" | "vault" | "files";
 
 export type ViewScope =
@@ -375,6 +394,13 @@ export type ToastItem =
       id: string;
       kind: "otp";
       otp: NewOtpEvent;
+    }
+  | {
+      id: string;
+      kind: "mail";
+      mail: NewMailEvent;
+      title?: string;
+      description?: string;
     };
 
 export type VaultBackend =
@@ -414,12 +440,14 @@ export const DEFAULT_SETTINGS: AppSettingsView = {
   proxyPort: 7890,
   proxyUsername: null,
   proxyHasPassword: false,
-  pollIntervalSec: 60,
+  pollIntervalSec: 30,
   maxMessagesPerAccount: 30,
   theme: "system",
   accentColor: "graphite",
   notifyOnOtp: true,
+  notifyOnNewMail: true,
   autoCopyOtp: false,
+  autoLoadRemoteImages: true,
   closeToTray: true,
   launchOnStartup: false,
   startMinimized: true,

@@ -444,10 +444,17 @@ mod tests {
     #[test]
     fn mobile_facade_and_vault_callback() -> Result<(), FfiError> {
         let core = MailDockCore::new(":memory:".into(), Box::new(Vault))?;
-        assert!(core.sync_all_inbox()?.statuses.is_empty());
+        let batch = core.sync_all_inbox()?;
+        assert!(batch.statuses.is_empty() && batch.new_mails.is_empty());
         let key = core.get_or_create_push_e2ee_key()?;
         assert_eq!(key, core.get_or_create_push_e2ee_key()?);
-        assert!(core.get_settings()?.push_e2ee_has_key);
+        let settings = core.get_settings()?;
+        assert!(
+            settings.push_e2ee_has_key
+                && settings.auto_load_remote_images
+                && settings.notify_on_new_mail
+                && settings.poll_interval_sec == 30
+        );
         assert!(core
             .parse_https_url_safe("javascript:alert(0)".into())
             .is_none());

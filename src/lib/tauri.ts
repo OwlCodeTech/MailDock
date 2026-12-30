@@ -19,6 +19,7 @@ import {
   type MessageDetail,
   type MessageFilter,
   type MessageSummary,
+  type NewMailEvent,
   type NewOtpEvent,
   type OAuthStartResult,
   type PlatformInfo,
@@ -348,6 +349,17 @@ export async function onNewOtp(
     return () => {};
   }
   return listen<NewOtpEvent>("otp:new", (event) => {
+    handler(event.payload);
+  });
+}
+
+export async function onNewMail(
+  handler: (payload: NewMailEvent) => void
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+  return listen<NewMailEvent>("mail:new", (event) => {
     handler(event.payload);
   });
 }

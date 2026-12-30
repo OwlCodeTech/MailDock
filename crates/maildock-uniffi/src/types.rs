@@ -197,7 +197,9 @@ pub struct FfiUpdateSettingsInput {
     pub theme: Option<FfiThemeMode>,
     pub accent_color: Option<String>,
     pub notify_on_otp: Option<bool>,
+    pub notify_on_new_mail: Option<bool>,
     pub auto_copy_otp: Option<bool>,
+    pub auto_load_remote_images: Option<bool>,
     pub launch_on_startup: Option<bool>,
     pub start_minimized: Option<bool>,
     pub close_to_tray: Option<bool>,
@@ -225,7 +227,9 @@ impl From<FfiUpdateSettingsInput> for UpdateSettingsInput {
             theme: value.theme.map(Into::into),
             accent_color: value.accent_color,
             notify_on_otp: value.notify_on_otp,
+            notify_on_new_mail: value.notify_on_new_mail,
             auto_copy_otp: value.auto_copy_otp,
+            auto_load_remote_images: value.auto_load_remote_images,
             launch_on_startup: value.launch_on_startup,
             start_minimized: value.start_minimized,
             close_to_tray: value.close_to_tray,
@@ -527,7 +531,9 @@ pub struct FfiAppSettingsView {
     pub theme: FfiThemeMode,
     pub accent_color: String,
     pub notify_on_otp: bool,
+    pub notify_on_new_mail: bool,
     pub auto_copy_otp: bool,
+    pub auto_load_remote_images: bool,
     pub launch_on_startup: bool,
     pub start_minimized: bool,
     pub close_to_tray: bool,
@@ -555,7 +561,9 @@ impl From<AppSettingsView> for FfiAppSettingsView {
             theme: value.theme.into(),
             accent_color: value.accent_color,
             notify_on_otp: value.notify_on_otp,
+            notify_on_new_mail: value.notify_on_new_mail,
             auto_copy_otp: value.auto_copy_otp,
+            auto_load_remote_images: value.auto_load_remote_images,
             launch_on_startup: value.launch_on_startup,
             start_minimized: value.start_minimized,
             close_to_tray: value.close_to_tray,
@@ -627,15 +635,51 @@ impl From<NewOtpEvent> for FfiNewOtpEvent {
 }
 
 #[derive(uniffi::Record)]
+pub struct FfiNewMailEvent {
+    pub local_message_id: String,
+    pub message_id: Option<String>,
+    pub uid_validity: u32,
+    pub uid: u32,
+    pub account_id: String,
+    pub account_label: String,
+    pub account_color: String,
+    pub from_name: String,
+    pub from_email: String,
+    pub subject: String,
+    pub snippet: String,
+    pub date_ts: i64,
+}
+impl From<NewMailEvent> for FfiNewMailEvent {
+    fn from(value: NewMailEvent) -> Self {
+        Self {
+            local_message_id: value.local_message_id,
+            message_id: value.message_id,
+            uid_validity: value.uid_validity,
+            uid: value.uid,
+            account_id: value.account_id,
+            account_label: value.account_label,
+            account_color: value.account_color,
+            from_name: value.from_name,
+            from_email: value.from_email,
+            subject: value.subject,
+            snippet: value.snippet,
+            date_ts: value.date_ts,
+        }
+    }
+}
+
+#[derive(uniffi::Record)]
 pub struct FfiSyncOutcome {
     pub status: FfiSyncStatusEvent,
     pub new_otps: Vec<FfiNewOtpEvent>,
+    pub new_mails: Vec<FfiNewMailEvent>,
 }
 impl From<SyncAccountOutcome> for FfiSyncOutcome {
     fn from(value: SyncAccountOutcome) -> Self {
         Self {
             status: value.status.into(),
             new_otps: value.new_otps.into_iter().map(Into::into).collect(),
+            new_mails: value.new_mails.into_iter().map(Into::into).collect(),
         }
     }
 }
@@ -644,12 +688,14 @@ impl From<SyncAccountOutcome> for FfiSyncOutcome {
 pub struct FfiSyncBatchOutcome {
     pub statuses: Vec<FfiSyncStatusEvent>,
     pub new_otps: Vec<FfiNewOtpEvent>,
+    pub new_mails: Vec<FfiNewMailEvent>,
 }
 impl From<SyncBatchOutcome> for FfiSyncBatchOutcome {
     fn from(value: SyncBatchOutcome) -> Self {
         Self {
             statuses: value.statuses.into_iter().map(Into::into).collect(),
             new_otps: value.new_otps.into_iter().map(Into::into).collect(),
+            new_mails: value.new_mails.into_iter().map(Into::into).collect(),
         }
     }
 }

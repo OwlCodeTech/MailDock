@@ -1,5 +1,5 @@
 pub mod scheduler;
-use crate::models::{NewOtpEvent, SyncStatusEvent};
+use crate::models::{NewMailEvent, NewOtpEvent, SyncStatusEvent};
 use rand::Rng;
 pub use scheduler::SyncEngine;
 use std::time::Duration;
@@ -17,7 +17,7 @@ impl SyncPolicy {
     pub fn desktop() -> Self {
         Self {
             max_concurrent_accounts: 4,
-            jitter_ratio: 0.20,
+            jitter_ratio: 0.10,
             stagger_min_ms: 0,
             stagger_max_ms: 0,
             max_cid_expand_bytes: 16 * 1024 * 1024,
@@ -46,9 +46,11 @@ pub fn compute_jittered_interval(base_sec: u64, jitter_ratio: f32) -> Duration {
 pub struct SyncAccountOutcome {
     pub status: SyncStatusEvent,
     pub new_otps: Vec<NewOtpEvent>,
+    pub new_mails: Vec<NewMailEvent>,
 }
 #[derive(Debug, Clone, Default)]
 pub struct SyncBatchOutcome {
     pub statuses: Vec<SyncStatusEvent>,
     pub new_otps: Vec<NewOtpEvent>,
+    pub new_mails: Vec<NewMailEvent>,
 }

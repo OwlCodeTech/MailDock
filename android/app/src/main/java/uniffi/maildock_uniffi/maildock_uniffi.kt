@@ -2593,7 +2593,9 @@ data class FfiAppSettingsView (
     var `theme`: FfiThemeMode,
     var `accentColor`: kotlin.String,
     var `notifyOnOtp`: kotlin.Boolean,
+    var `notifyOnNewMail`: kotlin.Boolean,
     var `autoCopyOtp`: kotlin.Boolean,
+    var `autoLoadRemoteImages`: kotlin.Boolean,
     var `launchOnStartup`: kotlin.Boolean,
     var `startMinimized`: kotlin.Boolean,
     var `closeToTray`: kotlin.Boolean,
@@ -2632,6 +2634,8 @@ public object FfiConverterTypeFfiAppSettingsView: FfiConverterRustBuffer<FfiAppS
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
             FfiConverterOptionalString.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterTypeFfiPushRelayMode.read(buf),
@@ -2656,7 +2660,9 @@ public object FfiConverterTypeFfiAppSettingsView: FfiConverterRustBuffer<FfiAppS
             FfiConverterTypeFfiThemeMode.allocationSize(value.`theme`) +
             FfiConverterString.allocationSize(value.`accentColor`) +
             FfiConverterBoolean.allocationSize(value.`notifyOnOtp`) +
+            FfiConverterBoolean.allocationSize(value.`notifyOnNewMail`) +
             FfiConverterBoolean.allocationSize(value.`autoCopyOtp`) +
+            FfiConverterBoolean.allocationSize(value.`autoLoadRemoteImages`) +
             FfiConverterBoolean.allocationSize(value.`launchOnStartup`) +
             FfiConverterBoolean.allocationSize(value.`startMinimized`) +
             FfiConverterBoolean.allocationSize(value.`closeToTray`) +
@@ -2683,7 +2689,9 @@ public object FfiConverterTypeFfiAppSettingsView: FfiConverterRustBuffer<FfiAppS
             FfiConverterTypeFfiThemeMode.write(value.`theme`, buf)
             FfiConverterString.write(value.`accentColor`, buf)
             FfiConverterBoolean.write(value.`notifyOnOtp`, buf)
+            FfiConverterBoolean.write(value.`notifyOnNewMail`, buf)
             FfiConverterBoolean.write(value.`autoCopyOtp`, buf)
+            FfiConverterBoolean.write(value.`autoLoadRemoteImages`, buf)
             FfiConverterBoolean.write(value.`launchOnStartup`, buf)
             FfiConverterBoolean.write(value.`startMinimized`, buf)
             FfiConverterBoolean.write(value.`closeToTray`, buf)
@@ -3385,6 +3393,78 @@ public object FfiConverterTypeFfiMessageSummary: FfiConverterRustBuffer<FfiMessa
 
 
 
+data class FfiNewMailEvent (
+    var `localMessageId`: kotlin.String,
+    var `messageId`: kotlin.String?,
+    var `uidValidity`: kotlin.UInt,
+    var `uid`: kotlin.UInt,
+    var `accountId`: kotlin.String,
+    var `accountLabel`: kotlin.String,
+    var `accountColor`: kotlin.String,
+    var `fromName`: kotlin.String,
+    var `fromEmail`: kotlin.String,
+    var `subject`: kotlin.String,
+    var `snippet`: kotlin.String,
+    var `dateTs`: kotlin.Long
+) {
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiNewMailEvent: FfiConverterRustBuffer<FfiNewMailEvent> {
+    override fun read(buf: ByteBuffer): FfiNewMailEvent {
+        return FfiNewMailEvent(
+            FfiConverterString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterLong.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FfiNewMailEvent) = (
+            FfiConverterString.allocationSize(value.`localMessageId`) +
+            FfiConverterOptionalString.allocationSize(value.`messageId`) +
+            FfiConverterUInt.allocationSize(value.`uidValidity`) +
+            FfiConverterUInt.allocationSize(value.`uid`) +
+            FfiConverterString.allocationSize(value.`accountId`) +
+            FfiConverterString.allocationSize(value.`accountLabel`) +
+            FfiConverterString.allocationSize(value.`accountColor`) +
+            FfiConverterString.allocationSize(value.`fromName`) +
+            FfiConverterString.allocationSize(value.`fromEmail`) +
+            FfiConverterString.allocationSize(value.`subject`) +
+            FfiConverterString.allocationSize(value.`snippet`) +
+            FfiConverterLong.allocationSize(value.`dateTs`)
+    )
+
+    override fun write(value: FfiNewMailEvent, buf: ByteBuffer) {
+            FfiConverterString.write(value.`localMessageId`, buf)
+            FfiConverterOptionalString.write(value.`messageId`, buf)
+            FfiConverterUInt.write(value.`uidValidity`, buf)
+            FfiConverterUInt.write(value.`uid`, buf)
+            FfiConverterString.write(value.`accountId`, buf)
+            FfiConverterString.write(value.`accountLabel`, buf)
+            FfiConverterString.write(value.`accountColor`, buf)
+            FfiConverterString.write(value.`fromName`, buf)
+            FfiConverterString.write(value.`fromEmail`, buf)
+            FfiConverterString.write(value.`subject`, buf)
+            FfiConverterString.write(value.`snippet`, buf)
+            FfiConverterLong.write(value.`dateTs`, buf)
+    }
+}
+
+
+
 data class FfiNewOtpEvent (
     var `autoCopied`: kotlin.Boolean,
     var `localMessageId`: kotlin.String,
@@ -3611,7 +3691,8 @@ public object FfiConverterTypeFfiPushOtpPayload: FfiConverterRustBuffer<FfiPushO
 
 data class FfiSyncBatchOutcome (
     var `statuses`: List<FfiSyncStatusEvent>,
-    var `newOtps`: List<FfiNewOtpEvent>
+    var `newOtps`: List<FfiNewOtpEvent>,
+    var `newMails`: List<FfiNewMailEvent>
 ) {
 
     companion object
@@ -3625,17 +3706,20 @@ public object FfiConverterTypeFfiSyncBatchOutcome: FfiConverterRustBuffer<FfiSyn
         return FfiSyncBatchOutcome(
             FfiConverterSequenceTypeFfiSyncStatusEvent.read(buf),
             FfiConverterSequenceTypeFfiNewOtpEvent.read(buf),
+            FfiConverterSequenceTypeFfiNewMailEvent.read(buf),
         )
     }
 
     override fun allocationSize(value: FfiSyncBatchOutcome) = (
             FfiConverterSequenceTypeFfiSyncStatusEvent.allocationSize(value.`statuses`) +
-            FfiConverterSequenceTypeFfiNewOtpEvent.allocationSize(value.`newOtps`)
+            FfiConverterSequenceTypeFfiNewOtpEvent.allocationSize(value.`newOtps`) +
+            FfiConverterSequenceTypeFfiNewMailEvent.allocationSize(value.`newMails`)
     )
 
     override fun write(value: FfiSyncBatchOutcome, buf: ByteBuffer) {
             FfiConverterSequenceTypeFfiSyncStatusEvent.write(value.`statuses`, buf)
             FfiConverterSequenceTypeFfiNewOtpEvent.write(value.`newOtps`, buf)
+            FfiConverterSequenceTypeFfiNewMailEvent.write(value.`newMails`, buf)
     }
 }
 
@@ -3643,7 +3727,8 @@ public object FfiConverterTypeFfiSyncBatchOutcome: FfiConverterRustBuffer<FfiSyn
 
 data class FfiSyncOutcome (
     var `status`: FfiSyncStatusEvent,
-    var `newOtps`: List<FfiNewOtpEvent>
+    var `newOtps`: List<FfiNewOtpEvent>,
+    var `newMails`: List<FfiNewMailEvent>
 ) {
 
     companion object
@@ -3657,17 +3742,20 @@ public object FfiConverterTypeFfiSyncOutcome: FfiConverterRustBuffer<FfiSyncOutc
         return FfiSyncOutcome(
             FfiConverterTypeFfiSyncStatusEvent.read(buf),
             FfiConverterSequenceTypeFfiNewOtpEvent.read(buf),
+            FfiConverterSequenceTypeFfiNewMailEvent.read(buf),
         )
     }
 
     override fun allocationSize(value: FfiSyncOutcome) = (
             FfiConverterTypeFfiSyncStatusEvent.allocationSize(value.`status`) +
-            FfiConverterSequenceTypeFfiNewOtpEvent.allocationSize(value.`newOtps`)
+            FfiConverterSequenceTypeFfiNewOtpEvent.allocationSize(value.`newOtps`) +
+            FfiConverterSequenceTypeFfiNewMailEvent.allocationSize(value.`newMails`)
     )
 
     override fun write(value: FfiSyncOutcome, buf: ByteBuffer) {
             FfiConverterTypeFfiSyncStatusEvent.write(value.`status`, buf)
             FfiConverterSequenceTypeFfiNewOtpEvent.write(value.`newOtps`, buf)
+            FfiConverterSequenceTypeFfiNewMailEvent.write(value.`newMails`, buf)
     }
 }
 
@@ -3905,7 +3993,9 @@ data class FfiUpdateSettingsInput (
     var `theme`: FfiThemeMode?,
     var `accentColor`: kotlin.String?,
     var `notifyOnOtp`: kotlin.Boolean?,
+    var `notifyOnNewMail`: kotlin.Boolean?,
     var `autoCopyOtp`: kotlin.Boolean?,
+    var `autoLoadRemoteImages`: kotlin.Boolean?,
     var `launchOnStartup`: kotlin.Boolean?,
     var `startMinimized`: kotlin.Boolean?,
     var `closeToTray`: kotlin.Boolean?,
@@ -3944,6 +4034,8 @@ public object FfiConverterTypeFfiUpdateSettingsInput: FfiConverterRustBuffer<Ffi
             FfiConverterOptionalBoolean.read(buf),
             FfiConverterOptionalBoolean.read(buf),
             FfiConverterOptionalBoolean.read(buf),
+            FfiConverterOptionalBoolean.read(buf),
+            FfiConverterOptionalBoolean.read(buf),
             FfiConverterOptionalString.read(buf),
             FfiConverterOptionalBoolean.read(buf),
             FfiConverterOptionalTypeFfiPushRelayMode.read(buf),
@@ -3968,7 +4060,9 @@ public object FfiConverterTypeFfiUpdateSettingsInput: FfiConverterRustBuffer<Ffi
             FfiConverterOptionalTypeFfiThemeMode.allocationSize(value.`theme`) +
             FfiConverterOptionalString.allocationSize(value.`accentColor`) +
             FfiConverterOptionalBoolean.allocationSize(value.`notifyOnOtp`) +
+            FfiConverterOptionalBoolean.allocationSize(value.`notifyOnNewMail`) +
             FfiConverterOptionalBoolean.allocationSize(value.`autoCopyOtp`) +
+            FfiConverterOptionalBoolean.allocationSize(value.`autoLoadRemoteImages`) +
             FfiConverterOptionalBoolean.allocationSize(value.`launchOnStartup`) +
             FfiConverterOptionalBoolean.allocationSize(value.`startMinimized`) +
             FfiConverterOptionalBoolean.allocationSize(value.`closeToTray`) +
@@ -3995,7 +4089,9 @@ public object FfiConverterTypeFfiUpdateSettingsInput: FfiConverterRustBuffer<Ffi
             FfiConverterOptionalTypeFfiThemeMode.write(value.`theme`, buf)
             FfiConverterOptionalString.write(value.`accentColor`, buf)
             FfiConverterOptionalBoolean.write(value.`notifyOnOtp`, buf)
+            FfiConverterOptionalBoolean.write(value.`notifyOnNewMail`, buf)
             FfiConverterOptionalBoolean.write(value.`autoCopyOtp`, buf)
+            FfiConverterOptionalBoolean.write(value.`autoLoadRemoteImages`, buf)
             FfiConverterOptionalBoolean.write(value.`launchOnStartup`, buf)
             FfiConverterOptionalBoolean.write(value.`startMinimized`, buf)
             FfiConverterOptionalBoolean.write(value.`closeToTray`, buf)
@@ -5211,6 +5307,34 @@ public object FfiConverterSequenceTypeFfiMessageSummary: FfiConverterRustBuffer<
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeFfiMessageSummary.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeFfiNewMailEvent: FfiConverterRustBuffer<List<FfiNewMailEvent>> {
+    override fun read(buf: ByteBuffer): List<FfiNewMailEvent> {
+        val len = buf.getInt()
+        return List<FfiNewMailEvent>(len) {
+            FfiConverterTypeFfiNewMailEvent.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<FfiNewMailEvent>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeFfiNewMailEvent.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<FfiNewMailEvent>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeFfiNewMailEvent.write(it, buf)
         }
     }
 }

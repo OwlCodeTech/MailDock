@@ -954,7 +954,11 @@ impl Database {
             view.alias_domains = normalize_alias_domains(domains)?;
         }
         view.notify_on_otp = input.notify_on_otp.unwrap_or(view.notify_on_otp);
+        view.notify_on_new_mail = input.notify_on_new_mail.unwrap_or(view.notify_on_new_mail);
         view.auto_copy_otp = input.auto_copy_otp.unwrap_or(view.auto_copy_otp);
+        view.auto_load_remote_images = input
+            .auto_load_remote_images
+            .unwrap_or(view.auto_load_remote_images);
         view.launch_on_startup = input.launch_on_startup.unwrap_or(view.launch_on_startup);
         view.start_minimized = input.start_minimized.unwrap_or(view.start_minimized);
         view.close_to_tray = input.close_to_tray.unwrap_or(view.close_to_tray);
@@ -1654,7 +1658,7 @@ mod tests {
     #[test]
     fn settings_clamps() -> AppResult<()> {
         let db = database()?;
-        assert_eq!(db.get_settings_view()?.poll_interval_sec, 60);
+        assert_eq!(db.get_settings_view()?.poll_interval_sec, 30);
         for (poll, max, expected) in [(1, 999, (15, 200)), (9999, 1, (3600, 10))] {
             let input = serde_json::from_value(
                 serde_json::json!({"pollIntervalSec":poll,"maxMessagesPerAccount":max}),
@@ -2098,6 +2102,53 @@ mod tests {
             assert_eq!(matches[0].id, "a1");
             assert_eq!(matches[0].to_raw, "openai@mydomain.com");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn remote_images_and_new_mail_notification_legacy_defaults_and_persistence() -> AppResult<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("settings_v3.db");
+        {
+            let db = Database::open(&path, Arc::new(MemoryVault))?;
+            let fresh = db.get_settings_view()?;
+            assert!(fresh.auto_load_remote_images);
+            assert!(fresh.notify_on_new_mail);
+            assert_eq!(fresh.poll_interval_sec, 30);
+
+            // Simulate a legacy DB row missing autoLoadRemoteImages and notifyOnNewMail.
+            let mut json = serde_json::to_value(AppSettingsView::default())?;
+            json.as_object_mut().unwrap().remove("autoLoadRemoteImages");
+            json.as_object_mut().unwrap().remove("notifyOnNewMail");
+            db.lock()?
+                .execute("UPDATE settings SET view_json=?1", [json.to_string()])?;
+
+            let migrated = db.get_settings_view()?;
+            assert!(migrated.auto_load_remote_images);
+            assert!(migrated.notify_on_new_mail);
+
+            // Toggle both to false and verify persistence across DB reopen.
+            let updated = db.update_settings(&UpdateSettingsInput {
+                auto_load_remote_images: Some(false),
+                notify_on_new_mail: Some(false),
+                ..Default::default()
+            })?;
+            assert!(!updated.auto_load_remote_images);
+            assert!(!updated.notify_on_new_mail);
+        }
+
+        let reopened = Database::open(&path, Arc::new(MemoryVault))?;
+        let persisted = reopened.get_settings_view()?;
+        assert!(!persisted.auto_load_remote_images);
+        assert!(!persisted.notify_on_new_mail);
+
+        // Toggle back selectively: only notify_on_new_mail -> true, auto_load_remote_images stays false.
+        let partial = reopened.update_settings(&UpdateSettingsInput {
+            notify_on_new_mail: Some(true),
+            ..Default::default()
+        })?;
+        assert!(!partial.auto_load_remote_images);
+        assert!(partial.notify_on_new_mail);
         Ok(())
     }
 }

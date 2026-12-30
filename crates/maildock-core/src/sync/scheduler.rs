@@ -9,8 +9,8 @@ use crate::{
         oauth_outlook::{is_token_expiring, refresh_outlook_token},
     },
     models::{
-        AccountRecord, AccountSecret, FolderKind, NewOtpEvent, ProviderKind, ProxyConfig,
-        SyncStatusEvent,
+        AccountRecord, AccountSecret, AppSettingsView, FolderKind, NewMailEvent, NewMessageRecord,
+        NewOtpEvent, ProviderKind, ProxyConfig, SyncStatusEvent,
     },
     vault::{seal_json, unseal_json},
 };
@@ -34,7 +34,9 @@ pub struct SyncEngine {
     poll_wakeup: Arc<Notify>,
 }
 
-fn should_emit_otps(folder: FolderKind, backfill: bool, cursor_reset: bool) -> bool {
+const MAX_NORMAL_MAIL_NOTIFICATIONS_PER_BATCH: usize = 3;
+
+fn should_emit_incoming_notifications(folder: FolderKind, backfill: bool, cursor_reset: bool) -> bool {
     !backfill && !cursor_reset && matches!(folder, FolderKind::Inbox | FolderKind::Junk)
 }
 
@@ -164,13 +166,13 @@ impl SyncEngine {
         let settings = self.db.get_settings_view()?;
         let proxy = self.proxy(account.use_proxy)?;
         let auth = self.stored_secret(&account, proxy.as_ref()).await?.into();
-        let mut res = fetch_latest_messages(&ImapFetchParams {
+        let res = fetch_latest_messages(&ImapFetchParams {
             folder,
             cached_remote_mailbox: cursor.remote_mailbox,
             account_id: account.id.clone(),
             provider: account.provider,
-            email: account.email,
-            host: account.imap_host,
+            email: account.email.clone(),
+            host: account.imap_host.clone(),
             port: account.imap_port,
             use_tls: account.use_tls,
             auth,
@@ -189,12 +191,13 @@ impl SyncEngine {
             return Ok(SyncAccountOutcome {
                 status: event,
                 new_otps: vec![],
+                new_mails: vec![],
             });
         };
         if res.uid_validity_changed {
             self.db.clear_account_folder_messages(id, folder)?;
         }
-        let mut new_ids: HashSet<_> = self
+        let new_ids: HashSet<_> = self
             .db
             .upsert_messages(&res.messages)?
             .into_iter()
@@ -215,51 +218,111 @@ impl SyncEngine {
         event.new_count = new_ids.len() as u32;
         self.events.on_sync_status(&event);
         self.events.on_mail_updated(id, folder, event.new_count);
-        if !account.notify_enabled || !should_emit_otps(folder, backfill, res.uid_validity_changed)
-        {
-            return Ok(SyncAccountOutcome {
-                status: event,
-                new_otps: vec![],
-            });
-        }
-        let mut new_otps = Vec::new();
-        // IMAP may return bodies out of order. Leave the most recent arrival on the clipboard.
-        res.messages.sort_unstable_by_key(|m| m.uid);
-        for msg in res.messages {
-            let Some(code) = msg.otp_code else { continue };
-            if !new_ids.remove(&msg.id) {
-                continue;
-            }
-            let from_name = if msg.from_name.trim().is_empty() {
-                msg.from_email
-            } else {
-                msg.from_name
-            };
-            let key = make_dedup_key(msg.message_id.as_deref(), msg.uid_validity, msg.uid);
-            if !self.db.try_mark_notified(id, &key, now)? {
-                continue;
-            }
-            let otp = NewOtpEvent {
-                auto_copied: false,
-                local_message_id: msg.id,
-                message_id: msg.message_id,
-                uid_validity: msg.uid_validity,
-                uid: msg.uid,
-                account_id: account.id.clone(),
-                account_label: account.label.clone(),
-                account_color: account.color.clone(),
-                from_name,
-                subject: msg.subject,
-                otp_code: code,
-                date_ts: msg.date_ts,
-            };
-            self.events.on_new_otp(&otp);
-            new_otps.push(otp);
-        }
+        let (new_otps, new_mails) = self.emit_incoming_notifications(
+            &account,
+            &settings,
+            folder,
+            backfill,
+            res.uid_validity_changed,
+            res.messages,
+            new_ids,
+            now,
+        )?;
         Ok(SyncAccountOutcome {
             status: event,
             new_otps,
+            new_mails,
         })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn emit_incoming_notifications(
+        &self,
+        account: &AccountRecord,
+        settings: &AppSettingsView,
+        folder: FolderKind,
+        backfill: bool,
+        cursor_reset: bool,
+        mut messages: Vec<NewMessageRecord>,
+        mut new_ids: HashSet<String>,
+        now: i64,
+    ) -> AppResult<(Vec<NewOtpEvent>, Vec<NewMailEvent>)> {
+        if !account.notify_enabled
+            || !should_emit_incoming_notifications(folder, backfill, cursor_reset)
+        {
+            return Ok((vec![], vec![]));
+        }
+        let mut new_otps = Vec::new();
+        let mut normal_candidates = Vec::new();
+        // IMAP may return bodies out of order. Leave the most recent arrival on the clipboard / top.
+        messages.sort_unstable_by_key(|m| m.uid);
+        for msg in messages {
+            if !new_ids.remove(&msg.id) {
+                continue;
+            }
+            if let Some(code) = msg.otp_code {
+                let from_name = if msg.from_name.trim().is_empty() {
+                    msg.from_email
+                } else {
+                    msg.from_name
+                };
+                let key = make_dedup_key(msg.message_id.as_deref(), msg.uid_validity, msg.uid);
+                if !self.db.try_mark_notified(&account.id, &key, now)? {
+                    continue;
+                }
+                let otp = NewOtpEvent {
+                    auto_copied: false,
+                    local_message_id: msg.id,
+                    message_id: msg.message_id,
+                    uid_validity: msg.uid_validity,
+                    uid: msg.uid,
+                    account_id: account.id.clone(),
+                    account_label: account.label.clone(),
+                    account_color: account.color.clone(),
+                    from_name,
+                    subject: msg.subject,
+                    otp_code: code,
+                    date_ts: msg.date_ts,
+                };
+                self.events.on_new_otp(&otp);
+                new_otps.push(otp);
+            } else {
+                normal_candidates.push(msg);
+            }
+        }
+        let mut new_mails = Vec::new();
+        if settings.notify_on_new_mail && !normal_candidates.is_empty() {
+            // Claim at most the 3 newest non-OTP messages per account per batch to prevent floods.
+            for msg in normal_candidates.into_iter().rev() {
+                if new_mails.len() >= MAX_NORMAL_MAIL_NOTIFICATIONS_PER_BATCH {
+                    break;
+                }
+                let key = make_dedup_key(msg.message_id.as_deref(), msg.uid_validity, msg.uid);
+                if !self.db.try_mark_notified(&account.id, &key, now)? {
+                    continue;
+                }
+                new_mails.push(NewMailEvent {
+                    local_message_id: msg.id,
+                    message_id: msg.message_id,
+                    uid_validity: msg.uid_validity,
+                    uid: msg.uid,
+                    account_id: account.id.clone(),
+                    account_label: account.label.clone(),
+                    account_color: account.color.clone(),
+                    from_name: msg.from_name,
+                    from_email: msg.from_email,
+                    subject: msg.subject,
+                    snippet: msg.snippet,
+                    date_ts: msg.date_ts,
+                });
+            }
+            // Restore ascending UID order so the newest notification is delivered last (on top).
+            new_mails.reverse();
+            for mail in &new_mails {
+                self.events.on_new_mail(mail);
+            }
+        }
+        Ok((new_otps, new_mails))
     }
 
     // Space actual starts after taking a permit, even when several queued syncs unblock together.
@@ -302,6 +365,7 @@ impl SyncEngine {
                         .unwrap_or_else(|err| SyncAccountOutcome {
                             status: status(&a.id, "error", Some(err.to_string())),
                             new_otps: vec![],
+                            new_mails: vec![],
                         })
                 }),
         )
@@ -310,6 +374,7 @@ impl SyncEngine {
         for outcome in outcomes {
             batch.statuses.push(outcome.status);
             batch.new_otps.extend(outcome.new_otps);
+            batch.new_mails.extend(outcome.new_mails);
         }
         Ok(batch)
     }
@@ -347,16 +412,305 @@ impl SyncEngine {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::{AuthType, MailCategory};
+    use std::sync::Mutex as StdMutex;
+
+    #[derive(Default)]
+    struct RecordingSink {
+        otps: StdMutex<Vec<NewOtpEvent>>,
+        mails: StdMutex<Vec<NewMailEvent>>,
+    }
+
+    impl EventSink for RecordingSink {
+        fn on_sync_status(&self, _: &SyncStatusEvent) {}
+        fn on_mail_updated(&self, _: &str, _: FolderKind, _: u32) {}
+        fn on_new_otp(&self, event: &NewOtpEvent) {
+            self.otps.lock().unwrap().push(event.clone());
+        }
+        fn on_new_mail(&self, event: &NewMailEvent) {
+            self.mails.lock().unwrap().push(event.clone());
+        }
+    }
+
+    fn test_account(id: &str, notify_enabled: bool) -> AccountRecord {
+        AccountRecord {
+            id: id.into(),
+            provider: ProviderKind::Gmail,
+            label: "Work".into(),
+            color: "#3b82f6".into(),
+            email: format!("{id}@example.org"),
+            imap_host: "imap.gmail.com".into(),
+            imap_port: 993,
+            use_tls: true,
+            auth_type: AuthType::Password,
+            secret_dpapi_b64: String::new(),
+            oauth_client_id: None,
+            use_proxy: false,
+            uid_validity: Some(1),
+            last_uid: Some(10),
+            last_sync_at: Some(100),
+            last_error: None,
+            enabled: true,
+            created_at: 1,
+            notify_enabled,
+        }
+    }
+
+    fn test_message(
+        account_id: &str,
+        uid: u32,
+        otp_code: Option<&str>,
+    ) -> NewMessageRecord {
+        NewMessageRecord {
+            attachments: vec![],
+            folder: FolderKind::Inbox,
+            category: if otp_code.is_some() {
+                MailCategory::Otp
+            } else {
+                MailCategory::General
+            },
+            has_action_link: false,
+            id: format!("{account_id}-{uid}"),
+            account_id: account_id.into(),
+            uid,
+            uid_validity: 1,
+            message_id: Some(format!("<msg-{uid}@example.org>")),
+            subject: format!("Subject {uid}"),
+            from_name: format!("Sender {uid}"),
+            from_email: format!("sender{uid}@example.org"),
+            to_raw: format!("{account_id}@example.org"),
+            date_ts: 1000 + i64::from(uid),
+            snippet: format!("Snippet {uid}"),
+            text_body: None,
+            html_body: None,
+            otp_code: otp_code.map(str::to_owned),
+            otp_confidence: if otp_code.is_some() { 95 } else { 0 },
+            fetched_at: 2000,
+        }
+    }
 
     #[test]
-    fn otp_events_only_for_incoming_incremental_syncs() {
+    fn incoming_notifications_only_for_incoming_incremental_syncs() {
         for folder in [FolderKind::Inbox, FolderKind::Junk] {
-            assert!(should_emit_otps(folder, false, false));
-            assert!(!should_emit_otps(folder, true, false));
-            assert!(!should_emit_otps(folder, false, true));
+            assert!(should_emit_incoming_notifications(folder, false, false));
+            assert!(!should_emit_incoming_notifications(folder, true, false));
+            assert!(!should_emit_incoming_notifications(folder, false, true));
         }
         for folder in [FolderKind::Sent, FolderKind::Drafts, FolderKind::Trash] {
-            assert!(!should_emit_otps(folder, false, false));
+            assert!(!should_emit_incoming_notifications(folder, false, false));
+        }
+    }
+
+    #[test]
+    fn normal_mail_emits_only_new_mail_and_dedups() {
+        let db = Arc::new(Database::open_in_memory(Arc::new(crate::vault::MemoryVault)).unwrap());
+        let sink = Arc::new(RecordingSink::default());
+        let engine = SyncEngine::new(db, sink.clone(), SyncPolicy::desktop());
+        let account = test_account("a", true);
+        let settings = AppSettingsView::default();
+        let msg = test_message("a", 11, None);
+        let new_ids = HashSet::from([msg.id.clone()]);
+
+        let (otps, mails) = engine
+            .emit_incoming_notifications(
+                &account,
+                &settings,
+                FolderKind::Inbox,
+                false,
+                false,
+                vec![msg.clone()],
+                new_ids.clone(),
+                5000,
+            )
+            .unwrap();
+
+        assert!(otps.is_empty());
+        assert_eq!(mails.len(), 1);
+        assert_eq!(mails[0].local_message_id, "a-11");
+        assert_eq!(mails[0].from_name, "Sender 11");
+        assert_eq!(mails[0].from_email, "sender11@example.org");
+        assert_eq!(mails[0].subject, "Subject 11");
+        assert_eq!(mails[0].snippet, "Snippet 11");
+        assert!(sink.otps.lock().unwrap().is_empty());
+        assert_eq!(sink.mails.lock().unwrap().len(), 1);
+
+        // Re-emitting the same dedup key does not duplicate.
+        let (otps2, mails2) = engine
+            .emit_incoming_notifications(
+                &account,
+                &settings,
+                FolderKind::Inbox,
+                false,
+                false,
+                vec![msg],
+                new_ids,
+                5001,
+            )
+            .unwrap();
+        assert!(otps2.is_empty() && mails2.is_empty());
+        assert_eq!(sink.mails.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn otp_mail_emits_only_otp_without_double_firing_new_mail() {
+        let db = Arc::new(Database::open_in_memory(Arc::new(crate::vault::MemoryVault)).unwrap());
+        let sink = Arc::new(RecordingSink::default());
+        let engine = SyncEngine::new(db, sink.clone(), SyncPolicy::desktop());
+        let account = test_account("a", true);
+        let settings = AppSettingsView::default();
+        let otp_msg = test_message("a", 21, Some("482910"));
+        let new_ids = HashSet::from([otp_msg.id.clone()]);
+
+        let (otps, mails) = engine
+            .emit_incoming_notifications(
+                &account,
+                &settings,
+                FolderKind::Inbox,
+                false,
+                false,
+                vec![otp_msg],
+                new_ids,
+                5000,
+            )
+            .unwrap();
+
+        assert_eq!(otps.len(), 1);
+        assert_eq!(otps[0].otp_code, "482910");
+        assert!(mails.is_empty());
+        assert_eq!(sink.otps.lock().unwrap().len(), 1);
+        assert!(sink.mails.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn normal_mail_batch_caps_at_three_newest_in_ascending_order() {
+        let db = Arc::new(Database::open_in_memory(Arc::new(crate::vault::MemoryVault)).unwrap());
+        let sink = Arc::new(RecordingSink::default());
+        let engine = SyncEngine::new(db, sink.clone(), SyncPolicy::desktop());
+        let account = test_account("a", true);
+        let settings = AppSettingsView::default();
+
+        // Out-of-order IMAP batch with 5 normal mails and 1 OTP mail.
+        let msgs = vec![
+            test_message("a", 34, None),
+            test_message("a", 31, None),
+            test_message("a", 35, None),
+            test_message("a", 32, Some("123456")),
+            test_message("a", 33, None),
+            test_message("a", 30, None),
+        ];
+        let new_ids: HashSet<String> = msgs.iter().map(|m| m.id.clone()).collect();
+
+        let (otps, mails) = engine
+            .emit_incoming_notifications(
+                &account,
+                &settings,
+                FolderKind::Inbox,
+                false,
+                false,
+                msgs,
+                new_ids,
+                5000,
+            )
+            .unwrap();
+
+        assert_eq!(otps.len(), 1);
+        assert_eq!(otps[0].uid, 32);
+        let mail_uids: Vec<u32> = mails.iter().map(|m| m.uid).collect();
+        assert_eq!(mail_uids, vec![33, 34, 35]);
+        let sink_uids: Vec<u32> = sink.mails.lock().unwrap().iter().map(|m| m.uid).collect();
+        assert_eq!(sink_uids, vec![33, 34, 35]);
+    }
+
+    #[test]
+    fn suppressed_folders_backfill_muted_account_and_disabled_setting_emit_nothing() {
+        let db = Arc::new(Database::open_in_memory(Arc::new(crate::vault::MemoryVault)).unwrap());
+        let sink = Arc::new(RecordingSink::default());
+        let engine = SyncEngine::new(db, sink.clone(), SyncPolicy::desktop());
+        let settings = AppSettingsView::default();
+
+        // Backfill, cursor reset, non-incoming folders, and notify_enabled = false emit neither OTP nor normal mail.
+        let cases = [
+            (test_account("a", true), FolderKind::Inbox, true, false),
+            (test_account("a", true), FolderKind::Inbox, false, true),
+            (test_account("a", true), FolderKind::Sent, false, false),
+            (test_account("a", true), FolderKind::Drafts, false, false),
+            (test_account("a", true), FolderKind::Trash, false, false),
+            (test_account("a", false), FolderKind::Inbox, false, false),
+        ];
+        for (idx, (account, folder, backfill, cursor_reset)) in cases.into_iter().enumerate() {
+            let base = 100 + (idx as u32) * 10;
+            let msgs = vec![
+                test_message("a", base, None),
+                test_message("a", base + 1, Some("999888")),
+            ];
+            let new_ids: HashSet<String> = msgs.iter().map(|m| m.id.clone()).collect();
+            let (otps, mails) = engine
+                .emit_incoming_notifications(
+                    &account,
+                    &settings,
+                    folder,
+                    backfill,
+                    cursor_reset,
+                    msgs,
+                    new_ids,
+                    5000,
+                )
+                .unwrap();
+            assert!(otps.is_empty() && mails.is_empty());
+        }
+        assert!(sink.otps.lock().unwrap().is_empty());
+        assert!(sink.mails.lock().unwrap().is_empty());
+
+        // When notify_on_new_mail is false, normal mail is suppressed without consuming dedup key,
+        // while OTP still emits.
+        let disabled_mail = AppSettingsView {
+            notify_on_new_mail: false,
+            ..Default::default()
+        };
+        let account = test_account("a", true);
+        let normal = test_message("a", 200, None);
+        let otp = test_message("a", 201, Some("654321"));
+        let new_ids = HashSet::from([normal.id.clone(), otp.id.clone()]);
+        let (otps, mails) = engine
+            .emit_incoming_notifications(
+                &account,
+                &disabled_mail,
+                FolderKind::Inbox,
+                false,
+                false,
+                vec![normal.clone(), otp],
+                new_ids,
+                5000,
+            )
+            .unwrap();
+        assert_eq!(otps.len(), 1);
+        assert!(mails.is_empty());
+
+        // Re-enabling notify_on_new_mail allows UID 200 to still be claimed (dedup key was not burned).
+        let (otps2, mails2) = engine
+            .emit_incoming_notifications(
+                &account,
+                &settings,
+                FolderKind::Inbox,
+                false,
+                false,
+                vec![normal.clone()],
+                HashSet::from([normal.id]),
+                5001,
+            )
+            .unwrap();
+        assert!(otps2.is_empty());
+        assert_eq!(mails2.len(), 1);
+        assert_eq!(mails2[0].uid, 200);
+    }
+
+    #[test]
+    fn desktop_policy_uses_tighter_jitter() {
+        let policy = SyncPolicy::desktop();
+        assert!((policy.jitter_ratio - 0.10).abs() < f32::EPSILON);
+        for _ in 0..1000 {
+            let delay = compute_jittered_interval(30, policy.jitter_ratio);
+            assert!((Duration::from_secs(27)..=Duration::from_secs(33)).contains(&delay));
         }
     }
 

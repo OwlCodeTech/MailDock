@@ -1,7 +1,7 @@
 use maildock_core::{
     db::Database,
     events::EventSink,
-    models::{FolderKind, NewOtpEvent, SyncStatusEvent},
+    models::{FolderKind, NewMailEvent, NewOtpEvent, SyncStatusEvent},
     push::{dispatch_push_notification, PushOtpPayload},
 };
 use std::sync::Arc;
@@ -71,5 +71,75 @@ impl EventSink for TauriEventSink {
                 }
             });
         }
+    }
+    fn on_new_mail(&self, event: &NewMailEvent) {
+        let app = &self.app;
+        let settings = self.db.get_settings_view().unwrap_or_default();
+        if !settings.notify_on_new_mail {
+            return;
+        }
+        let mut mail = event.clone();
+        // Keep messageId aligned with localMessageId so React can open the local row either way.
+        mail.message_id = Some(mail.local_message_id.clone());
+        let _ = app.emit("mail:new", &mail);
+
+        let sender_display = if event.from_name.trim().is_empty() {
+            let email = event.from_email.trim();
+            if email.is_empty() {
+                "新邮件"
+            } else {
+                email
+            }
+        } else {
+            event.from_name.trim()
+        };
+        let title = format!("{sender_display} · {}", event.account_label);
+        let body = format_mail_notification_body(&event.subject, &event.snippet);
+        if let Err(e) = app
+            .notification()
+            .builder()
+            .title(title)
+            .body(body)
+            .show()
+        {
+            tracing::warn!("无法发送新邮件系统通知: {e}");
+        }
+    }
+}
+
+fn format_mail_notification_body(subject: &str, snippet: &str) -> String {
+    const MAX_CHARS: usize = 140;
+    let subj = subject.trim();
+    let subj = if subj.is_empty() { "(无主题)" } else { subj };
+    let clean_snippet: String = snippet.split_whitespace().collect::<Vec<_>>().join(" ");
+    let combined = if clean_snippet.is_empty() {
+        subj.to_string()
+    } else {
+        format!("{subj}\n{clean_snippet}")
+    };
+    if combined.chars().count() <= MAX_CHARS {
+        combined
+    } else {
+        let mut truncated: String = combined.chars().take(MAX_CHARS - 1).collect();
+        truncated.push('…');
+        truncated
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::format_mail_notification_body;
+
+    #[test]
+    fn formats_and_truncates_mail_notification_body_safely() {
+        assert_eq!(format_mail_notification_body("", ""), "(无主题)");
+        assert_eq!(
+            format_mail_notification_body("  订单已发货  ", "  您的包裹\n  已在途中 "),
+            "订单已发货\n您的包裹 已在途中"
+        );
+        let long_snippet = "你好世界".repeat(50);
+        let body = format_mail_notification_body("重要通知", &long_snippet);
+        assert_eq!(body.chars().count(), 140);
+        assert!(body.ends_with('…'));
     }
 }
