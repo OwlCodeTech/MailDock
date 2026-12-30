@@ -2161,10 +2161,11 @@ export default function App() {
         />
       ) : (
         <>
-          {/* Middle Pane: Unified / Filtered Timeline */}
+          {/* Middle Pane: Unified / Filtered Timeline (expands full-width when reader is closed) */}
           <MessageList
             ref={searchInputRef}
             width={listWidth}
+            isExpanded={selectedMessageId === null}
             accounts={accounts}
             messages={messages}
             aliasDomains={settings.aliasDomains}
@@ -2227,78 +2228,86 @@ export default function App() {
             }}
           />
 
-          {/* Resize Handle: MessageList <-> MessageReader */}
-          <div
-            role="separator"
-            aria-orientation="vertical"
-            aria-label="调整邮件列表宽度"
-            onMouseDown={(e) => startResize("list", e)}
-            className="group relative z-20 w-0 shrink-0 cursor-col-resize"
-          >
-            <div className="absolute inset-y-0 -left-[3px] w-[7px]">
+          {selectedMessageId !== null && (
+            <>
+              {/* Resize Handle: MessageList <-> MessageReader */}
               <div
-                className={`mx-auto h-full w-px transition-colors duration-150 ${
-                  draggingPane === "list"
-                    ? "bg-[var(--accent)] opacity-75"
-                    : "bg-transparent group-hover:bg-[var(--accent)] group-hover:opacity-45"
-                }`}
-              />
-            </div>
-          </div>
+                role="separator"
+                aria-orientation="vertical"
+                aria-label="调整邮件列表宽度"
+                onMouseDown={(e) => startResize("list", e)}
+                className="group relative z-20 w-0 shrink-0 cursor-col-resize"
+              >
+                <div className="absolute inset-y-0 -left-[3px] w-[7px]">
+                  <div
+                    className={`mx-auto h-full w-px transition-colors duration-150 ${
+                      draggingPane === "list"
+                        ? "bg-[var(--accent)] opacity-75"
+                        : "bg-transparent group-hover:bg-[var(--accent)] group-hover:opacity-45"
+                    }`}
+                  />
+                </div>
+              </div>
 
-          {/* Right Pane: Sandboxed Email Reader + OTP Hero + Magic Links + Attachments + Dark Reader */}
-          <MessageReader
-            detail={messageDetail}
-            aliasDomains={settings.aliasDomains}
-            isLoading={detailLoading}
-            isLoadingImages={detailLoadingImages}
-            isDarkTheme={isDarkTheme}
-            useDarkReader={useDarkReader}
-            error={detailError}
-            onRetry={() => {
-              if (selectedMessageId) {
-                void loadMessageDetailById(
-                  selectedMessageId,
-                  settings.autoLoadRemoteImages
-                );
-              }
-            }}
-            onLoadRemoteImages={() => {
-              if (selectedMessageId) {
-                void loadMessageDetailById(
-                  selectedMessageId,
-                  true,
-                  undefined,
-                  true
-                );
-              }
-            }}
-            onAlwaysLoadRemoteImages={() => void handleAlwaysLoadRemoteImages()}
-            onToggleDarkReader={handleToggleDarkReader}
-            onToggleRead={(id, nextIsRead) =>
-              void handleToggleRead(id, nextIsRead)
-            }
-            onToggleStar={(id, nextStarred) =>
-              void handleToggleStar(id, nextStarred)
-            }
-            onReply={(detail) => handleOpenComposeForDetail("reply", detail)}
-            onReplyAll={(detail) =>
-              handleOpenComposeForDetail("replyAll", detail)
-            }
-            onForward={(detail) =>
-              handleOpenComposeForDetail("forward", detail)
-            }
-            onDelete={(detail) =>
-              void handleRequestDeleteMessage(detail.summary)
-            }
-            onClose={handleCloseReader}
-            onCopyOtp={handleCopyOtp}
-            onOpenExternalUrl={handleOpenExternalUrl}
-            onDownloadAttachment={handleDownloadAttachmentInReader}
-            onOpenLocalAttachment={handleOpenLocalAttachmentInReader}
-            onRevealLocalAttachment={handleRevealLocalAttachmentInReader}
-            onDeleteLocalAttachment={handleDeleteLocalAttachmentInReader}
-          />
+              {/* Right Pane: Sandboxed Email Reader + OTP Hero + Magic Links + Attachments + Dark Reader */}
+              <MessageReader
+                detail={messageDetail}
+                aliasDomains={settings.aliasDomains}
+                isLoading={detailLoading}
+                isLoadingImages={detailLoadingImages}
+                isDarkTheme={isDarkTheme}
+                useDarkReader={useDarkReader}
+                error={detailError}
+                onRetry={() => {
+                  if (selectedMessageId) {
+                    void loadMessageDetailById(
+                      selectedMessageId,
+                      settings.autoLoadRemoteImages
+                    );
+                  }
+                }}
+                onLoadRemoteImages={() => {
+                  if (selectedMessageId) {
+                    void loadMessageDetailById(
+                      selectedMessageId,
+                      true,
+                      undefined,
+                      true
+                    );
+                  }
+                }}
+                onAlwaysLoadRemoteImages={() =>
+                  void handleAlwaysLoadRemoteImages()
+                }
+                onToggleDarkReader={handleToggleDarkReader}
+                onToggleRead={(id, nextIsRead) =>
+                  void handleToggleRead(id, nextIsRead)
+                }
+                onToggleStar={(id, nextStarred) =>
+                  void handleToggleStar(id, nextStarred)
+                }
+                onReply={(detail) =>
+                  handleOpenComposeForDetail("reply", detail)
+                }
+                onReplyAll={(detail) =>
+                  handleOpenComposeForDetail("replyAll", detail)
+                }
+                onForward={(detail) =>
+                  handleOpenComposeForDetail("forward", detail)
+                }
+                onDelete={(detail) =>
+                  void handleRequestDeleteMessage(detail.summary)
+                }
+                onClose={handleCloseReader}
+                onCopyOtp={handleCopyOtp}
+                onOpenExternalUrl={handleOpenExternalUrl}
+                onDownloadAttachment={handleDownloadAttachmentInReader}
+                onOpenLocalAttachment={handleOpenLocalAttachmentInReader}
+                onRevealLocalAttachment={handleRevealLocalAttachmentInReader}
+                onDeleteLocalAttachment={handleDeleteLocalAttachmentInReader}
+              />
+            </>
+          )}
         </>
       )}
 
