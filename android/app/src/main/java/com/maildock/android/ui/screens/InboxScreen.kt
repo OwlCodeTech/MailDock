@@ -1,11 +1,22 @@
 package com.maildock.android.ui.screens
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -14,10 +25,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -25,39 +36,47 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Forward
+import androidx.compose.material.icons.automirrored.outlined.Reply
+import androidx.compose.material.icons.automirrored.outlined.ReplyAll
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.DoneAll
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.MailOutline
 import androidx.compose.material.icons.outlined.MarkEmailRead
 import androidx.compose.material.icons.outlined.MarkEmailUnread
 import androidx.compose.material.icons.outlined.Menu
+import androidx.compose.material.icons.outlined.PersonSearch
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.StarOutline
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.SwipeToDismissBox
-import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
-import androidx.compose.material3.rememberSwipeToDismissBoxState
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -66,16 +85,23 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.maildock.android.ui.MailDockViewModel
 import com.maildock.android.ui.components.ActionLinkPill
 import com.maildock.android.ui.components.CategoryPill
 import com.maildock.android.ui.components.InlineOtpChip
 import com.maildock.android.ui.components.LiquidGlassPill
+import com.maildock.android.ui.components.LiquidGlassSurface
 import com.maildock.android.ui.components.LiquidGlassTopBar
 import com.maildock.android.ui.components.LocalFloatingNavBarClearance
 import com.maildock.android.ui.components.ZeroAccountOnboardingCard
@@ -90,8 +116,12 @@ import com.maildock.android.ui.util.extractRecipientAlias
 import com.maildock.android.ui.util.formatRelativeTimeZh
 import com.maildock.android.ui.util.parseComposeColor
 import com.maildock.android.ui.util.rememberNowSecTicker
+import kotlinx.coroutines.launch
+import uniffi.maildock_uniffi.FfiFolderKind
 import uniffi.maildock_uniffi.FfiMailCategory
 import uniffi.maildock_uniffi.FfiMessageSummary
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 private val CategoryChoices = listOf(
     null,
@@ -111,6 +141,10 @@ fun InboxScreen(
     onOpenScanTransfer: () -> Unit,
     onOpenAddAccount: () -> Unit,
     onOpenEditAccount: (String) -> Unit,
+    onCompose: () -> Unit,
+    onReplyMessage: (String) -> Unit,
+    onReplyAllMessage: (String) -> Unit,
+    onForwardMessage: (String) -> Unit,
 ) {
     val context = LocalContext.current
     val accounts by viewModel.accounts.collectAsState()
@@ -122,6 +156,8 @@ fun InboxScreen(
     val nowSec = rememberNowSecTicker()
 
     var searchExpanded by remember { mutableStateOf(state.searchQuery.isNotEmpty()) }
+    var actionSheetMessage by remember { mutableStateOf<FfiMessageSummary?>(null) }
+    var pendingPermanentDeleteMessage by remember { mutableStateOf<FfiMessageSummary?>(null) }
 
     val listState = rememberLazyListState()
     val shouldLoadMore by remember(state.messages.size, state.hasMore, state.isLoadingMore) {
@@ -155,7 +191,8 @@ fun InboxScreen(
     }
     val bottomClearance = LocalFloatingNavBarClearance.current
 
-    Column(Modifier.fillMaxSize()) {
+    Box(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize()) {
         LiquidGlassTopBar(
             navigationIcon = if (showDrawerMenuButton) {
                 {
@@ -304,9 +341,10 @@ fun InboxScreen(
                         state = listState,
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(
-                            top = 4.dp,
-                            bottom = bottomClearance + 16.dp,
+                            top = 8.dp,
+                            bottom = bottomClearance + 88.dp,
                         ),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         items(state.messages, key = { it.id }) { msg ->
                             SwipeableMessageRowItem(
@@ -314,23 +352,25 @@ fun InboxScreen(
                                 aliasDomains = aliasDomains,
                                 nowSec = nowSec,
                                 onClick = { onOpenMessage(msg.id) },
+                                onLongPress = { actionSheetMessage = msg },
                                 onCopyOtp = { code ->
                                     copyOtpToClipboard(context, code)
                                     viewModel.emitSnackbar("验证码 $code 已复制")
                                 },
                                 onToggleRead = { nextRead ->
-                                    viewModel.markMessageRead(msg.id, nextRead)
+                                    viewModel.toggleMessageRead(msg.id, nextRead)
                                     viewModel.emitSnackbar(if (nextRead) "已标为已读" else "已标为未读")
                                 },
                                 onToggleStarred = { nextStarred ->
                                     viewModel.toggleMessageStarred(msg.id, nextStarred)
                                     viewModel.emitSnackbar(if (nextStarred) "已加星标" else "已取消星标")
                                 },
-                            )
-                            HorizontalDivider(
-                                thickness = 0.6.dp,
-                                color = MailDockThemeTokens.colors.subtleBorder,
-                                modifier = Modifier.padding(start = 18.dp),
+                                onDeleteImmediate = {
+                                    viewModel.deleteMessage(msg.id)
+                                },
+                                onRequestPermanentDelete = {
+                                    pendingPermanentDeleteMessage = msg
+                                },
                             )
                         }
                         if (state.isLoadingMore) {
@@ -365,6 +405,259 @@ fun InboxScreen(
                 }
             }
         }
+        }
+
+        if (accounts.isNotEmpty()) {
+            LiquidGlassComposeFab(
+                onClick = onCompose,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .navigationBarsPadding()
+                    .padding(end = 18.dp, bottom = bottomClearance + 18.dp),
+            )
+        }
+    }
+
+    actionSheetMessage?.let { targetMsg ->
+        MessageQuickActionsSheet(
+            message = targetMsg,
+            onDismiss = { actionSheetMessage = null },
+            onCopyOtp = { code ->
+                actionSheetMessage = null
+                copyOtpToClipboard(context, code)
+                viewModel.emitSnackbar("验证码 $code 已复制")
+            },
+            onReply = {
+                actionSheetMessage = null
+                onReplyMessage(targetMsg.id)
+            },
+            onReplyAll = {
+                actionSheetMessage = null
+                onReplyAllMessage(targetMsg.id)
+            },
+            onForward = {
+                actionSheetMessage = null
+                onForwardMessage(targetMsg.id)
+            },
+            onToggleRead = {
+                actionSheetMessage = null
+                val nextRead = !targetMsg.isReadLocal
+                viewModel.toggleMessageRead(targetMsg.id, nextRead)
+                viewModel.emitSnackbar(if (nextRead) "已标为已读" else "已标为未读")
+            },
+            onToggleStarred = {
+                actionSheetMessage = null
+                val nextStarred = !targetMsg.isStarred
+                viewModel.toggleMessageStarred(targetMsg.id, nextStarred)
+                viewModel.emitSnackbar(if (nextStarred) "已加星标" else "已取消星标")
+            },
+            onSearchSender = {
+                actionSheetMessage = null
+                searchExpanded = true
+                viewModel.setSearchQuery(targetMsg.fromEmail)
+            },
+            onDelete = {
+                actionSheetMessage = null
+                if (targetMsg.folder == FfiFolderKind.TRASH) {
+                    pendingPermanentDeleteMessage = targetMsg
+                } else {
+                    viewModel.deleteMessage(targetMsg.id)
+                }
+            },
+        )
+    }
+
+    pendingPermanentDeleteMessage?.let { targetMsg ->
+        AlertDialog(
+            onDismissRequest = { pendingPermanentDeleteMessage = null },
+            title = { Text("彻底删除邮件？") },
+            text = {
+                Text("将从本机与服务器回收站永久删除「${targetMsg.subject.ifBlank { "(无主题)" }}」，此操作无法恢复。")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingPermanentDeleteMessage = null
+                        viewModel.deleteMessage(targetMsg.id)
+                    },
+                ) {
+                    Text("彻底删除", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingPermanentDeleteMessage = null }) {
+                    Text("取消")
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun LiquidGlassComposeFab(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    LiquidGlassSurface(
+        modifier = modifier
+            .size(56.dp)
+            .clip(CircleShape)
+            .clickable(onClick = onClick),
+        shape = CircleShape,
+        elevated = true,
+        shadowElevation = 14.dp,
+        accentWashAlpha = 1.25f,
+    ) {
+        Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Edit,
+                contentDescription = "写邮件",
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(24.dp),
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun MessageQuickActionsSheet(
+    message: FfiMessageSummary,
+    onDismiss: () -> Unit,
+    onCopyOtp: (String) -> Unit,
+    onReply: () -> Unit,
+    onReplyAll: () -> Unit,
+    onForward: () -> Unit,
+    onToggleRead: () -> Unit,
+    onToggleStarred: () -> Unit,
+    onSearchSender: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val tokens = MailDockThemeTokens.colors
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val isTrash = message.folder == FfiFolderKind.TRASH
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = tokens.glassElevatedSurface,
+        shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = message.fromName.ifBlank { message.fromEmail },
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = message.subject.ifBlank { "(无主题)" },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            HorizontalDivider(thickness = 0.6.dp, color = tokens.subtleBorder)
+
+            val otp = message.otpCode?.takeIf { it.isNotBlank() }
+            if (otp != null) {
+                QuickActionSheetRow(
+                    icon = Icons.Outlined.ContentCopy,
+                    label = "复制验证码（$otp）",
+                    tint = MaterialTheme.colorScheme.primary,
+                    onClick = { onCopyOtp(otp) },
+                )
+            }
+            QuickActionSheetRow(
+                icon = Icons.AutoMirrored.Outlined.Reply,
+                label = "回复",
+                onClick = onReply,
+            )
+            QuickActionSheetRow(
+                icon = Icons.AutoMirrored.Outlined.ReplyAll,
+                label = "回复全部",
+                onClick = onReplyAll,
+            )
+            QuickActionSheetRow(
+                icon = Icons.AutoMirrored.Outlined.Forward,
+                label = "转发",
+                onClick = onForward,
+            )
+            HorizontalDivider(thickness = 0.6.dp, color = tokens.subtleBorder)
+            QuickActionSheetRow(
+                icon = if (message.isReadLocal) Icons.Outlined.MarkEmailUnread else Icons.Outlined.MarkEmailRead,
+                label = if (message.isReadLocal) "标为未读" else "标为已读",
+                onClick = onToggleRead,
+            )
+            QuickActionSheetRow(
+                icon = if (message.isStarred) Icons.Outlined.StarOutline else Icons.Filled.Star,
+                label = if (message.isStarred) "取消星标" else "加星标",
+                tint = if (message.isStarred) MaterialTheme.colorScheme.onSurface else tokens.starAccent,
+                onClick = onToggleStarred,
+            )
+            if (message.fromEmail.isNotBlank()) {
+                QuickActionSheetRow(
+                    icon = Icons.Outlined.PersonSearch,
+                    label = "查看该发件人往来邮件",
+                    onClick = onSearchSender,
+                )
+            }
+            HorizontalDivider(thickness = 0.6.dp, color = tokens.subtleBorder)
+            QuickActionSheetRow(
+                icon = Icons.Outlined.DeleteOutline,
+                label = if (isTrash) "彻底删除" else "移至回收站",
+                tint = MaterialTheme.colorScheme.error,
+                onClick = onDelete,
+            )
+            Spacer(Modifier.height(10.dp))
+        }
+    }
+}
+
+@Composable
+private fun QuickActionSheetRow(
+    icon: ImageVector,
+    label: String,
+    tint: Color = MaterialTheme.colorScheme.onSurface,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier.size(20.dp),
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyLarge,
+            color = tint,
+            fontWeight = FontWeight.Medium,
+        )
     }
 }
 
@@ -551,115 +844,267 @@ private fun ScopedSyncErrorBanner(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SwipeableMessageRowItem(
     message: FfiMessageSummary,
     aliasDomains: List<String>,
     nowSec: Long,
     onClick: () -> Unit,
+    onLongPress: () -> Unit,
     onCopyOtp: (String) -> Unit,
     onToggleRead: (Boolean) -> Unit,
     onToggleStarred: (Boolean) -> Unit,
+    onDeleteImmediate: () -> Unit,
+    onRequestPermanentDelete: () -> Unit,
 ) {
-    val latestMessage by rememberUpdatedState(message)
-    val latestToggleRead by rememberUpdatedState(onToggleRead)
-    val latestToggleStarred by rememberUpdatedState(onToggleStarred)
     val tokens = MailDockThemeTokens.colors
+    val haptic = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
 
-    val dismissState = rememberSwipeToDismissBoxState(
-        confirmValueChange = { target ->
-            when (target) {
-                SwipeToDismissBoxValue.StartToEnd -> {
-                    latestToggleRead(!latestMessage.isReadLocal)
-                    false
-                }
-                SwipeToDismissBoxValue.EndToStart -> {
-                    latestToggleStarred(!latestMessage.isStarred)
-                    false
-                }
-                SwipeToDismissBoxValue.Settled -> false
-            }
-        },
-    )
+    val offsetX = remember(message.id) { Animatable(0f) }
+    // Track discrete gesture stage for clean haptic transitions:
+    // -1 = left delete armed, 0 = neutral, 1 = right read/unread armed, 2 = right star/unstar armed
+    var armedStage by remember(message.id) { mutableIntStateOf(0) }
+    val isTrash = message.folder == FfiFolderKind.TRASH
+    val cardShape = RoundedCornerShape(16.dp)
 
-    SwipeToDismissBox(
-        state = dismissState,
-        enableDismissFromStartToEnd = true,
-        enableDismissFromEndToStart = true,
-        backgroundContent = {
-            val direction = dismissState.dismissDirection
-            val bgColor = when (direction) {
-                SwipeToDismissBoxValue.StartToEnd -> tokens.linkContainer
-                SwipeToDismissBoxValue.EndToStart -> tokens.securityContainer
-                SwipeToDismissBoxValue.Settled -> Color.Transparent
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp),
+    ) {
+        val widthPx = with(density) { maxWidth.toPx().coerceAtLeast(1f) }
+        val leftDeleteThreshold = widthPx * 0.35f
+        val rightStage1Threshold = widthPx * 0.15f
+        val rightStage2Threshold = widthPx * 0.42f
+        val maxRightDrag = widthPx * 0.62f
+
+        val currentOffset = offsetX.value
+        val leftProgress = if (currentOffset < 0f) (abs(currentOffset) / leftDeleteThreshold).coerceIn(0f, 1.25f) else 0f
+        val leftArmed = currentOffset <= -leftDeleteThreshold
+        val rightStage = when {
+            currentOffset >= rightStage2Threshold -> 2
+            currentOffset >= rightStage1Threshold -> 1
+            else -> 0
+        }
+
+        val targetBgColor = when {
+            currentOffset < -4f -> {
+                if (leftArmed) MaterialTheme.colorScheme.error
+                else MaterialTheme.colorScheme.errorContainer
             }
+            currentOffset > 4f -> {
+                when (rightStage) {
+                    2 -> if (tokens.isDark) Color(0xFF78350F) else Color(0xFFFEF3C7)
+                    else -> MaterialTheme.colorScheme.primaryContainer
+                }
+            }
+            else -> Color.Transparent
+        }
+        val animatedBgColor by animateColorAsState(
+            targetValue = targetBgColor,
+            label = "swipe_bg_color",
+        )
+
+        val dragState = rememberDraggableState { delta ->
+            scope.launch {
+                val rawNext = offsetX.value + delta
+                val dampedNext = when {
+                    rawNext > rightStage2Threshold -> {
+                        val excess = rawNext - rightStage2Threshold
+                        (rightStage2Threshold + excess * 0.45f).coerceAtMost(maxRightDrag)
+                    }
+                    rawNext < -widthPx -> -widthPx
+                    else -> rawNext
+                }
+                offsetX.snapTo(dampedNext)
+
+                val nextStage = when {
+                    dampedNext <= -leftDeleteThreshold -> -1
+                    dampedNext >= rightStage2Threshold -> 2
+                    dampedNext >= rightStage1Threshold -> 1
+                    else -> 0
+                }
+                if (nextStage != armedStage) {
+                    if (nextStage != 0) {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    }
+                    armedStage = nextStage
+                }
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(cardShape),
+        ) {
+            // Swipe Action Background Pill
+            if (abs(currentOffset) > 2f) {
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .clip(cardShape)
+                        .background(animatedBgColor)
+                        .padding(horizontal = 20.dp),
+                ) {
+                    if (currentOffset < 0f) {
+                        val contentColor = if (leftArmed) {
+                            MaterialTheme.colorScheme.onError
+                        } else {
+                            MaterialTheme.colorScheme.onErrorContainer
+                        }
+                        val iconScale = (0.82f + 0.26f * leftProgress.coerceIn(0f, 1f)).coerceIn(0.82f, 1.08f)
+                        val labelText = when {
+                            isTrash && leftArmed -> "彻底删除"
+                            leftArmed -> "松手删除"
+                            else -> "滑动删除"
+                        }
+                        Row(
+                            modifier = Modifier.align(Alignment.CenterEnd),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = labelText,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = contentColor,
+                            )
+                            Icon(
+                                imageVector = Icons.Outlined.DeleteOutline,
+                                contentDescription = labelText,
+                                tint = contentColor,
+                                modifier = Modifier
+                                    .size(22.dp)
+                                    .graphicsLayer {
+                                        scaleX = iconScale
+                                        scaleY = iconScale
+                                    },
+                            )
+                        }
+                    } else {
+                        val isStarStage = rightStage == 2
+                        val rightProgress = if (isStarStage) 1f else (currentOffset / rightStage1Threshold).coerceIn(0f, 1f)
+                        val iconScale = (0.84f + 0.22f * rightProgress).coerceIn(0.84f, 1.06f)
+                        val (icon, label, fgColor) = if (isStarStage) {
+                            val willStar = !message.isStarred
+                            Triple(
+                                if (willStar) Icons.Filled.Star else Icons.Outlined.StarOutline,
+                                if (willStar) "加星标" else "取消星标",
+                                if (tokens.isDark) Color(0xFFFDE68A) else Color(0xFFB45309),
+                            )
+                        } else {
+                            val markRead = !message.isReadLocal
+                            Triple(
+                                if (markRead) Icons.Outlined.MarkEmailRead else Icons.Outlined.MarkEmailUnread,
+                                if (markRead) "标为已读" else "标为未读",
+                                MaterialTheme.colorScheme.onPrimaryContainer,
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.align(Alignment.CenterStart),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                imageVector = icon,
+                                contentDescription = label,
+                                tint = fgColor,
+                                modifier = Modifier
+                                    .size(21.dp)
+                                    .graphicsLayer {
+                                        scaleX = iconScale
+                                        scaleY = iconScale
+                                    },
+                            )
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = fgColor,
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Foreground Message Card
             Box(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .background(bgColor)
-                    .padding(horizontal = 20.dp),
+                    .fillMaxWidth()
+                    .offset { IntOffset(offsetX.value.roundToInt(), 0) }
+                    .draggable(
+                        state = dragState,
+                        orientation = Orientation.Horizontal,
+                        onDragStopped = {
+                            val finalOffset = offsetX.value
+                            armedStage = 0
+                            scope.launch {
+                                when {
+                                    finalOffset <= -leftDeleteThreshold -> {
+                                        if (isTrash) {
+                                            offsetX.animateTo(
+                                                0f,
+                                                spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMedium),
+                                            )
+                                            onRequestPermanentDelete()
+                                        } else {
+                                            offsetX.animateTo(-widthPx, tween(durationMillis = 180))
+                                            onDeleteImmediate()
+                                        }
+                                    }
+                                    finalOffset >= rightStage2Threshold -> {
+                                        onToggleStarred(!message.isStarred)
+                                        offsetX.animateTo(
+                                            0f,
+                                            spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMedium),
+                                        )
+                                    }
+                                    finalOffset >= rightStage1Threshold -> {
+                                        onToggleRead(!message.isReadLocal)
+                                        offsetX.animateTo(
+                                            0f,
+                                            spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMedium),
+                                        )
+                                    }
+                                    else -> {
+                                        offsetX.animateTo(
+                                            0f,
+                                            spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMedium),
+                                        )
+                                    }
+                                }
+                            }
+                        },
+                    ),
             ) {
-                if (direction == SwipeToDismissBoxValue.StartToEnd) {
-                    val markAsRead = !message.isReadLocal
-                    Row(
-                        modifier = Modifier.align(Alignment.CenterStart),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Icon(
-                            imageVector = if (markAsRead) Icons.Outlined.MarkEmailRead else Icons.Outlined.MarkEmailUnread,
-                            contentDescription = null,
-                            tint = tokens.linkContent,
-                            modifier = Modifier.size(20.dp),
-                        )
-                        Text(
-                            text = if (markAsRead) "标为已读" else "标为未读",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = tokens.linkContent,
-                        )
-                    }
-                } else if (direction == SwipeToDismissBoxValue.EndToStart) {
-                    val willStar = !message.isStarred
-                    Row(
-                        modifier = Modifier.align(Alignment.CenterEnd),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text(
-                            text = if (willStar) "加星标" else "取消星标",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = tokens.securityContent,
-                        )
-                        Icon(
-                            imageVector = if (willStar) Icons.Filled.Star else Icons.Outlined.StarOutline,
-                            contentDescription = null,
-                            tint = tokens.starAccent,
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
-                }
+                MessageRowItem(
+                    message = message,
+                    aliasDomains = aliasDomains,
+                    nowSec = nowSec,
+                    onClick = onClick,
+                    onLongPress = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onLongPress()
+                    },
+                    onCopyOtp = onCopyOtp,
+                    onToggleStarred = { onToggleStarred(!message.isStarred) },
+                )
             }
-        },
-        content = {
-            MessageRowItem(
-                message = message,
-                aliasDomains = aliasDomains,
-                nowSec = nowSec,
-                onClick = onClick,
-                onCopyOtp = onCopyOtp,
-                onToggleStarred = { onToggleStarred(!message.isStarred) },
-            )
-        },
-    )
+        }
+    }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun MessageRowItem(
     message: FfiMessageSummary,
     aliasDomains: List<String>,
     nowSec: Long,
     onClick: () -> Unit,
+    onLongPress: () -> Unit,
     onCopyOtp: (String) -> Unit,
     onToggleStarred: () -> Unit,
 ) {
@@ -668,158 +1113,145 @@ private fun MessageRowItem(
     val highlightUnreadSecurity = unread && message.category == FfiMailCategory.SECURITY
     val securityAccentColor = tokens.securityAccent
 
-    val accountDotColor = parseComposeColor(message.accountColor, MaterialTheme.colorScheme.primary)
     val recipientAlias = remember(message.toRaw, message.accountEmail, aliasDomains) {
         extractRecipientAlias(message.toRaw, message.accountEmail, aliasDomains)
     }
     val showCategoryPill = message.category != FfiMailCategory.GENERAL && message.category != FfiMailCategory.OTP
     val showActionLinkPill = !showCategoryPill && message.hasActionLink && message.otpCode.isNullOrBlank()
+    val hasMetaRow = recipientAlias != null || showCategoryPill || showActionLinkPill
 
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surface)
-            .drawBehind {
-                if (highlightUnreadSecurity) {
-                    drawRect(
-                        color = securityAccentColor,
-                        topLeft = Offset.Zero,
-                        size = Size(3.dp.toPx(), size.height),
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        color = tokens.cardSurface,
+        border = BorderStroke(0.75.dp, tokens.subtleBorder),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .drawBehind {
+                    if (highlightUnreadSecurity) {
+                        drawRect(
+                            color = securityAccentColor,
+                            topLeft = Offset.Zero,
+                            size = Size(3.dp.toPx(), size.height),
+                        )
+                    }
+                }
+                .combinedClickable(
+                    onClick = onClick,
+                    onLongClick = onLongPress,
+                )
+                .padding(start = 15.dp, end = 10.dp, top = 12.dp, bottom = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (unread) {
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(if (highlightUnreadSecurity) tokens.securityAccent else tokens.unreadDot),
+                    )
+                    Spacer(Modifier.width(7.dp))
+                }
+                Text(
+                    text = message.fromName.ifBlank { message.fromEmail },
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = if (unread) FontWeight.SemiBold else FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = formatRelativeTimeZh(message.dateTs, nowMs = nowSec * 1000L),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (unread) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.width(2.dp))
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onToggleStarred),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = if (message.isStarred) Icons.Filled.Star else Icons.Outlined.StarOutline,
+                        contentDescription = if (message.isStarred) "取消星标" else "加星标",
+                        tint = if (message.isStarred) tokens.starAccent
+                        else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+                        modifier = Modifier.size(17.dp),
                     )
                 }
             }
-            .clickable(onClick = onClick)
-            .padding(start = 18.dp, end = 12.dp, top = 13.dp, bottom = 13.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (unread) {
-                Box(
-                    modifier = Modifier
-                        .size(7.dp)
-                        .clip(CircleShape)
-                        .background(if (highlightUnreadSecurity) tokens.securityAccent else tokens.unreadDot),
-                )
-                Spacer(Modifier.width(7.dp))
-            }
-            Text(
-                text = message.fromName.ifBlank { message.fromEmail },
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = if (unread) FontWeight.SemiBold else FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            Spacer(Modifier.width(8.dp))
-            Text(
-                text = formatRelativeTimeZh(message.dateTs, nowMs = nowSec * 1000L),
-                style = MaterialTheme.typography.bodySmall,
-                color = if (unread) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.width(2.dp))
-            Box(
-                modifier = Modifier
-                    .size(28.dp)
-                    .clip(CircleShape)
-                    .clickable(onClick = onToggleStarred),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = if (message.isStarred) Icons.Filled.Star else Icons.Outlined.StarOutline,
-                    contentDescription = if (message.isStarred) "取消星标" else "加星标",
-                    tint = if (message.isStarred) tokens.starAccent
-                    else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
-                    modifier = Modifier.size(17.dp),
-                )
-            }
-        }
 
-        Text(
-            text = message.subject.ifBlank { "(无主题)" },
-            style = MaterialTheme.typography.bodyMedium,
-            fontWeight = if (unread) FontWeight.SemiBold else FontWeight.Normal,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(end = 6.dp),
-        )
-
-        if (message.snippet.isNotBlank()) {
             Text(
-                text = message.snippet,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                text = message.subject.ifBlank { "(无主题)" },
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = if (unread) FontWeight.SemiBold else FontWeight.Normal,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(end = 6.dp),
             )
-        }
 
-        // Quiet single metadata line: minimal account dot + label, optional recipient alias, and at most one semantic tag.
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 2.dp, end = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                modifier = if (recipientAlias == null) {
-                    Modifier.weight(1f, fill = false)
-                } else {
-                    Modifier.widthIn(max = 112.dp)
-                },
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(6.dp)
-                        .clip(CircleShape)
-                        .background(accountDotColor),
-                )
+            if (message.snippet.isNotBlank()) {
                 Text(
-                    text = message.accountLabel,
-                    style = MaterialTheme.typography.labelMedium,
+                    text = message.snippet,
+                    style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(end = 6.dp),
                 )
             }
-            if (recipientAlias != null) {
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
-                    modifier = Modifier.weight(1f, fill = false),
+
+            if (hasMetaRow) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 2.dp, end = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text(
-                        text = "→ $recipientAlias",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                    )
+                    if (recipientAlias != null) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
+                            modifier = Modifier.weight(1f, fill = false),
+                        ) {
+                            Text(
+                                text = "→ $recipientAlias",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
+                    if (showCategoryPill) {
+                        CategoryPill(category = message.category)
+                    } else if (showActionLinkPill) {
+                        ActionLinkPill()
+                    }
                 }
             }
-            if (showCategoryPill) {
-                CategoryPill(category = message.category)
-            } else if (showActionLinkPill) {
-                ActionLinkPill()
-            }
-        }
 
-        val otp = message.otpCode
-        if (!otp.isNullOrBlank()) {
-            Spacer(Modifier.height(2.dp))
-            InlineOtpChip(
-                otpCode = otp,
-                dateTs = message.dateTs,
-                nowSec = nowSec,
-                onCopy = { onCopyOtp(otp) },
-            )
+            val otp = message.otpCode
+            if (!otp.isNullOrBlank()) {
+                Spacer(Modifier.height(2.dp))
+                InlineOtpChip(
+                    otpCode = otp,
+                    dateTs = message.dateTs,
+                    nowSec = nowSec,
+                    onCopy = { onCopyOtp(otp) },
+                )
+            }
         }
     }
 }

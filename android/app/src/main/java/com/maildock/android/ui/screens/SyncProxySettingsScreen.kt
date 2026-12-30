@@ -1,6 +1,7 @@
 package com.maildock.android.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -81,7 +82,7 @@ fun SyncProxySettingsScreen(
     var clearProxyPassword by remember { mutableStateOf(false) }
 
     var pollIntervalSec by remember(settings) {
-        mutableStateOf((settings?.pollIntervalSec ?: 60uL).toString())
+        mutableStateOf((settings?.pollIntervalSec ?: 30uL).toString())
     }
     var maxMessages by remember(settings) {
         mutableStateOf((settings?.maxMessagesPerAccount ?: 50u).toString())
@@ -90,7 +91,9 @@ fun SyncProxySettingsScreen(
     var accentColor by remember(settings) { mutableStateOf(settings?.accentColor ?: DEFAULT_ACCENT_COLOR_ID) }
     var showPaletteSheet by remember { mutableStateOf(false) }
     var notifyOnOtp by remember(settings) { mutableStateOf(settings?.notifyOnOtp ?: true) }
+    var notifyOnNewMail by remember(settings) { mutableStateOf(settings?.notifyOnNewMail ?: true) }
     var autoCopyOtp by remember(settings) { mutableStateOf(settings?.autoCopyOtp ?: false) }
+    var autoLoadRemoteImages by remember(settings) { mutableStateOf(settings?.autoLoadRemoteImages ?: true) }
     var htmlDefault by remember(mobilePrefs.backgroundHtmlDefault) {
         mutableStateOf(mobilePrefs.backgroundHtmlDefault)
     }
@@ -226,12 +229,17 @@ fun SyncProxySettingsScreen(
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf(30, 60, 120, 300).forEach { sec ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        listOf(15, 30, 60, 120, 300).forEach { sec ->
                             FilterChip(
                                 selected = pollIntervalSec == sec.toString(),
                                 onClick = { pollIntervalSec = sec.toString() },
-                                label = { Text("${sec}s") },
+                                label = { Text("$sec 秒") },
                             )
                         }
                     }
@@ -305,6 +313,13 @@ fun SyncProxySettingsScreen(
                     HorizontalDivider(thickness = 0.6.dp, color = tokens.subtleBorder)
 
                     SettingSwitchRow(
+                        title = "新邮件弹窗提醒",
+                        subtitle = "收到普通新邮件时弹出高优先级横幅提醒并预览发件人与正文摘要",
+                        checked = notifyOnNewMail,
+                        onCheckedChange = { notifyOnNewMail = it },
+                    )
+
+                    SettingSwitchRow(
                         title = "新验证码系统通知",
                         subtitle = "收到新验证码邮件时弹出高优先级通知并附带一键复制按钮",
                         checked = notifyOnOtp,
@@ -316,6 +331,13 @@ fun SyncProxySettingsScreen(
                         subtitle = "仅对增量新到达邮件生效，首次历史回填 30 封不会覆盖剪贴板",
                         checked = autoCopyOtp,
                         onCheckedChange = { autoCopyOtp = it },
+                    )
+
+                    SettingSwitchRow(
+                        title = "自动加载远程图片",
+                        subtitle = "阅读 HTML 邮件时自动显示远程图片，关闭可拦截追踪像素",
+                        checked = autoLoadRemoteImages,
+                        onCheckedChange = { autoLoadRemoteImages = it },
                     )
 
                     SettingSwitchRow(
@@ -376,7 +398,9 @@ fun SyncProxySettingsScreen(
                                 theme = theme,
                                 accentColor = accentColor,
                                 notifyOnOtp = notifyOnOtp,
+                                notifyOnNewMail = notifyOnNewMail,
                                 autoCopyOtp = autoCopyOtp,
+                                autoLoadRemoteImages = autoLoadRemoteImages,
                                 outlookDefaultClientId = outlookClientId.trim(),
                             ),
                         )

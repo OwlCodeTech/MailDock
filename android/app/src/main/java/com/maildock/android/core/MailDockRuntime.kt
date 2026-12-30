@@ -2,6 +2,7 @@ package com.maildock.android.core
 
 import android.content.Context
 import com.maildock.android.MailDockApplication
+import com.maildock.android.notification.MailAlert
 import com.maildock.android.notification.OtpAlert
 import com.maildock.android.notification.OtpNotificationManager
 import com.maildock.android.push.PushPayloadProcessor
@@ -31,6 +32,11 @@ class MailDockRuntime internal constructor(private val context: Context) {
         },
         notifyOtp = { event, settings ->
             deliverNewOtp(OtpAlert.from(event), settings)
+        },
+        notifyMail = { event, settings ->
+            if (settings.notifyOnNewMail) {
+                notifications.showNewMailNotification(MailAlert.from(event))
+            }
         },
     )
     val payloads = PushPayloadProcessor(

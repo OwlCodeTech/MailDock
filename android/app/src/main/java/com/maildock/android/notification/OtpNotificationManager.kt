@@ -13,8 +13,57 @@ import androidx.core.app.NotificationCompat
 import com.maildock.android.MainActivity
 import com.maildock.android.R
 import com.maildock.android.sync.SyncNowReceiver
+import uniffi.maildock_uniffi.FfiNewMailEvent
 import uniffi.maildock_uniffi.FfiNewOtpEvent
 import uniffi.maildock_uniffi.FfiPushOtpPayload
+
+data class MailAlert(
+    val accountId: String,
+    val accountLabel: String,
+    val fromName: String,
+    val fromEmail: String,
+    val subject: String,
+    val snippet: String,
+    val dedupKey: String,
+    val localMessageId: String? = null,
+) {
+    val senderDisplay: String
+        get() = fromName.trim().ifBlank { fromEmail.trim().ifBlank { "未知发件人" } }
+
+    // Reserve positive IDs for the ongoing service and namespace separately from OTP alerts.
+    val notificationId: Int
+        get() = ("mail\u0000$accountId\u0000$dedupKey".hashCode() or Int.MIN_VALUE)
+
+    companion object {
+        private fun key(mid: String?, validity: UInt, uid: UInt) =
+            mid?.trim()?.takeIf(String::isNotEmpty)?.let { "mid:$it" } ?: "uid:$validity:$uid"
+
+        fun from(event: FfiNewMailEvent) = with(event) {
+            MailAlert(
+                accountId = accountId,
+                accountLabel = accountLabel,
+                fromName = fromName,
+                fromEmail = fromEmail,
+                subject = subject,
+                snippet = snippet,
+                dedupKey = key(messageId, uidValidity, uid),
+                localMessageId = localMessageId,
+            )
+        }
+    }
+}
+
+fun formatNewMailNotificationTitle(mail: MailAlert): String =
+    "${mail.senderDisplay} · ${mail.accountLabel}"
+
+fun formatNewMailNotificationText(mail: MailAlert): String =
+    mail.subject.trim().ifBlank { "(无主题)" }
+
+fun formatNewMailNotificationBigText(mail: MailAlert): String {
+    val subject = formatNewMailNotificationText(mail)
+    val snippet = mail.snippet.trim()
+    return if (snippet.isNotEmpty()) "$subject\n$snippet" else subject
+}
 
 data class OtpAlert(
     val accountId: String,
@@ -77,6 +126,8 @@ class OtpNotificationManager(private val context: Context) {
         const val EXTRA_NOTIFICATION_ID = "notificationId"
         const val EXTRA_MESSAGE_ID = "messageId"
         const val SERVICE_ID = 101
+        const val NEW_MAIL = "maildock_new_mail"
+        private const val LEGACY_MAIL = "maildock_mail"
         private const val OTP = "maildock_otp"
         private const val SERVICE = "maildock_sync_service"
         private const val FLAGS = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
@@ -85,13 +136,18 @@ class OtpNotificationManager(private val context: Context) {
     private val manager = context.getSystemService(NotificationManager::class.java)
 
     fun createChannels() {
+        runCatching { manager.deleteNotificationChannel(LEGACY_MAIL) }
         manager.createNotificationChannels(listOf(
             NotificationChannel(OTP, "验证码提醒", NotificationManager.IMPORTANCE_HIGH).apply {
                 enableVibration(true)
                 setShowBadge(true)
                 lockscreenVisibility = Notification.VISIBILITY_SECRET
             },
-            NotificationChannel("maildock_mail", "新邮件提醒", NotificationManager.IMPORTANCE_DEFAULT),
+            NotificationChannel(NEW_MAIL, "新邮件提醒", NotificationManager.IMPORTANCE_HIGH).apply {
+                enableVibration(true)
+                setShowBadge(true)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            },
             NotificationChannel(SERVICE, "后台收信保活", NotificationManager.IMPORTANCE_MIN).apply {
                 enableVibration(false)
                 setSound(null, null)
@@ -127,6 +183,28 @@ class OtpNotificationManager(private val context: Context) {
             .addAction(0, "复制验证码", PendingIntent.getBroadcast(context, id, copy, FLAGS))
             .build()
         manager.notify(id, notification)
+    }
+
+    fun showNewMailNotification(mail: MailAlert) {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) return
+        val id = mail.notificationId
+        val subjectText = formatNewMailNotificationText(mail)
+        val builder = NotificationCompat.Builder(context, NEW_MAIL)
+            .setSmallIcon(R.drawable.ic_maildock)
+            .setContentTitle(formatNewMailNotificationTitle(mail))
+            .setContentText(subjectText)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setAutoCancel(true)
+            .setContentIntent(open(id, mail.localMessageId))
+        if (mail.snippet.isNotBlank()) {
+            builder.setStyle(
+                NotificationCompat.BigTextStyle().bigText(formatNewMailNotificationBigText(mail)),
+            )
+        }
+        manager.notify(id, builder.build())
     }
 
     fun buildKeepAliveNotification(statusText: String): Notification {
