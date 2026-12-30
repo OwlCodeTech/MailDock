@@ -45,7 +45,20 @@ pub struct ExportConfigOutput {
 
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct ExportVaultEntry {
+    pub entry_kind: VaultEntryKind,
+    pub title: String,
+    pub username: Option<String>,
+    pub password: Option<String>,
+    pub url: Option<String>,
+    pub note: String,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ExportAccount {
+    #[serde(default)]
+    pub vault_entries: Vec<ExportVaultEntry>,
     pub id: String,
     pub provider: ProviderKind,
     pub label: String,
@@ -312,7 +325,20 @@ pub fn export_from_database(db: &Database, input: &ExportConfigInput) -> AppResu
             continue;
         }
         let secret = unseal_json(db.vault.as_ref(), &a.secret_dpapi_b64)?;
+        let vault_entries = db
+            .list_vault_entries(Some(&a.id), None)?
+            .into_iter()
+            .map(|v| ExportVaultEntry {
+                entry_kind: v.entry_kind,
+                title: v.title,
+                username: v.username,
+                password: v.password,
+                url: v.url,
+                note: v.note,
+            })
+            .collect();
         accounts.push(ExportAccount {
+            vault_entries,
             id: a.id,
             provider: a.provider,
             label: a.label,

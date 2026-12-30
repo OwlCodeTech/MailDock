@@ -1,3 +1,7 @@
+mod attachments;
+mod vault_entries;
+pub use attachments::StoredAttachmentRecord;
+
 use crate::{
     error::{AppError, AppResult},
     models::*,
@@ -220,6 +224,8 @@ impl Database {
             }
         }
         migrate_messages(&tx)?;
+        tx.execute_batch(vault_entries::SCHEMA)?;
+        tx.execute_batch(attachments::SCHEMA)?;
         tx.execute(
             "INSERT OR IGNORE INTO settings(id,view_json) VALUES(1,?1)",
             [serde_json::to_string(&AppSettingsView::default())?],
@@ -360,6 +366,9 @@ impl Database {
                     .map_or_else(|| chrono::Utc::now().timestamp(), |old| old.created_at),
             };
             Self::persist_account(&tx, &record, existing.is_none())?;
+            for entry in a.vault_entries {
+                self.import_vault_entry(&tx, &record.id, entry, existing.is_some())?;
+            }
             if existing.is_some() {
                 report.updated += 1
             } else {
@@ -401,7 +410,9 @@ impl Database {
     pub fn list_account_summaries(&self) -> AppResult<Vec<AccountSummary>> {
         let conn = self.lock()?;
         let mut query = conn.prepare("SELECT a.*,count(m.id) AS total,count(CASE WHEN m.is_read_local=0 THEN 1 END) AS unread,
-            count(m.otp_code) AS codes FROM accounts a LEFT JOIN messages m ON m.account_id=a.id AND m.folder='inbox'
+            count(m.otp_code) AS codes,
+            (SELECT count(*) FROM account_vault_entries v WHERE v.account_id=a.id) AS vault_count
+            FROM accounts a LEFT JOIN messages m ON m.account_id=a.id AND m.folder='inbox'
             GROUP BY a.id ORDER BY a.created_at,a.id")?;
         let rows = query.query_map([], |row| {
             let a = account(row)?;
@@ -427,6 +438,7 @@ impl Database {
                 message_count: row.get("total")?,
                 unread_count: row.get("unread")?,
                 otp_count: row.get("codes")?,
+                vault_entry_count: row.get("vault_count")?,
                 created_at: a.created_at,
             })
         })?;
@@ -545,6 +557,7 @@ impl Database {
                     insert.execute(args)?;
                     inserted.push(m.id.clone());
                 }
+                attachments::upsert(&tx, m)?;
             }
         }
         tx.commit()?;
@@ -1014,6 +1027,7 @@ mod tests {
 
     fn message(account: &str, uid: u32) -> NewMessageRecord {
         NewMessageRecord {
+            attachments: vec![],
             folder: FolderKind::Inbox,
             category: MailCategory::General,
             has_action_link: false,
@@ -1093,7 +1107,9 @@ mod tests {
         let old = db.get_message_detail("old")?.unwrap();
         assert_eq!(old.summary.folder, FolderKind::Inbox);
         assert_eq!(old.summary.category, MailCategory::Otp);
-        assert!(old.summary.is_read_local && !old.summary.is_starred && !old.summary.has_action_link);
+        assert!(
+            old.summary.is_read_local && !old.summary.is_starred && !old.summary.has_action_link
+        );
         assert_eq!(old.summary.otp_code.as_deref(), Some("012345"));
         assert_eq!(old.text_body.as_deref(), Some("body"));
         assert_eq!(old.html_body.as_deref(), Some("<b>hi</b>"));
@@ -1265,6 +1281,243 @@ mod tests {
         assert!(result.is_err());
         let settings = db.get_settings_view()?;
         assert!(!settings.launch_on_startup && settings.start_minimized);
+        Ok(())
+    }
+
+    #[test]
+    fn migration_adds_vault_and_attachments_without_data_loss() -> AppResult<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("legacy.db");
+        {
+            let db = Database::open(&path, Arc::new(MemoryVault))?;
+            db.insert_account(&record("a"))?;
+            db.upsert_messages(&[message("a", 7)])?;
+            db.mark_message_read("a7", true)?;
+            db.mark_message_starred("a7", true)?;
+            db.lock()?
+                .execute_batch("DROP TABLE attachments; DROP TABLE account_vault_entries;")?;
+        }
+        for _ in 0..2 {
+            let db = Database::open(&path, Arc::new(MemoryVault))?;
+            let summary = db.list_account_summaries()?.pop().unwrap();
+            assert_eq!((summary.message_count, summary.vault_entry_count), (1, 0));
+            let detail = db.get_message_detail("a7")?.unwrap();
+            assert!(detail.summary.is_starred && detail.summary.is_read_local);
+            assert_eq!(detail.text_body, message("a", 7).text_body);
+            assert!(db.list_message_attachments("a7")?.is_empty());
+            assert!(db.list_vault_entries(None, None)?.is_empty());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn vault_rejects_plaintext_callback_before_write() -> AppResult<()> {
+        struct BrokenVault;
+        impl SecretVault for BrokenVault {
+            fn seal(&self, bytes: &[u8]) -> AppResult<String> {
+                Ok(String::from_utf8(bytes.to_owned()).unwrap())
+            }
+            fn unseal(&self, value: &str) -> AppResult<Vec<u8>> {
+                Ok(value.as_bytes().to_vec())
+            }
+        }
+        let db = Database::open_in_memory(Arc::new(BrokenVault))?;
+        db.insert_account(&record("a"))?;
+        let result = db.create_vault_entry(CreateVaultEntryInput {
+            account_id: "a".into(),
+            entry_kind: VaultEntryKind::Note,
+            title: "Memo".into(),
+            username: None,
+            password: None,
+            url: None,
+            note: "sensitive".into(),
+        });
+        assert!(matches!(result, Err(AppError::Crypto(_))));
+        assert_eq!(db.list_account_summaries()?[0].vault_entry_count, 0);
+        Ok(())
+    }
+
+    #[test]
+    fn vault_entries_are_sealed_searchable_and_account_scoped() -> AppResult<()> {
+        let db = database()?;
+        let mut input = CreateVaultEntryInput {
+            account_id: "a".into(),
+            entry_kind: VaultEntryKind::Credential,
+            title: "    ".into(),
+            username: Some("PrivateUser".into()),
+            password: Some("NeverSearch".into()),
+            url: Some("https://private.test".into()),
+            note: "Recovery 1234".into(),
+        };
+        assert!(db.create_vault_entry(input.clone()).is_err());
+        input.title = "  Store  ".into();
+        let entry = db.create_vault_entry(input.clone())?;
+        assert_eq!(entry.title, "Store");
+        let sealed: String = db.lock()?.query_row(
+            "SELECT secret_sealed_b64 FROM account_vault_entries",
+            [],
+            |r| r.get(0),
+        )?;
+        for secret in [
+            "PrivateUser",
+            "NeverSearch",
+            "private.test",
+            "Recovery 1234",
+        ] {
+            assert!(!sealed.contains(secret));
+        }
+        let secret: VaultEntrySecret = unseal_json(db.vault.as_ref(), &sealed)?;
+        assert_eq!(secret.password, input.password);
+        for query in [
+            "store",
+            "PRIVATEuser",
+            "PrivaTe.Test",
+            "recovery 123",
+            "A@EXAMPLE.ORG",
+        ] {
+            assert_eq!(db.list_vault_entries(None, Some(query))?.len(), 1);
+        }
+        assert!(db.list_vault_entries(None, Some("NeverSearch"))?.is_empty());
+        assert!(db.list_vault_entries(Some("b"), None)?.is_empty());
+        assert_eq!(db.list_account_summaries()?[0].vault_entry_count, 1);
+        let updated = db.update_vault_entry(UpdateVaultEntryInput {
+            id: entry.id.clone(),
+            entry_kind: Some(VaultEntryKind::Note),
+            note: Some("new note".into()),
+            password: Some(String::new()),
+            ..Default::default()
+        })?;
+        assert_eq!(updated.entry_kind, VaultEntryKind::Note);
+        assert_eq!(updated.note, "new note");
+        assert_eq!(updated.username, input.username);
+        assert!(updated.password.is_none());
+        assert!(db
+            .update_vault_entry(UpdateVaultEntryInput {
+                id: entry.id.clone(),
+                title: Some(" ".into()),
+                ..Default::default()
+            })
+            .is_err());
+        db.delete_vault_entry(&entry.id)?;
+        assert!(db.list_vault_entries(None, None)?.is_empty());
+        db.create_vault_entry(input)?;
+        db.lock()?.execute(
+            "UPDATE account_vault_entries SET secret_sealed_b64='corrupt'",
+            [],
+        )?;
+        assert!(db.list_vault_entries(None, None).is_err());
+        db.delete_account("a")?;
+        assert_eq!(
+            db.lock()?
+                .query_row("SELECT count(*) FROM account_vault_entries", [], |r| r
+                    .get::<_, u32>(0))?,
+            0
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn attachments_survive_refresh_pruning_and_local_cleanup() -> AppResult<()> {
+        use crate::{
+            events::NoopEventSink,
+            mail::parser::ParsedAttachment,
+            service::*,
+            sync::{SyncEngine, SyncPolicy},
+        };
+        let db = Arc::new(database()?);
+        let service = MailService {
+            db: db.clone(),
+            oauth_store: Default::default(),
+            sync_manager: Arc::new(SyncEngine::new(
+                db.clone(),
+                Arc::new(NoopEventSink),
+                SyncPolicy::mobile(),
+            )),
+        };
+        let dir = tempfile::tempdir()?;
+        let mut m = message("a", 5);
+        m.attachments = vec![ParsedAttachment {
+            part_index: 1,
+            filename: "Test.PDF".into(),
+            mime_type: "application/pdf".into(),
+            file_kind: AttachmentFileKind::Document,
+            size_bytes: 4,
+        }];
+        let mut other = message("b", 5);
+        other.attachments = m.attachments.clone();
+        db.upsert_messages(&[m.clone(), other])?;
+        let detail = get_message_detail(&service, m.id.clone(), false, None)?;
+        let id = &detail.attachments[0].id;
+        let file = dir.path().join("cache.pdf");
+        std::fs::write(&file, b"data")?;
+        db.mark_attachment_downloaded(id, file.to_str().unwrap(), 12)?;
+        m.id = "ignored".into();
+        m.subject = "Refreshed".into();
+        db.upsert_messages(&[m])?;
+        let files = db.list_message_attachments("a5")?;
+        assert_eq!(files.len(), 1);
+        assert_eq!(&files[0].id, id);
+        assert_eq!(files[0].downloaded_at, Some(12));
+        assert_eq!(files[0].local_path.as_deref(), file.to_str());
+        let mut filter = AttachmentFilter {
+            account_id: Some("a".into()),
+            downloaded_only: Some(true),
+            search: Some("test.pdf".into()),
+            file_kind: Some(AttachmentFileKind::Document),
+            limit: Some(1),
+            offset: Some(0),
+        };
+        assert_eq!(db.list_attachments(&filter)?.len(), 1);
+        filter.offset = Some(1);
+        assert!(db.list_attachments(&filter)?.is_empty());
+        filter.offset = None;
+        filter.file_kind = Some(AttachmentFileKind::Video);
+        assert!(db.list_attachments(&filter)?.is_empty());
+        db.clear_account_messages("a")?;
+        let record = db.get_attachment_record(id)?.unwrap();
+        assert!(record.summary.message_id.is_none());
+        assert_eq!(record.summary.message_subject.as_deref(), Some("Refreshed"));
+        assert_eq!(
+            (
+                record.message_folder,
+                record.message_uid_validity,
+                record.message_uid
+            ),
+            (FolderKind::Inbox, 1, 5)
+        );
+        // This account has no usable password. Any attempt to use the network would fail.
+        assert_eq!(
+            download_attachment(&service, id, dir.path())
+                .await?
+                .downloaded_at,
+            Some(12)
+        );
+        let stats = db.get_attachment_cache_stats(None)?;
+        assert_eq!(
+            (
+                stats.total_count,
+                stats.downloaded_count,
+                stats.downloaded_bytes
+            ),
+            (2, 1, 4)
+        );
+        assert_eq!(clear_local_attachment_cache(&db, Some("b"))?, 0);
+        assert_eq!(delete_local_attachment_file(&db, id)?, 4);
+        assert!(!file.exists());
+        assert_eq!(delete_local_attachment_file(&db, id)?, 0);
+        assert!(db
+            .get_attachment_record(id)?
+            .unwrap()
+            .summary
+            .local_path
+            .is_none());
+        std::fs::write(&file, b"actual bytes")?;
+        db.mark_attachment_downloaded(id, file.to_str().unwrap(), 13)?;
+        assert_eq!(clear_local_attachment_cache(&db, None)?, 12);
+        assert!(!file.exists());
+        assert_eq!(db.get_attachment_cache_stats(None)?.downloaded_count, 0);
+        db.delete_account("a")?;
+        assert!(db.get_attachment_record(id)?.is_none());
         Ok(())
     }
 
@@ -1538,7 +1791,12 @@ mod tests {
         assert!(detail.summary.is_read_local);
         assert!(!detail.summary.is_starred);
         db.mark_message_starred("acct_v210", true)?;
-        assert!(db.get_message_detail("acct_v210")?.unwrap().summary.is_starred);
+        assert!(
+            db.get_message_detail("acct_v210")?
+                .unwrap()
+                .summary
+                .is_starred
+        );
         Ok(())
     }
 

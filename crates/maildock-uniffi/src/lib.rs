@@ -175,6 +175,87 @@ impl MailDockCore {
             expires_at,
         })
     }
+    pub fn list_vault_entries(
+        &self,
+        account_id: Option<String>,
+        search: Option<String>,
+    ) -> Result<Vec<FfiAccountVaultEntry>, FfiError> {
+        Ok(self
+            .service
+            .db
+            .list_vault_entries(account_id.as_deref(), search.as_deref())?
+            .into_iter()
+            .map(Into::into)
+            .collect())
+    }
+    pub fn create_vault_entry(
+        &self,
+        input: FfiCreateVaultEntryInput,
+    ) -> Result<FfiAccountVaultEntry, FfiError> {
+        Ok(self.service.db.create_vault_entry(input.into())?.into())
+    }
+    pub fn update_vault_entry(
+        &self,
+        input: FfiUpdateVaultEntryInput,
+    ) -> Result<FfiAccountVaultEntry, FfiError> {
+        Ok(self.service.db.update_vault_entry(input.into())?.into())
+    }
+    pub fn delete_vault_entry(&self, entry_id: String) -> Result<(), FfiError> {
+        Ok(self.service.db.delete_vault_entry(&entry_id)?)
+    }
+
+    pub fn list_attachments(
+        &self,
+        filter: FfiAttachmentFilter,
+    ) -> Result<Vec<FfiAttachmentSummary>, FfiError> {
+        Ok(self
+            .service
+            .db
+            .list_attachments(&filter.into())?
+            .into_iter()
+            .map(Into::into)
+            .collect())
+    }
+    pub fn get_attachment_cache_stats(
+        &self,
+        account_id: Option<String>,
+    ) -> Result<FfiAttachmentCacheStats, FfiError> {
+        Ok(self
+            .service
+            .db
+            .get_attachment_cache_stats(account_id.as_deref())?
+            .into())
+    }
+    pub fn download_attachment(
+        &self,
+        attachment_id: String,
+        dest_dir: String,
+    ) -> Result<FfiAttachmentSummary, FfiError> {
+        Ok(self
+            .runtime
+            .block_on(service::download_attachment(
+                &self.service,
+                &attachment_id,
+                Path::new(&dest_dir),
+            ))?
+            .into())
+    }
+    pub fn delete_local_attachment_file(&self, attachment_id: String) -> Result<u64, FfiError> {
+        Ok(service::delete_local_attachment_file(
+            &self.service.db,
+            &attachment_id,
+        )?)
+    }
+    pub fn clear_local_attachment_cache(
+        &self,
+        account_id: Option<String>,
+    ) -> Result<u64, FfiError> {
+        Ok(service::clear_local_attachment_cache(
+            &self.service.db,
+            account_id.as_deref(),
+        )?)
+    }
+
     pub fn list_messages(
         &self,
         filter: FfiMessageFilter,

@@ -6,6 +6,7 @@ const PASSWORD: &str = "correct horse";
 
 fn account() -> ExportAccount {
     ExportAccount {
+        vault_entries: vec![],
         id: "desktop".into(),
         provider: ProviderKind::Custom,
         label: "Primary".into(),
@@ -22,6 +23,16 @@ fn account() -> ExportAccount {
         use_proxy: false,
         notify_enabled: false,
     }
+}
+
+#[test]
+fn v1_account_without_vault_entries() -> AppResult<()> {
+    let mut value = serde_json::to_value(account())?;
+    value.as_object_mut().unwrap().remove("vaultEntries");
+    assert!(serde_json::from_value::<ExportAccount>(value)?
+        .vault_entries
+        .is_empty());
+    Ok(())
 }
 
 #[test]
@@ -92,6 +103,15 @@ fn transfer_reseals_for_an_independent_vault() -> AppResult<()> {
         UpdateSettingsInput::default(),
         ImportConflictStrategy::UpdateExisting,
     )?;
+    source.create_vault_entry(CreateVaultEntryInput {
+        account_id: "desktop".into(),
+        entry_kind: VaultEntryKind::Credential,
+        title: "Example".into(),
+        username: Some("user-only".into()),
+        password: Some("vault-only".into()),
+        url: Some("https://example.net".into()),
+        note: "recovery-only".into(),
+    })?;
     let key = source.ensure_push_e2ee_key()?;
     source.update_settings(&UpdateSettingsInput {
         proxy_password: Some("proxy-only".into()),
@@ -113,6 +133,30 @@ fn transfer_reseals_for_an_independent_vault() -> AppResult<()> {
         PASSWORD,
         ImportConflictStrategy::UpdateExisting,
     )?;
+    for value in ["user-only", "vault-only", "recovery-only"] {
+        assert!(!sealed.contains(value));
+    }
+    let entry = dest
+        .list_vault_entries(Some("desktop"), None)?
+        .pop()
+        .unwrap();
+    assert_eq!(entry.password.as_deref(), Some("vault-only"));
+    assert_eq!(entry.note, "recovery-only");
+    dest.update_vault_entry(UpdateVaultEntryInput {
+        id: entry.id.clone(),
+        note: Some("changed".into()),
+        ..Default::default()
+    })?;
+    import_into_database(
+        &dest,
+        &sealed,
+        PASSWORD,
+        ImportConflictStrategy::UpdateExisting,
+    )?;
+    let entries = dest.list_vault_entries(None, None)?;
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].id, entry.id);
+    assert_eq!(entries[0].note, "recovery-only");
     assert!(report.proxy_imported && report.push_pairing_imported);
     assert_eq!(report.added, 1);
     let remote = source.get_account("desktop")?.unwrap();

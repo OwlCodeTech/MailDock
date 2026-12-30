@@ -2,14 +2,92 @@ use super::{
     otp::{classify_mail, extract_action_links, extract_otp},
     sanitizer::html_to_plain_text,
 };
-use crate::models::MailCategory;
+use crate::{
+    error::{AppError, AppResult},
+    models::{classify_attachment_kind, AttachmentFileKind, MailCategory},
+};
 use base64::{engine::general_purpose::STANDARD, Engine};
-use mail_parser::{Message, MessageParser, MimeHeaders, PartType};
+use mail_parser::{Message, MessageParser, MessagePart, MimeHeaders, PartType};
 use regex::Regex;
 use std::{collections::HashMap, sync::LazyLock};
 
+pub const MAX_ATTACHMENT_BYTES: u64 = 50 * 1024 * 1024;
+
+#[derive(Debug, Clone)]
+pub struct ParsedAttachment {
+    pub part_index: u32,
+    pub filename: String,
+    pub mime_type: String,
+    pub file_kind: AttachmentFileKind,
+    pub size_bytes: u64,
+}
+
+fn part_metadata(part: &MessagePart<'_>, part_index: u32) -> Option<ParsedAttachment> {
+    let size_bytes = part.contents().len() as u64;
+    if size_bytes == 0 {
+        return None;
+    }
+    let mime_type = part
+        .content_type()
+        .and_then(|t| {
+            t.subtype()
+                .map(|s| format!("{}/{s}", t.ctype()).to_ascii_lowercase())
+        })
+        .unwrap_or_else(|| "application/octet-stream".into());
+    let filename = part
+        .attachment_name()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .unwrap_or_else(|| {
+            let ext = mime_type
+                .split_once('/')
+                .map(|(_, s)| s)
+                .filter(|s| {
+                    !s.is_empty() && s.len() <= 12 && s.bytes().all(|b| b.is_ascii_alphanumeric())
+                })
+                .unwrap_or("bin");
+            format!("attachment_{part_index}.{ext}")
+        });
+    Some(ParsedAttachment {
+        part_index,
+        file_kind: classify_attachment_kind(&mime_type, &filename),
+        filename,
+        mime_type,
+        size_bytes,
+    })
+}
+
+pub fn extract_attachment_bytes(
+    raw: &[u8],
+    part_index: u32,
+) -> AppResult<(String, String, Vec<u8>)> {
+    let mut msg = MessageParser::default()
+        .parse(raw)
+        .ok_or_else(|| AppError::Validation("邮件格式无效".into()))?;
+    let meta = msg
+        .attachment(part_index)
+        .and_then(|part| part_metadata(part, part_index))
+        .ok_or_else(|| AppError::NotFound("附件不存在或为空".into()))?;
+    if meta.size_bytes > MAX_ATTACHMENT_BYTES {
+        return Err(AppError::Validation("附件超过 50 MB".into()));
+    }
+    // Reuse the decoder's allocation for base64 and quoted-printable parts.
+    let part = msg
+        .parts
+        .swap_remove(msg.attachments[part_index as usize] as usize);
+    drop(msg);
+    let bytes = match part.body {
+        PartType::Binary(data) | PartType::InlineBinary(data) => data.into_owned(),
+        PartType::Text(text) | PartType::Html(text) => text.into_owned().into_bytes(),
+        _ => part.contents().to_vec(),
+    };
+    Ok((meta.filename, meta.mime_type, bytes))
+}
+
 #[derive(Debug, Clone)]
 pub struct ParsedEmail {
+    pub attachments: Vec<ParsedAttachment>,
     pub category: MailCategory,
     pub has_action_link: bool,
     pub message_id: Option<String>,
@@ -113,6 +191,11 @@ pub fn parse_with_cid_limit(
         .take(160)
         .collect();
     ParsedEmail {
+        attachments: msg
+            .into_iter()
+            .flat_map(|m| m.attachments().enumerate())
+            .filter_map(|(i, part)| part_metadata(part, i as u32))
+            .collect(),
         category: classify_mail(&subject, text_body.as_deref(), alternative, otp.is_some()),
         has_action_link: !extract_action_links(&subject, text_body.as_deref(), html).is_empty(),
         message_id: msg.and_then(Message::message_id).map(str::to_owned),
@@ -148,6 +231,56 @@ pub fn parse_with_cid_limit(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rejects_oversized_binary_attachment() {
+        let mut raw=b"Content-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=huge\r\nContent-Transfer-Encoding: binary\r\n\r\n".to_vec();
+        raw.resize(raw.len() + MAX_ATTACHMENT_BYTES as usize + 1, 0);
+        assert!(matches!(
+            extract_attachment_bytes(&raw, 0),
+            Err(AppError::Validation(_))
+        ));
+    }
+
+    #[test]
+    fn attachment_metadata_and_extraction() -> AppResult<()> {
+        use AttachmentFileKind::*;
+        let parts = [
+            ("image/png", "photo.png", Image),
+            ("video/mp4", "clip.mp4", Video),
+            ("application/pdf", "invoice.pdf", Document),
+            ("application/zip", "files.zip", Archive),
+        ];
+        let mut raw=String::from("Content-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nhello\r\n--b\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=empty\r\n\r\n\r\n");
+        for (mime, name, _) in parts {
+            raw.push_str(&format!("--b\r\nContent-Type: {mime}\r\nContent-Disposition: attachment; filename=\"{name}\"\r\nContent-Transfer-Encoding: base64\r\n\r\nAAEC/w==\r\n"));
+        }
+        raw.push_str("--b--\r\n");
+        let parsed = parse_raw_email(raw.as_bytes(), 0);
+        assert_eq!(parsed.attachments.len(), 4);
+        for (index, (meta, (mime, name, kind))) in parsed.attachments.iter().zip(parts).enumerate()
+        {
+            assert_eq!(meta.part_index, index as u32 + 1);
+            assert_eq!(meta.file_kind, kind);
+            assert_eq!(meta.size_bytes, 4);
+            assert_eq!(
+                extract_attachment_bytes(raw.as_bytes(), meta.part_index)?,
+                (name.into(), mime.into(), vec![0, 1, 2, 255])
+            );
+        }
+        assert!(extract_attachment_bytes(raw.as_bytes(), 0).is_err());
+        assert!(extract_attachment_bytes(raw.as_bytes(), 5).is_err());
+        for (mime, name, kind) in [
+            ("application/octet-stream", "SONG.OpUs", Audio),
+            ("application/vnd.ms-excel", "x", Document),
+            ("application/x-7z-compressed", "x", Archive),
+            ("text/csv", "x", Document),
+            ("application/octet-stream", "x", Other),
+        ] {
+            assert_eq!(classify_attachment_kind(mime, name), kind);
+        }
+        Ok(())
+    }
 
     #[test]
     fn html_magic_link_and_category() {
@@ -198,6 +331,7 @@ mod tests {
             .unwrap()
             .contains("data:image/png;base64,YWJj"));
         assert_eq!(mail.snippet, "Hi");
+        assert_eq!(mail.attachments[0].filename, "attachment_0.png");
     }
 
     #[test]

@@ -74,6 +74,31 @@ class MailDockRepository internal constructor(
     suspend fun completeOutlookOAuth(request: FfiOutlookOAuthRequest, callbackUrl: String, useProxy: Boolean) =
         io { completeOutlookOauth(request, callbackUrl, useProxy) }
 
+    suspend fun listVaultEntries(accountId: String? = null, search: String? = null) =
+        io { listVaultEntries(accountId, search) }
+
+    suspend fun createVaultEntry(input: FfiCreateVaultEntryInput) =
+        io { createVaultEntry(input).also { refreshAccounts() } }
+
+    suspend fun updateVaultEntry(input: FfiUpdateVaultEntryInput) = io { updateVaultEntry(input) }
+
+    suspend fun deleteVaultEntry(entryId: String) = io {
+        deleteVaultEntry(entryId)
+        refreshAccounts()
+        Unit
+    }
+
+    suspend fun listAttachments(
+        filter: FfiAttachmentFilter = FfiAttachmentFilter(null, null, null, null, null, null),
+    ) = io { listAttachments(filter.copy(limit = filter.limit ?: PAGE_SIZE.toUInt())) }
+
+    suspend fun getAttachmentCacheStats(accountId: String? = null) = io { getAttachmentCacheStats(accountId) }
+    suspend fun downloadAttachment(attachmentId: String, destDir: String) =
+        io { downloadAttachment(attachmentId, destDir) }
+
+    suspend fun deleteLocalAttachmentFile(attachmentId: String) = io { deleteLocalAttachmentFile(attachmentId) }
+    suspend fun clearLocalAttachmentCache(accountId: String? = null) = io { clearLocalAttachmentCache(accountId) }
+
     suspend fun listMessages(
         filter: FfiMessageFilter = FfiMessageFilter(null, null, null, null, null, null, null, null, null, null),
     ) = io { listMessages(filter.copy(limit = filter.limit ?: PAGE_SIZE.toUInt())) }

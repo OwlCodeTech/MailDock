@@ -248,14 +248,15 @@ fn matches_attribute(folder: FolderKind, attr: &NameAttribute<'_>) -> bool {
 
 async fn resolve_mailbox<T: Transport>(
     session: &mut Session<T>,
-    p: &ImapFetchParams,
+    folder: FolderKind,
+    cached_remote_mailbox: Option<&str>,
 ) -> Result<Option<(String, Mailbox)>, Error> {
-    if p.folder == FolderKind::Inbox {
+    if folder == FolderKind::Inbox {
         return Ok(Some(("INBOX".into(), session.examine("INBOX").await?)));
     }
-    if let Some(name) = &p.cached_remote_mailbox {
+    if let Some(name) = cached_remote_mailbox {
         if let Ok(mailbox) = session.examine(name).await {
-            return Ok(Some((name.clone(), mailbox)));
+            return Ok(Some((name.to_owned(), mailbox)));
         }
     }
     let names = session
@@ -271,9 +272,9 @@ async fn resolve_mailbox<T: Transport>(
         .find(|n| {
             n.attributes()
                 .iter()
-                .any(|attr| matches_attribute(p.folder, attr))
+                .any(|attr| matches_attribute(folder, attr))
         })
-        .or_else(|| selectable.find(|n| matches_name(p.folder, n.name())));
+        .or_else(|| selectable.find(|n| matches_name(folder, n.name())));
     let Some(name) = candidate.map(|n| n.name()) else {
         return Ok(None);
     };
@@ -368,6 +369,7 @@ impl ImapSyncResult {
                 .unwrap_or_else(|| Utc::now().timestamp());
             let mail = parse_with_cid_limit(raw, fallback_ts, params.max_cid_expand_bytes);
             self.messages.push(NewMessageRecord {
+                attachments: mail.attachments,
                 id: format!(
                     "{}:{}:{}:{}",
                     params.account_id,
@@ -460,11 +462,12 @@ async fn sync_folder<T: Transport>(
     p: &ImapFetchParams,
 ) -> AppResult<ImapSyncResult> {
     let mut session = login(client, p.provider, &p.email, &p.auth).await?;
-    let result = match resolve_mailbox(&mut session, p).await {
-        Ok(Some((name, mailbox))) => fetch_folder(&mut session, name, &mailbox, p).await,
-        Ok(None) => Ok(ImapSyncResult::default()),
-        Err(err) => Err(err),
-    };
+    let result =
+        match resolve_mailbox(&mut session, p.folder, p.cached_remote_mailbox.as_deref()).await {
+            Ok(Some((name, mailbox))) => fetch_folder(&mut session, name, &mailbox, p).await,
+            Ok(None) => Ok(ImapSyncResult::default()),
+            Err(err) => Err(err),
+        };
     let logout = session.logout().await;
     let result = result.map_err(|e| diagnostic(p.provider, e, false))?;
     logout.map_err(|e| diagnostic(p.provider, e, false))?;
@@ -484,6 +487,69 @@ pub async fn fetch_latest_messages(params: &ImapFetchParams) -> AppResult<ImapSy
     })
     .await
     .map_err(|_| AppError::Network("同步超时，请检查网络和代理设置".into()))?
+}
+
+pub struct ImapAttachmentFetchParams {
+    pub folder: FolderKind,
+    pub cached_remote_mailbox: Option<String>,
+    pub uid_validity: u32,
+    pub uid: u32,
+    pub provider: ProviderKind,
+    pub email: String,
+    pub host: String,
+    pub port: u16,
+    pub use_tls: bool,
+    pub auth: ImapAuth,
+    pub proxy: Option<ProxyConfig>,
+}
+
+async fn fetch_attachment_message<T: Transport>(
+    client: Client<T>,
+    p: &ImapAttachmentFetchParams,
+) -> AppResult<Vec<u8>> {
+    let mut session = login(client, p.provider, &p.email, &p.auth).await?;
+    let protocol_error = |e| diagnostic(p.provider, e, false);
+    let result = async {
+        let (_, mailbox) =
+            resolve_mailbox(&mut session, p.folder, p.cached_remote_mailbox.as_deref())
+                .await
+                .map_err(protocol_error)?
+                .ok_or_else(|| AppError::NotFound("邮件文件夹不存在".into()))?;
+        if p.uid == 0 || (p.uid_validity != 0 && mailbox.uid_validity != Some(p.uid_validity)) {
+            return Err(AppError::Imap("邮件 UID 或 UIDVALIDITY 已失效".into()));
+        }
+        let mut stream = session
+            .uid_fetch(p.uid.to_string(), "(UID BODY.PEEK[])")
+            .await
+            .map_err(protocol_error)?;
+        let mut body = None;
+        while let Some(fetch) = stream.try_next().await.map_err(protocol_error)? {
+            if fetch.uid == Some(p.uid) && body.is_none() {
+                body = fetch.body().map(<[u8]>::to_vec);
+            }
+        }
+        body.ok_or_else(|| AppError::NotFound("邮件不存在".into()))
+    }
+    .await;
+    let logout = session.logout().await;
+    let body = result?;
+    logout.map_err(protocol_error)?;
+    Ok(body)
+}
+
+pub async fn fetch_raw_message_by_uid(params: &ImapAttachmentFetchParams) -> AppResult<Vec<u8>> {
+    timeout(Duration::from_secs(180), async {
+        let client = connect(
+            &params.host,
+            params.port,
+            params.use_tls,
+            params.proxy.as_ref(),
+        )
+        .await?;
+        fetch_attachment_message(client, params).await
+    })
+    .await
+    .map_err(|_| AppError::Network("下载附件超时".into()))?
 }
 
 #[cfg(test)]
@@ -583,12 +649,9 @@ mod tests {
         mock_folder(FolderKind::Inbox, None, previous, commands).await
     }
 
-    async fn mock_folder(
-        folder: FolderKind,
-        cached: Option<&str>,
-        previous: Option<(u32, u32)>,
+    async fn mock_server(
         fetches: Vec<(&'static str, String)>,
-    ) -> ImapSyncResult {
+    ) -> (Client<TcpStream>, tokio::task::JoinHandle<()>) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let server = tokio::spawn(async move {
@@ -619,14 +682,26 @@ mod tests {
                 socket.write_all(response.as_bytes()).await.unwrap();
             }
         });
+        let mut client = Client::new(TcpStream::connect(addr).await.unwrap());
+        greeting(&mut client).await.unwrap();
+        (client, server)
+    }
+
+    async fn mock_folder(
+        folder: FolderKind,
+        cached: Option<&str>,
+        previous: Option<(u32, u32)>,
+        fetches: Vec<(&'static str, String)>,
+    ) -> ImapSyncResult {
+        let (client, server) = mock_server(fetches).await;
         let params = ImapFetchParams {
             folder,
             cached_remote_mailbox: cached.map(str::to_owned),
             account_id: "acct".into(),
             provider: ProviderKind::Netease163,
             email: "u@test".into(),
-            host: addr.ip().to_string(),
-            port: addr.port(),
+            host: "localhost".into(),
+            port: 993,
             use_tls: true,
             auth: ImapAuth::Password("test".into()),
             proxy: None,
@@ -635,13 +710,54 @@ mod tests {
             max_messages: 2,
             max_cid_expand_bytes: 1024,
         };
-        let mut client = Client::new(TcpStream::connect(addr).await.unwrap());
-        greeting(&mut client).await.unwrap();
         let res = timeout(Duration::from_secs(5), sync_folder(client, &params))
             .await
             .unwrap();
         server.await.unwrap();
         res.unwrap()
+    }
+
+    #[tokio::test]
+    async fn attachment_fetch_is_read_only_and_checks_uid_validity() {
+        let raw="Subject: download\r\nContent-Type: application/pdf\r\nContent-Disposition: attachment; filename=one.pdf\r\n\r\nexample";
+        for valid in [false, true] {
+            let mut commands = vec![(
+                "EXAMINE \"Sent Items\"",
+                "* 1 EXISTS\r\n* OK [UIDVALIDITY 9] valid\r\n".into(),
+            )];
+            if valid {
+                commands.push((
+                    "UID FETCH 42 (UID BODY.PEEK[])",
+                    format!("* 1 FETCH (UID 42 BODY[] {{{}}}\r\n{raw})\r\n", raw.len()),
+                ));
+            }
+            let (client, server) = mock_server(commands).await;
+            let params = ImapAttachmentFetchParams {
+                folder: FolderKind::Sent,
+                cached_remote_mailbox: Some("Sent Items".into()),
+                uid_validity: if valid { 9 } else { 8 },
+                uid: 42,
+                provider: ProviderKind::Netease163,
+                email: "u@test".into(),
+                host: "localhost".into(),
+                port: 993,
+                use_tls: true,
+                auth: ImapAuth::Password("test".into()),
+                proxy: None,
+            };
+            let result = timeout(
+                Duration::from_secs(5),
+                fetch_attachment_message(client, &params),
+            )
+            .await
+            .unwrap();
+            server.await.unwrap();
+            if valid {
+                assert_eq!(result.unwrap(), raw.as_bytes());
+            } else {
+                assert!(matches!(result, Err(AppError::Imap(_))));
+            }
+        }
     }
 
     fn body(uid: u32) -> String {
@@ -736,7 +852,10 @@ mod tests {
                 None,
                 vec![
                     ("LIST \"\" *", list_line.into()),
-                    (examine_cmd, "* 1 EXISTS\r\n* OK [UIDVALIDITY 7] valid\r\n".into()),
+                    (
+                        examine_cmd,
+                        "* 1 EXISTS\r\n* OK [UIDVALIDITY 7] valid\r\n".into(),
+                    ),
                     ("FETCH 1:1 (UID INTERNALDATE BODY.PEEK[])", body(11)),
                 ],
             )

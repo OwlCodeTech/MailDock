@@ -265,6 +265,8 @@ pub struct AccountRecord {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AccountSummary {
+    #[serde(default)]
+    pub vault_entry_count: u32,
     pub id: String,
     pub provider: ProviderKind,
     pub label: String,
@@ -471,6 +473,7 @@ pub struct UpdateSettingsInput {
 
 #[derive(Debug, Clone)]
 pub struct NewMessageRecord {
+    pub attachments: Vec<crate::mail::parser::ParsedAttachment>,
     pub folder: FolderKind,
     pub category: MailCategory,
     pub has_action_link: bool,
@@ -522,6 +525,8 @@ pub struct MessageSummary {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MessageDetail {
+    #[serde(default)]
+    pub attachments: Vec<AttachmentSummary>,
     pub action_links: Vec<ActionLink>,
     pub dark_reader_applied: bool,
     pub summary: MessageSummary,
@@ -583,4 +588,259 @@ pub struct NewOtpEvent {
     pub subject: String,
     pub otp_code: String,
     pub date_ts: i64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum VaultEntryKind {
+    #[default]
+    Credential,
+    Note,
+}
+
+impl VaultEntryKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Credential => "credential",
+            Self::Note => "note",
+        }
+    }
+    #[allow(clippy::should_implement_trait)]
+    pub fn from_str(value: &str) -> Self {
+        match value {
+            "note" => Self::Note,
+            _ => Self::Credential,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AttachmentFileKind {
+    Image,
+    Video,
+    Document,
+    Audio,
+    Archive,
+    #[default]
+    Other,
+}
+
+impl AttachmentFileKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Image => "image",
+            Self::Video => "video",
+            Self::Document => "document",
+            Self::Audio => "audio",
+            Self::Archive => "archive",
+            Self::Other => "other",
+        }
+    }
+    #[allow(clippy::should_implement_trait)]
+    pub fn from_str(value: &str) -> Self {
+        match value {
+            "image" => Self::Image,
+            "video" => Self::Video,
+            "document" => Self::Document,
+            "audio" => Self::Audio,
+            "archive" => Self::Archive,
+            _ => Self::Other,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VaultEntrySecret {
+    pub username: Option<String>,
+    pub password: Option<String>,
+    pub url: Option<String>,
+    pub note: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountVaultEntry {
+    pub id: String,
+    pub account_id: String,
+    pub account_label: String,
+    pub account_color: String,
+    pub account_email: String,
+    pub entry_kind: VaultEntryKind,
+    pub title: String,
+    pub username: Option<String>,
+    pub password: Option<String>,
+    pub url: Option<String>,
+    pub note: String,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateVaultEntryInput {
+    pub account_id: String,
+    #[serde(default)]
+    pub entry_kind: VaultEntryKind,
+    pub title: String,
+    pub username: Option<String>,
+    pub password: Option<String>,
+    pub url: Option<String>,
+    #[serde(default)]
+    pub note: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateVaultEntryInput {
+    pub id: String,
+    pub entry_kind: Option<VaultEntryKind>,
+    pub title: Option<String>,
+    pub username: Option<String>,
+    pub password: Option<String>,
+    pub url: Option<String>,
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NewAttachmentRecord {
+    pub id: String,
+    pub message_id: String,
+    pub account_id: String,
+    pub part_index: u32,
+    pub filename: String,
+    pub mime_type: String,
+    pub file_kind: AttachmentFileKind,
+    pub size_bytes: u64,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AttachmentSummary {
+    pub id: String,
+    pub message_id: Option<String>,
+    pub account_id: String,
+    pub account_label: String,
+    pub account_color: String,
+    pub account_email: String,
+    pub message_subject: Option<String>,
+    pub part_index: u32,
+    pub filename: String,
+    pub mime_type: String,
+    pub file_kind: AttachmentFileKind,
+    pub size_bytes: u64,
+    pub local_path: Option<String>,
+    pub downloaded_at: Option<i64>,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AttachmentFilter {
+    pub account_id: Option<String>,
+    pub file_kind: Option<AttachmentFileKind>,
+    pub downloaded_only: Option<bool>,
+    pub search: Option<String>,
+    pub limit: Option<u32>,
+    pub offset: Option<u32>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AttachmentCacheStats {
+    pub total_count: u32,
+    pub downloaded_count: u32,
+    pub downloaded_bytes: u64,
+}
+
+pub fn classify_attachment_kind(mime_type: &str, filename: &str) -> AttachmentFileKind {
+    use AttachmentFileKind::*;
+    let mime = mime_type
+        .split(';')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase();
+    let ext = filename
+        .rsplit_once('.')
+        .map(|(_, ext)| ext.to_ascii_lowercase())
+        .unwrap_or_default();
+    let ext = ext.as_str();
+    if mime.starts_with("image/")
+        || matches!(
+            ext,
+            "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "heic" | "heif" | "svg" | "ico"
+        )
+    {
+        Image
+    } else if mime.starts_with("video/")
+        || matches!(
+            ext,
+            "mp4" | "mov" | "mkv" | "webm" | "avi" | "m4v" | "3gp" | "flv"
+        )
+    {
+        Video
+    } else if mime.starts_with("audio/")
+        || matches!(ext, "mp3" | "wav" | "m4a" | "aac" | "flac" | "ogg" | "opus")
+    {
+        Audio
+    } else if mime.starts_with("text/")
+        || mime.starts_with("application/vnd.openxmlformats-officedocument.")
+        || mime.starts_with("application/vnd.ms-")
+            && ["word", "excel", "powerpoint"]
+                .iter()
+                .any(|s| mime.contains(s))
+        || matches!(
+            mime.as_str(),
+            "application/pdf"
+                | "application/msword"
+                | "application/msexcel"
+                | "application/mspowerpoint"
+        )
+        || matches!(
+            ext,
+            "pdf"
+                | "doc"
+                | "docx"
+                | "xls"
+                | "xlsx"
+                | "ppt"
+                | "pptx"
+                | "txt"
+                | "md"
+                | "csv"
+                | "rtf"
+                | "odt"
+                | "ods"
+                | "odp"
+                | "json"
+                | "xml"
+                | "html"
+                | "log"
+                | "epub"
+        )
+    {
+        Document
+    } else if matches!(
+        mime.as_str(),
+        "application/zip"
+            | "application/x-zip-compressed"
+            | "application/vnd.rar"
+            | "application/x-rar-compressed"
+            | "application/x-rar"
+            | "application/x-7z-compressed"
+            | "application/x-tar"
+            | "application/gzip"
+            | "application/x-gzip"
+    ) || matches!(
+        ext,
+        "zip" | "rar" | "7z" | "tar" | "gz" | "tgz" | "bz2" | "xz" | "apk"
+    ) {
+        Archive
+    } else {
+        Other
+    }
 }

@@ -1,3 +1,9 @@
+mod attachments;
+pub use attachments::{
+    clear_local_attachment_cache, delete_local_attachment_file, download_attachment,
+    sanitize_attachment_filename,
+};
+
 use crate::{
     db::Database,
     error::{AppError, AppResult},
@@ -181,6 +187,7 @@ pub async fn update_account(
 
 pub async fn delete_account(state: &MailService, account_id: String) -> AppResult<()> {
     let _guard = state.sync_manager.lock_account(&account_id).await;
+    clear_local_attachment_cache(&state.db, Some(&account_id))?;
     state.db.delete_account(&account_id)
 }
 
@@ -287,6 +294,7 @@ pub fn get_message_detail(
         .map(|raw| sanitize_email_html(raw, load_remote_images, dark_mode));
     let has_remote_images = sanitized.as_ref().is_some_and(|s| s.has_remote_images);
     Ok(MessageDetail {
+        attachments: state.db.list_message_attachments(&message_id)?,
         action_links,
         dark_reader_applied: dark_mode && sanitized.is_some(),
         summary: msg.summary,

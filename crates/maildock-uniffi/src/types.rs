@@ -313,6 +313,8 @@ pub struct FfiAccountSummary {
     pub otp_count: u32,
     pub created_at: i64,
     pub notify_enabled: bool,
+    #[uniffi(default = 0)]
+    pub vault_entry_count: u32,
 }
 impl From<AccountSummary> for FfiAccountSummary {
     fn from(value: AccountSummary) -> Self {
@@ -336,6 +338,7 @@ impl From<AccountSummary> for FfiAccountSummary {
             message_count: value.message_count,
             unread_count: value.unread_count,
             otp_count: value.otp_count,
+            vault_entry_count: value.vault_entry_count,
             created_at: value.created_at,
             notify_enabled: value.notify_enabled,
         }
@@ -439,10 +442,13 @@ pub struct FfiMessageDetail {
     pub sanitized_html: Option<String>,
     pub has_remote_images: bool,
     pub remote_images_loaded: bool,
+    #[uniffi(default = [])]
+    pub attachments: Vec<FfiAttachmentSummary>,
 }
 impl From<MessageDetail> for FfiMessageDetail {
     fn from(value: MessageDetail) -> Self {
         Self {
+            attachments: value.attachments.into_iter().map(Into::into).collect(),
             action_links: value.action_links.into_iter().map(Into::into).collect(),
             dark_reader_applied: value.dark_reader_applied,
             summary: value.summary.into(),
@@ -686,6 +692,179 @@ impl From<ImportReport> for FfiImportReport {
             skipped: value.skipped,
             proxy_imported: value.proxy_imported,
             push_pairing_imported: value.push_pairing_imported,
+        }
+    }
+}
+ffi_enum!(FfiVaultEntryKind, VaultEntryKind, Credential, Note);
+ffi_enum!(
+    FfiAttachmentFileKind,
+    AttachmentFileKind,
+    Image,
+    Video,
+    Document,
+    Audio,
+    Archive,
+    Other
+);
+
+#[derive(uniffi::Record)]
+pub struct FfiAccountVaultEntry {
+    pub id: String,
+    pub account_id: String,
+    pub account_label: String,
+    pub account_color: String,
+    pub account_email: String,
+    pub entry_kind: FfiVaultEntryKind,
+    pub title: String,
+    pub username: Option<String>,
+    pub password: Option<String>,
+    pub url: Option<String>,
+    pub note: String,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+impl From<AccountVaultEntry> for FfiAccountVaultEntry {
+    fn from(value: AccountVaultEntry) -> Self {
+        Self {
+            id: value.id,
+            account_id: value.account_id,
+            account_label: value.account_label,
+            account_color: value.account_color,
+            account_email: value.account_email,
+            entry_kind: value.entry_kind.into(),
+            title: value.title,
+            username: value.username,
+            password: value.password,
+            url: value.url,
+            note: value.note,
+            created_at: value.created_at,
+            updated_at: value.updated_at,
+        }
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct FfiCreateVaultEntryInput {
+    pub account_id: String,
+    pub entry_kind: FfiVaultEntryKind,
+    pub title: String,
+    pub username: Option<String>,
+    pub password: Option<String>,
+    pub url: Option<String>,
+    pub note: String,
+}
+impl From<FfiCreateVaultEntryInput> for CreateVaultEntryInput {
+    fn from(value: FfiCreateVaultEntryInput) -> Self {
+        Self {
+            account_id: value.account_id,
+            entry_kind: value.entry_kind.into(),
+            title: value.title,
+            username: value.username,
+            password: value.password,
+            url: value.url,
+            note: value.note,
+        }
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct FfiUpdateVaultEntryInput {
+    pub id: String,
+    pub entry_kind: Option<FfiVaultEntryKind>,
+    pub title: Option<String>,
+    pub username: Option<String>,
+    pub password: Option<String>,
+    pub url: Option<String>,
+    pub note: Option<String>,
+}
+impl From<FfiUpdateVaultEntryInput> for UpdateVaultEntryInput {
+    fn from(value: FfiUpdateVaultEntryInput) -> Self {
+        Self {
+            id: value.id,
+            entry_kind: value.entry_kind.map(Into::into),
+            title: value.title,
+            username: value.username,
+            password: value.password,
+            url: value.url,
+            note: value.note,
+        }
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct FfiAttachmentSummary {
+    pub id: String,
+    pub message_id: Option<String>,
+    pub account_id: String,
+    pub account_label: String,
+    pub account_color: String,
+    pub account_email: String,
+    pub message_subject: Option<String>,
+    pub part_index: u32,
+    pub filename: String,
+    pub mime_type: String,
+    pub file_kind: FfiAttachmentFileKind,
+    pub size_bytes: u64,
+    pub local_path: Option<String>,
+    pub downloaded_at: Option<i64>,
+    pub created_at: i64,
+}
+impl From<AttachmentSummary> for FfiAttachmentSummary {
+    fn from(value: AttachmentSummary) -> Self {
+        Self {
+            id: value.id,
+            message_id: value.message_id,
+            account_id: value.account_id,
+            account_label: value.account_label,
+            account_color: value.account_color,
+            account_email: value.account_email,
+            message_subject: value.message_subject,
+            part_index: value.part_index,
+            filename: value.filename,
+            mime_type: value.mime_type,
+            file_kind: value.file_kind.into(),
+            size_bytes: value.size_bytes,
+            local_path: value.local_path,
+            downloaded_at: value.downloaded_at,
+            created_at: value.created_at,
+        }
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct FfiAttachmentFilter {
+    pub account_id: Option<String>,
+    pub file_kind: Option<FfiAttachmentFileKind>,
+    pub downloaded_only: Option<bool>,
+    pub search: Option<String>,
+    pub limit: Option<u32>,
+    pub offset: Option<u32>,
+}
+impl From<FfiAttachmentFilter> for AttachmentFilter {
+    fn from(value: FfiAttachmentFilter) -> Self {
+        Self {
+            account_id: value.account_id,
+            file_kind: value.file_kind.map(Into::into),
+            downloaded_only: value.downloaded_only,
+            search: value.search,
+            limit: value.limit,
+            offset: value.offset,
+        }
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct FfiAttachmentCacheStats {
+    pub total_count: u32,
+    pub downloaded_count: u32,
+    pub downloaded_bytes: u64,
+}
+impl From<AttachmentCacheStats> for FfiAttachmentCacheStats {
+    fn from(value: AttachmentCacheStats) -> Self {
+        Self {
+            total_count: value.total_count,
+            downloaded_count: value.downloaded_count,
+            downloaded_bytes: value.downloaded_bytes,
         }
     }
 }
