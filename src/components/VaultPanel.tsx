@@ -16,6 +16,7 @@ import {
   RefreshCw,
   Search,
   ShieldCheck,
+  Sparkles,
   Trash2,
   User,
   X,
@@ -67,6 +68,45 @@ const KIND_FILTER_TABS: { id: KindFilter; label: string }[] = [
   { id: "credential", label: "账号密码" },
   { id: "note", label: "记事本" },
 ];
+
+const PASSWORD_UPPER = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+const PASSWORD_LOWER = "abcdefghijklmnopqrstuvwxyz";
+const PASSWORD_DIGITS = "0123456789";
+const PASSWORD_SYMBOLS = "!@#$%^&*-_=+";
+const PASSWORD_ALL =
+  PASSWORD_UPPER + PASSWORD_LOWER + PASSWORD_DIGITS + PASSWORD_SYMBOLS;
+
+function randomInt(max: number): number {
+  if (max <= 1) return 0;
+  const maxUint32 = 0x1_0000_0000;
+  const limit = maxUint32 - (maxUint32 % max);
+  const buf = new Uint32Array(1);
+  let value = 0;
+  do {
+    crypto.getRandomValues(buf);
+    value = buf[0];
+  } while (value >= limit);
+  return value % max;
+}
+
+function generateStrongPassword(length = 16): string {
+  const targetLength = Math.max(4, length);
+  const chars: string[] = new Array(targetLength);
+  chars[0] = PASSWORD_UPPER[randomInt(PASSWORD_UPPER.length)];
+  chars[1] = PASSWORD_LOWER[randomInt(PASSWORD_LOWER.length)];
+  chars[2] = PASSWORD_DIGITS[randomInt(PASSWORD_DIGITS.length)];
+  chars[3] = PASSWORD_SYMBOLS[randomInt(PASSWORD_SYMBOLS.length)];
+  for (let i = 4; i < targetLength; i += 1) {
+    chars[i] = PASSWORD_ALL[randomInt(PASSWORD_ALL.length)];
+  }
+  for (let i = targetLength - 1; i > 0; i -= 1) {
+    const j = randomInt(i + 1);
+    const tmp = chars[i];
+    chars[i] = chars[j];
+    chars[j] = tmp;
+  }
+  return chars.join("");
+}
 
 export function VaultPanel({
   accounts,
@@ -949,7 +989,7 @@ export function VaultPanel({
               {form.entryKind === "credential" && (
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div>
-                    <label className="mb-1 block text-xs font-medium text-zinc-700 dark:text-zinc-300">
+                    <label className="mb-1 flex h-5 items-center text-xs font-medium text-zinc-700 dark:text-zinc-300">
                       用户名 / 登录账号
                     </label>
                     <input
@@ -966,9 +1006,26 @@ export function VaultPanel({
                     />
                   </div>
                   <div>
-                    <label className="mb-1 block text-xs font-medium text-zinc-700 dark:text-zinc-300">
-                      密码 / 密钥
-                    </label>
+                    <div className="mb-1 flex h-5 items-center justify-between gap-2">
+                      <label className="text-xs font-medium text-zinc-700 dark:text-zinc-300">
+                        密码 / 密钥
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setForm((prev) => ({
+                            ...prev,
+                            password: generateStrongPassword(16),
+                          }));
+                          setShowFormPassword(true);
+                        }}
+                        title="生成 16 位随机强密码"
+                        className="inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-zinc-600 transition-colors hover:bg-zinc-100 hover:text-zinc-950 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+                      >
+                        <Sparkles className="h-3 w-3" />
+                        <span>生成强密码</span>
+                      </button>
+                    </div>
                     <div className="relative flex items-center">
                       <input
                         type={showFormPassword ? "text" : "password"}
