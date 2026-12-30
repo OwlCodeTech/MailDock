@@ -12,6 +12,7 @@ import {
   FileText,
   Film,
   FolderOpen,
+  Forward,
   Image as ImageIcon,
   KeyRound,
   Link2,
@@ -23,19 +24,20 @@ import {
   Music,
   Paperclip,
   RefreshCw,
+  Reply,
+  ReplyAll,
   Star,
   Sun,
   Trash2,
+  X,
 } from "lucide-react";
 import { extractRecipientAlias } from "../lib/alias";
 import {
   ATTACHMENT_KIND_META,
-  FOLDER_LABELS,
   formatByteSize,
   formatFullDateTime,
   formatOtpDisplay,
   isOtpFresh,
-  PROVIDER_META,
 } from "../lib/format";
 import { copyToClipboard } from "../lib/tauri";
 import type { AttachmentFileKind, MessageDetail } from "../types";
@@ -50,9 +52,15 @@ interface MessageReaderProps {
   error: string | null;
   onRetry: () => void;
   onLoadRemoteImages: () => void;
+  onAlwaysLoadRemoteImages: () => void;
   onToggleDarkReader: () => void;
   onToggleRead: (messageId: string, nextIsRead: boolean) => void;
   onToggleStar: (messageId: string, nextStarred: boolean) => void;
+  onReply: (detail: MessageDetail) => void;
+  onReplyAll: (detail: MessageDetail) => void;
+  onForward: (detail: MessageDetail) => void;
+  onDelete: (detail: MessageDetail) => void;
+  onClose: () => void;
   onCopyOtp: (code: string) => Promise<void>;
   onOpenExternalUrl: (url: string) => Promise<void>;
   onDownloadAttachment: (attachmentId: string) => Promise<void>;
@@ -98,9 +106,15 @@ export function MessageReader({
   error,
   onRetry,
   onLoadRemoteImages,
+  onAlwaysLoadRemoteImages,
   onToggleDarkReader,
   onToggleRead,
   onToggleStar,
+  onReply,
+  onReplyAll,
+  onForward,
+  onDelete,
+  onClose,
   onCopyOtp,
   onOpenExternalUrl,
   onDownloadAttachment,
@@ -273,15 +287,15 @@ export function MessageReader({
         <div className="mt-7 grid max-w-md grid-cols-2 gap-x-6 gap-y-2.5 text-[11px] text-[var(--text-muted)] sm:grid-cols-3">
           <span className="inline-flex items-center justify-center gap-1.5">
             <kbd className="rounded border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-secondary)]">
-              Ctrl+Shift+C
+              Ctrl+N
             </kbd>
-            <span>复制验证码</span>
+            <span>写邮件</span>
           </span>
           <span className="inline-flex items-center justify-center gap-1.5">
             <kbd className="rounded border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-secondary)]">
               Ctrl+R
             </kbd>
-            <span>刷新</span>
+            <span>回复</span>
           </span>
           <span className="inline-flex items-center justify-center gap-1.5">
             <kbd className="rounded border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-secondary)]">
@@ -291,21 +305,21 @@ export function MessageReader({
           </span>
           <span className="inline-flex items-center justify-center gap-1.5">
             <kbd className="rounded border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-secondary)]">
+              Ctrl+Shift+C
+            </kbd>
+            <span>复制验证码</span>
+          </span>
+          <span className="inline-flex items-center justify-center gap-1.5">
+            <kbd className="rounded border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-secondary)]">
+              S / U / Del
+            </kbd>
+            <span>星标 / 未读 / 删</span>
+          </span>
+          <span className="inline-flex items-center justify-center gap-1.5">
+            <kbd className="rounded border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-secondary)]">
               ↑ / ↓
             </kbd>
             <span>切换邮件</span>
-          </span>
-          <span className="inline-flex items-center justify-center gap-1.5">
-            <kbd className="rounded border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-secondary)]">
-              S
-            </kbd>
-            <span>星标</span>
-          </span>
-          <span className="inline-flex items-center justify-center gap-1.5">
-            <kbd className="rounded border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-secondary)]">
-              Ctrl+B
-            </kbd>
-            <span>侧栏</span>
           </span>
         </div>
       </main>
@@ -314,7 +328,6 @@ export function MessageReader({
 
   const { summary } = detail;
   const hasHtml = Boolean(detail.sanitizedHtml && detail.sanitizedHtml.trim());
-  const providerMeta = PROVIDER_META[summary.provider];
   const senderDisplay = summary.fromName.trim()
     ? `${summary.fromName} <${summary.fromEmail}>`
     : summary.fromEmail;
@@ -332,30 +345,55 @@ export function MessageReader({
   return (
     <main className="flex h-full min-w-0 flex-1 flex-col bg-[var(--surface-reader)]">
       {/* Top Toolbar */}
-      <div className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-[var(--border-hairline)] px-6">
-        <div className="flex min-w-0 items-center gap-2 text-xs">
-          <span
-            className="h-2 w-2 shrink-0 rounded-full"
-            style={{ backgroundColor: summary.accountColor }}
-          />
-          <span className="max-w-[160px] truncate font-medium text-[var(--text-primary)]">
-            {summary.accountLabel}
-          </span>
-          <span className="text-[var(--text-faint)]">·</span>
-          <span className="text-[11px] text-[var(--text-muted)]">
-            {providerMeta.shortName}
-          </span>
-          {summary.folder !== "inbox" && (
-            <>
-              <span className="text-[var(--text-faint)]">·</span>
-              <span className="text-[11px] text-[var(--text-muted)]">
-                {FOLDER_LABELS[summary.folder]}
-              </span>
-            </>
-          )}
+      <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-hairline)] px-4">
+        <div className="flex min-w-0 items-center gap-1">
+          <button
+            type="button"
+            onClick={() => onReply(detail)}
+            title="回复 (Ctrl+R)"
+            className="focus-accent inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-[var(--text-secondary)] transition-colors duration-150 hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+          >
+            <Reply className="h-3.5 w-3.5" />
+            <span>回复</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onReplyAll(detail)}
+            title="回复全部 (Ctrl+Shift+R)"
+            className="focus-accent inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-[var(--text-secondary)] transition-colors duration-150 hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+          >
+            <ReplyAll className="h-3.5 w-3.5" />
+            <span>回复全部</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onForward(detail)}
+            title="转发 (Shift+F)"
+            className="focus-accent inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-[var(--text-secondary)] transition-colors duration-150 hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+          >
+            <Forward className="h-3.5 w-3.5" />
+            <span>转发</span>
+          </button>
+
+          <span className="mx-1 h-4 w-px shrink-0 bg-[var(--border-hairline)]" />
+
+          <button
+            type="button"
+            onClick={() => onDelete(detail)}
+            title={
+              summary.folder === "trash" ? "彻底删除 (Del)" : "移至回收站 (Del)"
+            }
+            aria-label={summary.folder === "trash" ? "彻底删除" : "移至回收站"}
+            className="focus-accent inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs font-medium text-[var(--text-secondary)] transition-colors duration-150 hover:bg-rose-500/10 hover:text-rose-600 dark:hover:text-rose-400"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+            <span>{summary.folder === "trash" ? "彻底删除" : "删除"}</span>
+          </button>
         </div>
 
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-1">
           {hasHtml && (
             <div className="inline-flex rounded-lg bg-[var(--surface-subtle)] p-0.5">
               <button
@@ -415,7 +453,7 @@ export function MessageReader({
             onClick={() => onToggleStar(summary.id, !summary.isStarred)}
             title="本地星标收藏（快捷键 S），免受自动清理"
             aria-pressed={summary.isStarred}
-            className={`focus-accent inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium transition-colors duration-150 ${
+            className={`focus-accent inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-xs font-medium transition-colors duration-150 ${
               summary.isStarred
                 ? "bg-amber-500/12 text-amber-700 hover:bg-amber-500/20 dark:text-amber-300"
                 : "text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
@@ -434,8 +472,10 @@ export function MessageReader({
           <button
             type="button"
             onClick={() => onToggleRead(summary.id, !summary.isReadLocal)}
-            title={summary.isReadLocal ? "标记为未读" : "标记为已读"}
-            className="focus-accent inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium text-[var(--text-secondary)] transition-colors duration-150 hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+            title={
+              summary.isReadLocal ? "标记为未读 (U)" : "标记为已读 (U)"
+            }
+            className="focus-accent inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-[var(--text-secondary)] transition-colors duration-150 hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
           >
             {summary.isReadLocal ? (
               <>
@@ -448,6 +488,18 @@ export function MessageReader({
                 <span>标为已读</span>
               </>
             )}
+          </button>
+
+          <span className="mx-0.5 h-4 w-px shrink-0 bg-[var(--border-hairline)]" />
+
+          <button
+            type="button"
+            onClick={onClose}
+            title="关闭阅读页 (Esc)"
+            aria-label="关闭阅读页"
+            className="focus-accent inline-flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-muted)] transition-colors duration-150 hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+          >
+            <X className="h-4 w-4" />
           </button>
         </div>
       </div>
@@ -779,19 +831,29 @@ export function MessageReader({
                 <Lock className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
                 <span>已默认拦截远程图片，防止发件人追踪阅读记录。</span>
               </div>
-              <button
-                type="button"
-                onClick={onLoadRemoteImages}
-                disabled={isLoadingImages}
-                className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-amber-500/30 bg-[var(--surface-elevated)] px-2.5 text-[11px] font-medium text-amber-900 transition-colors hover:bg-amber-500/15 disabled:opacity-50 dark:text-amber-100"
-              >
-                {isLoadingImages ? (
-                  <Loader2 className="h-3 w-3 animate-spin" />
-                ) : (
-                  <ImageIcon className="h-3 w-3" />
-                )}
-                <span>加载远程图片</span>
-              </button>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={onLoadRemoteImages}
+                  disabled={isLoadingImages}
+                  className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-amber-500/30 bg-[var(--surface-elevated)] px-2.5 text-[11px] font-medium text-amber-900 transition-colors hover:bg-amber-500/15 disabled:opacity-50 dark:text-amber-100"
+                >
+                  {isLoadingImages ? (
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                  ) : (
+                    <ImageIcon className="h-3 w-3" />
+                  )}
+                  <span>加载远程图片</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onAlwaysLoadRemoteImages}
+                  disabled={isLoadingImages}
+                  className="inline-flex h-7 shrink-0 items-center rounded-md px-2 text-[11px] font-medium text-amber-800 transition-colors hover:bg-amber-500/15 disabled:opacity-50 dark:text-amber-200"
+                >
+                  以后自动加载
+                </button>
+              </div>
             </div>
           )}
 

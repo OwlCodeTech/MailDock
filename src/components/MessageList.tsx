@@ -1,22 +1,37 @@
-import { forwardRef, useEffect, useMemo, useRef, useState } from "react";
+import {
+  forwardRef,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   AlertCircle,
+  AtSign,
   Check,
   CheckCheck,
   CheckCircle2,
   Copy,
+  Forward,
   Inbox,
   KeyRound,
   Link2,
   Loader2,
+  Mail,
+  MailOpen,
   Package,
   Plus,
+  Printer,
   Receipt,
   RefreshCw,
+  Reply,
+  ReplyAll,
   Search,
   Settings2,
   ShieldAlert,
   Star,
+  Trash2,
   X,
 } from "lucide-react";
 import { extractRecipientAlias } from "../lib/alias";
@@ -59,6 +74,14 @@ interface MessageListProps {
   onSelectMessage: (message: MessageSummary) => void;
   onLoadMore: () => void;
   onToggleStar: (messageId: string, nextStarred: boolean) => void;
+  onToggleRead: (messageId: string, nextIsRead: boolean) => void;
+  onReplyMessage: (message: MessageSummary) => void;
+  onReplyAllMessage: (message: MessageSummary) => void;
+  onForwardMessage: (message: MessageSummary) => void;
+  onDeleteMessage: (message: MessageSummary) => void;
+  onFilterBySender: (fromEmail: string) => void;
+  onCopySenderEmail: (fromEmail: string) => void;
+  onPrintMessage: (message: MessageSummary) => void;
   onMarkAllRead: () => void;
   onCopyOtp: (code: string) => Promise<void>;
   onAddAccountWithPreset: (provider?: ProviderKind) => void;
@@ -107,6 +130,14 @@ export const MessageList = forwardRef<HTMLInputElement, MessageListProps>(
       onSelectMessage,
       onLoadMore,
       onToggleStar,
+      onToggleRead,
+      onReplyMessage,
+      onReplyAllMessage,
+      onForwardMessage,
+      onDeleteMessage,
+      onFilterBySender,
+      onCopySenderEmail,
+      onPrintMessage,
       onMarkAllRead,
       onCopyOtp,
       onAddAccountWithPreset,
@@ -120,6 +151,16 @@ export const MessageList = forwardRef<HTMLInputElement, MessageListProps>(
     const [copiedId, setCopiedId] = useState<string | null>(null);
     const [nowMs, setNowMs] = useState<number>(() => Date.now());
     const copyTimerRef = useRef<number | null>(null);
+    const [contextMenu, setContextMenu] = useState<{
+      message: MessageSummary;
+      x: number;
+      y: number;
+    } | null>(null);
+    const [menuPos, setMenuPos] = useState<{ left: number; top: number }>({
+      left: 0,
+      top: 0,
+    });
+    const menuRef = useRef<HTMLDivElement>(null);
 
     // Periodically re-evaluate 15-minute OTP freshness decay every 30s
     useEffect(() => {
@@ -136,6 +177,53 @@ export const MessageList = forwardRef<HTMLInputElement, MessageListProps>(
         }
       };
     }, []);
+
+    useLayoutEffect(() => {
+      if (!contextMenu) return;
+      const padding = 8;
+      const menuEl = menuRef.current;
+      const rect = menuEl?.getBoundingClientRect();
+      const menuWidth = rect?.width ?? 232;
+      const menuHeight = rect?.height ?? 360;
+      const clampedLeft = Math.max(
+        padding,
+        Math.min(contextMenu.x, window.innerWidth - menuWidth - padding)
+      );
+      const clampedTop = Math.max(
+        padding,
+        Math.min(contextMenu.y, window.innerHeight - menuHeight - padding)
+      );
+      setMenuPos({ left: clampedLeft, top: clampedTop });
+    }, [contextMenu]);
+
+    useEffect(() => {
+      if (!contextMenu) return;
+
+      const handleMouseDown = (e: MouseEvent) => {
+        if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+          setContextMenu(null);
+        }
+      };
+      const handleKeyDown = (e: KeyboardEvent) => {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          e.stopPropagation();
+          setContextMenu(null);
+        }
+      };
+      const handleClose = () => setContextMenu(null);
+
+      window.addEventListener("mousedown", handleMouseDown, true);
+      window.addEventListener("keydown", handleKeyDown, true);
+      window.addEventListener("resize", handleClose);
+      window.addEventListener("blur", handleClose);
+      return () => {
+        window.removeEventListener("mousedown", handleMouseDown, true);
+        window.removeEventListener("keydown", handleKeyDown, true);
+        window.removeEventListener("resize", handleClose);
+        window.removeEventListener("blur", handleClose);
+      };
+    }, [contextMenu]);
 
     const selectedAccount =
       viewScope.kind === "account"
@@ -217,6 +305,9 @@ export const MessageList = forwardRef<HTMLInputElement, MessageListProps>(
     };
 
     const handleListScroll = (e: React.UIEvent<HTMLDivElement>) => {
+      if (contextMenu) {
+        setContextMenu(null);
+      }
       if (!hasMore || isLoading || isLoadingMore) return;
       const el = e.currentTarget;
       if (el.scrollHeight - el.scrollTop - el.clientHeight < 120) {
@@ -522,6 +613,21 @@ export const MessageList = forwardRef<HTMLInputElement, MessageListProps>(
                   msg.accountEmail,
                   aliasDomains
                 );
+                const showFolderTag =
+                  quickView !== "folder" && msg.folder !== "inbox";
+                const hasCategoryTag =
+                  msg.category === "security" ||
+                  msg.category === "billing" ||
+                  msg.category === "order";
+                const showActionLinkChip = msg.hasActionLink && !msg.otpCode;
+                const hasLeftMeta = Boolean(
+                  recipientAlias ||
+                    showFolderTag ||
+                    hasCategoryTag ||
+                    showActionLinkChip
+                );
+                const hasBottomRow = hasLeftMeta || Boolean(msg.otpCode);
+                const isContextTarget = contextMenu?.message.id === msg.id;
 
                 return (
                   <div
@@ -529,6 +635,15 @@ export const MessageList = forwardRef<HTMLInputElement, MessageListProps>(
                     role="button"
                     tabIndex={0}
                     onClick={() => onSelectMessage(msg)}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      setMenuPos({ left: e.clientX, top: e.clientY });
+                      setContextMenu({
+                        message: msg,
+                        x: e.clientX,
+                        y: e.clientY,
+                      });
+                    }}
                     onKeyDown={(e) => {
                       if (e.key === "Enter" || e.key === " ") {
                         e.preventDefault();
@@ -539,6 +654,10 @@ export const MessageList = forwardRef<HTMLInputElement, MessageListProps>(
                       isSelected
                         ? "bg-[var(--accent-soft)]"
                         : "hover:bg-[var(--surface-hover)]"
+                    } ${
+                      isContextTarget
+                        ? "ring-1 ring-inset ring-[var(--accent-border)]"
+                        : ""
                     }`}
                   >
                     {/* Active Selected Bar or Unread Security Left Accent */}
@@ -620,114 +739,112 @@ export const MessageList = forwardRef<HTMLInputElement, MessageListProps>(
                       </p>
                     )}
 
-                    {/* Row 4: Quiet Account & Subtle Micro-Indicators + Calm OTP Chip */}
-                    <div className="mt-2 flex flex-wrap items-center justify-between gap-1.5">
-                      <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 text-[10.5px] text-[var(--text-muted)]">
-                        <span className="inline-flex max-w-[125px] items-center gap-1.5">
-                          <span
-                            className="h-1.5 w-1.5 shrink-0 rounded-full"
-                            style={{ backgroundColor: msg.accountColor }}
-                          />
-                          <span className="truncate">{msg.accountLabel}</span>
-                        </span>
+                    {/* Row 4: Useful Micro-Indicators & Calm OTP Chip (omitted when none exist) */}
+                    {hasBottomRow && (
+                      <div className="mt-2 flex flex-wrap items-center justify-between gap-1.5">
+                        {hasLeftMeta ? (
+                          <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 text-[10.5px] text-[var(--text-muted)]">
+                            {recipientAlias && (
+                              <span
+                                title={recipientAlias}
+                                className="inline-flex max-w-[180px] items-center rounded bg-[var(--surface-subtle)] px-1.5 py-0.5 font-mono text-[10px] leading-none text-[var(--text-secondary)]"
+                              >
+                                <span className="truncate">
+                                  → {recipientAlias}
+                                </span>
+                              </span>
+                            )}
 
-                        {recipientAlias && (
-                          <span
-                            title={recipientAlias}
-                            className="inline-flex max-w-[180px] items-center rounded bg-[var(--surface-subtle)] px-1.5 py-0.5 font-mono text-[10px] leading-none text-[var(--text-secondary)]"
+                            {showFolderTag && (
+                              <span className="text-[var(--text-faint)]">
+                                {FOLDER_META[msg.folder].shortLabel}
+                              </span>
+                            )}
+
+                            {msg.category === "security" && (
+                              <span className="inline-flex items-center gap-1 text-amber-700/90 dark:text-amber-400/90">
+                                <ShieldAlert className="h-3 w-3 shrink-0" />
+                                <span>安全</span>
+                              </span>
+                            )}
+
+                            {msg.category === "billing" && (
+                              <span className="inline-flex items-center gap-1 text-[var(--text-muted)]">
+                                <Receipt className="h-3 w-3 shrink-0" />
+                                <span>账单</span>
+                              </span>
+                            )}
+
+                            {msg.category === "order" && (
+                              <span className="inline-flex items-center gap-1 text-[var(--text-muted)]">
+                                <Package className="h-3 w-3 shrink-0" />
+                                <span>订单</span>
+                              </span>
+                            )}
+
+                            {showActionLinkChip && (
+                              <span className="inline-flex items-center gap-1 text-[var(--accent-soft-fg)]">
+                                <Link2 className="h-3 w-3 shrink-0" />
+                                <span>链接</span>
+                              </span>
+                            )}
+                          </div>
+                        ) : (
+                          <span />
+                        )}
+
+                        {msg.otpCode && (
+                          <div
+                            onClick={(e) => e.stopPropagation()}
+                            className={`inline-flex items-center gap-1.5 rounded-md border py-0.5 pr-1 pl-2 transition-colors duration-150 ${
+                              freshOtp
+                                ? "border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-soft-fg)]"
+                                : "border-[var(--border-hairline)] bg-[var(--surface-subtle)] text-[var(--text-muted)]"
+                            }`}
                           >
-                            <span className="truncate">
-                              → {recipientAlias}
+                            {freshOtp && (
+                              <span className="text-[10px] font-semibold tracking-tight opacity-85">
+                                新
+                              </span>
+                            )}
+                            <span
+                              className={`font-mono text-[12px] tracking-wider tabular-nums ${
+                                freshOtp
+                                  ? "font-semibold text-[var(--accent-soft-fg)]"
+                                  : "font-medium text-[var(--text-secondary)]"
+                              }`}
+                            >
+                              {formatOtpDisplay(msg.otpCode)}
                             </span>
-                          </span>
-                        )}
-
-                        {quickView !== "folder" && msg.folder !== "inbox" && (
-                          <span className="text-[var(--text-faint)]">
-                            {FOLDER_META[msg.folder].shortLabel}
-                          </span>
-                        )}
-
-                        {msg.category === "security" && (
-                          <span className="inline-flex items-center gap-1 text-amber-700/90 dark:text-amber-400/90">
-                            <ShieldAlert className="h-3 w-3 shrink-0" />
-                            <span>安全</span>
-                          </span>
-                        )}
-
-                        {msg.category === "billing" && (
-                          <span className="inline-flex items-center gap-1 text-[var(--text-muted)]">
-                            <Receipt className="h-3 w-3 shrink-0" />
-                            <span>账单</span>
-                          </span>
-                        )}
-
-                        {msg.category === "order" && (
-                          <span className="inline-flex items-center gap-1 text-[var(--text-muted)]">
-                            <Package className="h-3 w-3 shrink-0" />
-                            <span>订单</span>
-                          </span>
-                        )}
-
-                        {msg.hasActionLink && !msg.otpCode && (
-                          <span className="inline-flex items-center gap-1 text-[var(--accent-soft-fg)]">
-                            <Link2 className="h-3 w-3 shrink-0" />
-                            <span>链接</span>
-                          </span>
+                            <button
+                              type="button"
+                              onClick={(e) =>
+                                void handleCardCopy(e, msg.id, msg.otpCode!)
+                              }
+                              className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium transition-colors duration-120 ${
+                                isCopied
+                                  ? "bg-[var(--accent)] text-[var(--accent-fg)]"
+                                  : freshOtp
+                                    ? "bg-[var(--accent)]/12 text-[var(--accent-soft-fg)] hover:bg-[var(--accent)] hover:text-[var(--accent-fg)]"
+                                    : "text-[var(--text-secondary)] hover:bg-[var(--surface-subtle-hover)] hover:text-[var(--text-primary)]"
+                              }`}
+                            >
+                              {isCopied ? (
+                                <>
+                                  <Check className="h-3 w-3" />
+                                  <span>已复制</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Copy className="h-3 w-3" />
+                                  <span>复制</span>
+                                </>
+                              )}
+                            </button>
+                          </div>
                         )}
                       </div>
-
-                      {msg.otpCode && (
-                        <div
-                          onClick={(e) => e.stopPropagation()}
-                          className={`inline-flex items-center gap-1.5 rounded-md border py-0.5 pr-1 pl-2 transition-colors duration-150 ${
-                            freshOtp
-                              ? "border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-soft-fg)]"
-                              : "border-[var(--border-hairline)] bg-[var(--surface-subtle)] text-[var(--text-muted)]"
-                          }`}
-                        >
-                          {freshOtp && (
-                            <span className="text-[10px] font-semibold tracking-tight opacity-85">
-                              新
-                            </span>
-                          )}
-                          <span
-                            className={`font-mono text-[12px] tracking-wider tabular-nums ${
-                              freshOtp
-                                ? "font-semibold text-[var(--accent-soft-fg)]"
-                                : "font-medium text-[var(--text-secondary)]"
-                            }`}
-                          >
-                            {formatOtpDisplay(msg.otpCode)}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={(e) =>
-                              void handleCardCopy(e, msg.id, msg.otpCode!)
-                            }
-                            className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium transition-colors duration-120 ${
-                              isCopied
-                                ? "bg-[var(--accent)] text-[var(--accent-fg)]"
-                                : freshOtp
-                                  ? "bg-[var(--accent)]/12 text-[var(--accent-soft-fg)] hover:bg-[var(--accent)] hover:text-[var(--accent-fg)]"
-                                  : "text-[var(--text-secondary)] hover:bg-[var(--surface-subtle-hover)] hover:text-[var(--text-primary)]"
-                            }`}
-                          >
-                            {isCopied ? (
-                              <>
-                                <Check className="h-3 w-3" />
-                                <span>已复制</span>
-                              </>
-                            ) : (
-                              <>
-                                <Copy className="h-3 w-3" />
-                                <span>复制</span>
-                              </>
-                            )}
-                          </button>
-                        </div>
-                      )}
-                    </div>
+                    )}
                   </div>
                 );
               })}
@@ -755,6 +872,224 @@ export const MessageList = forwardRef<HTMLInputElement, MessageListProps>(
             </div>
           )}
         </div>
+
+        {/* Desktop Right-Click Context Menu */}
+        {contextMenu && (
+          <div
+            ref={menuRef}
+            role="menu"
+            style={{ left: menuPos.left, top: menuPos.top }}
+            className="fixed z-50 w-[236px] rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)]/98 p-1.5 text-xs shadow-xl backdrop-blur-md select-none"
+          >
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                const target = contextMenu.message;
+                setContextMenu(null);
+                onReplyMessage(target);
+              }}
+              className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-hover)]"
+            >
+              <span className="inline-flex items-center gap-2">
+                <Reply className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+                <span>回复</span>
+              </span>
+              <span className="font-mono text-[10px] text-[var(--text-faint)]">
+                Ctrl+R
+              </span>
+            </button>
+
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                const target = contextMenu.message;
+                setContextMenu(null);
+                onReplyAllMessage(target);
+              }}
+              className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-hover)]"
+            >
+              <span className="inline-flex items-center gap-2">
+                <ReplyAll className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+                <span>回复全部</span>
+              </span>
+              <span className="font-mono text-[10px] text-[var(--text-faint)]">
+                Ctrl+Shift+R
+              </span>
+            </button>
+
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                const target = contextMenu.message;
+                setContextMenu(null);
+                onForwardMessage(target);
+              }}
+              className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-hover)]"
+            >
+              <span className="inline-flex items-center gap-2">
+                <Forward className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+                <span>转发</span>
+              </span>
+              <span className="font-mono text-[10px] text-[var(--text-faint)]">
+                Shift+F
+              </span>
+            </button>
+
+            <div className="my-1 h-px bg-[var(--border-hairline)]" />
+
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                const target = contextMenu.message;
+                setContextMenu(null);
+                onToggleStar(target.id, !target.isStarred);
+              }}
+              className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-hover)]"
+            >
+              <span className="inline-flex items-center gap-2">
+                <Star
+                  className={`h-3.5 w-3.5 ${
+                    contextMenu.message.isStarred
+                      ? "fill-amber-400 text-amber-500"
+                      : "text-[var(--text-muted)]"
+                  }`}
+                />
+                <span>
+                  {contextMenu.message.isStarred ? "取消星标" : "标为星标"}
+                </span>
+              </span>
+              <span className="font-mono text-[10px] text-[var(--text-faint)]">
+                S
+              </span>
+            </button>
+
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                const target = contextMenu.message;
+                setContextMenu(null);
+                onToggleRead(target.id, !target.isReadLocal);
+              }}
+              className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-hover)]"
+            >
+              <span className="inline-flex items-center gap-2">
+                {contextMenu.message.isReadLocal ? (
+                  <Mail className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+                ) : (
+                  <MailOpen className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+                )}
+                <span>
+                  {contextMenu.message.isReadLocal ? "标为未读" : "标为已读"}
+                </span>
+              </span>
+              <span className="font-mono text-[10px] text-[var(--text-faint)]">
+                U
+              </span>
+            </button>
+
+            {contextMenu.message.otpCode && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  const code = contextMenu.message.otpCode!;
+                  setContextMenu(null);
+                  void onCopyOtp(code);
+                }}
+                className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-hover)]"
+              >
+                <span className="inline-flex items-center gap-2">
+                  <Copy className="h-3.5 w-3.5 text-[var(--accent-soft-fg)]" />
+                  <span>复制验证码</span>
+                </span>
+                <span className="font-mono text-[10px] text-[var(--text-muted)]">
+                  {contextMenu.message.otpCode}
+                </span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                const fromEmail = contextMenu.message.fromEmail;
+                setContextMenu(null);
+                onFilterBySender(fromEmail);
+              }}
+              className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-hover)]"
+            >
+              <span className="inline-flex items-center gap-2">
+                <Search className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+                <span>查看发件人的往来邮件</span>
+              </span>
+            </button>
+
+            <div className="my-1 h-px bg-[var(--border-hairline)]" />
+
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                const target = contextMenu.message;
+                setContextMenu(null);
+                onDeleteMessage(target);
+              }}
+              className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-rose-600 transition-colors hover:bg-rose-500/10 dark:text-rose-400"
+            >
+              <span className="inline-flex items-center gap-2">
+                <Trash2 className="h-3.5 w-3.5" />
+                <span>
+                  {contextMenu.message.folder === "trash"
+                    ? "彻底删除"
+                    : "移至回收站"}
+                </span>
+              </span>
+              <span className="font-mono text-[10px] opacity-75">Del</span>
+            </button>
+
+            <div className="my-1 h-px bg-[var(--border-hairline)]" />
+
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                const fromEmail = contextMenu.message.fromEmail;
+                setContextMenu(null);
+                onCopySenderEmail(fromEmail);
+              }}
+              className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-hover)]"
+            >
+              <span className="inline-flex items-center gap-2">
+                <AtSign className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+                <span>复制发件人地址</span>
+              </span>
+            </button>
+
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                const target = contextMenu.message;
+                setContextMenu(null);
+                onPrintMessage(target);
+              }}
+              className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-hover)]"
+            >
+              <span className="inline-flex items-center gap-2">
+                <Printer className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+                <span>打印邮件</span>
+              </span>
+              <span className="font-mono text-[10px] text-[var(--text-faint)]">
+                Ctrl+P
+              </span>
+            </button>
+          </div>
+        )}
       </section>
     );
   }

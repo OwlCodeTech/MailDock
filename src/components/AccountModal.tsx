@@ -77,9 +77,12 @@ export function AccountModal({
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
 
-  // Custom / IMAP fields
+  // Custom / IMAP & optional SMTP fields
   const [imapHost, setImapHost] = useState("imap.gmail.com");
   const [imapPort, setImapPort] = useState("993");
+  const [smtpHost, setSmtpHost] = useState("");
+  const [smtpPort, setSmtpPort] = useState("");
+  const [showSmtpFields, setShowSmtpFields] = useState(false);
   const [useTls, setUseTls] = useState(true);
 
   // Outlook OAuth fields
@@ -114,6 +117,9 @@ export function AccountModal({
     setProvider(nextProvider);
     setImapHost(meta.host);
     setImapPort(String(meta.port));
+    setSmtpHost("");
+    setSmtpPort("");
+    setShowSmtpFields(false);
     setUseTls(meta.useTls);
     if (resetColor) {
       setColor(meta.defaultColor);
@@ -144,6 +150,13 @@ export function AccountModal({
       setEmail(editingAccount.email);
       setImapHost(editingAccount.imapHost);
       setImapPort(String(editingAccount.imapPort));
+      const existingSmtpHost = editingAccount.smtpHost ?? "";
+      const existingSmtpPort = editingAccount.smtpPort
+        ? String(editingAccount.smtpPort)
+        : "";
+      setSmtpHost(existingSmtpHost);
+      setSmtpPort(existingSmtpPort);
+      setShowSmtpFields(Boolean(existingSmtpHost || existingSmtpPort));
       setUseTls(editingAccount.useTls);
       setOauthClientId(
         editingAccount.oauthClientId ?? settings.outlookDefaultClientId ?? ""
@@ -161,6 +174,9 @@ export function AccountModal({
       setEmail("");
       setImapHost(meta.host);
       setImapPort(String(meta.port));
+      setSmtpHost("");
+      setSmtpPort("");
+      setShowSmtpFields(false);
       setUseTls(meta.useTls);
       setOauthClientId(settings.outlookDefaultClientId ?? "");
       setOauthTenant("consumers");
@@ -310,6 +326,10 @@ export function AccountModal({
     const finalLabel =
       label.trim() || trimmedEmail.split("@")[0] || PROVIDER_META[provider].name;
 
+    const trimmedSmtpHost = smtpHost.trim();
+    const trimmedSmtpPort = smtpPort.trim();
+    let parsedSmtpPort: number | null = null;
+
     if (provider === "custom") {
       if (!imapHost.trim()) {
         setFormError("请输入 IMAP 服务器地址。");
@@ -318,6 +338,18 @@ export function AccountModal({
       if (!Number.isInteger(parsedPort) || parsedPort < 1 || parsedPort > 65535) {
         setFormError("请输入有效的 IMAP 端口号（1~65535）。");
         return;
+      }
+      if (trimmedSmtpPort) {
+        const candidatePort = Number.parseInt(trimmedSmtpPort, 10);
+        if (
+          !Number.isInteger(candidatePort) ||
+          candidatePort < 1 ||
+          candidatePort > 65535
+        ) {
+          setFormError("请输入有效的 SMTP 端口号（1~65535）。");
+          return;
+        }
+        parsedSmtpPort = candidatePort;
       }
     }
 
@@ -349,6 +381,11 @@ export function AccountModal({
           color,
           imapHost: provider === "custom" ? imapHost.trim() : null,
           imapPort: provider === "custom" ? parsedPort : null,
+          smtpHost: provider === "custom" ? trimmedSmtpHost : null,
+          smtpPort:
+            provider === "custom"
+              ? parsedSmtpPort ?? (editingAccount.smtpPort ? 0 : null)
+              : null,
           useTls: provider === "custom" ? useTls : null,
           password: authType === "password" && cleanedPass ? cleanedPass : null,
           oauthSessionId: authType === "oauth2" ? oauthSessionId : null,
@@ -369,6 +406,8 @@ export function AccountModal({
           email: trimmedEmail,
           imapHost: imapHost.trim() || null,
           imapPort: Number.isInteger(parsedPort) ? parsedPort : 993,
+          smtpHost: provider === "custom" ? trimmedSmtpHost || null : null,
+          smtpPort: provider === "custom" ? parsedSmtpPort : null,
           useTls,
           authType,
           password: authType === "password" ? cleanedPass : null,
@@ -815,70 +854,121 @@ export function AccountModal({
             </div>
           )}
 
-          {/* Custom IMAP Server Settings */}
+          {/* Custom IMAP & Optional SMTP Server Settings */}
           {provider === "custom" && (
-            <div className="grid grid-cols-12 gap-2.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-subtle)]/45 p-3">
-              <div className="col-span-6">
-                <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
-                  IMAP 服务器
-                </label>
-                <input
-                  type="text"
-                  value={imapHost}
-                  onChange={(e) => setImapHost(e.target.value)}
-                  placeholder="imap.example.com"
-                  className="input-surface h-8.5 w-full rounded-lg px-2.5 font-mono text-xs"
-                />
-              </div>
-
-              <div className="col-span-2">
-                <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
-                  端口
-                </label>
-                <input
-                  type="number"
-                  min={1}
-                  max={65535}
-                  value={imapPort}
-                  onChange={(e) => setImapPort(e.target.value)}
-                  className="input-surface h-8.5 w-full rounded-lg px-2 font-mono text-xs"
-                />
-              </div>
-
-              <div className="col-span-4">
-                <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
-                  加密方式
-                </label>
-                <div className="flex h-8.5 rounded-lg bg-[var(--surface-subtle)] p-0.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setUseTls(true);
-                      if (imapPort === "143") setImapPort("993");
-                    }}
-                    className={`flex-1 rounded-md text-[11px] font-medium transition-colors duration-150 ${
-                      useTls
-                        ? "bg-[var(--accent)] text-[var(--accent-fg)]"
-                        : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                    }`}
-                  >
-                    TLS
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setUseTls(false);
-                      if (imapPort === "993") setImapPort("143");
-                    }}
-                    className={`flex-1 rounded-md text-[11px] font-medium transition-colors duration-150 ${
-                      !useTls
-                        ? "bg-[var(--accent)] text-[var(--accent-fg)]"
-                        : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                    }`}
-                  >
-                    STARTTLS
-                  </button>
+            <div className="space-y-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-subtle)]/45 p-3">
+              <div className="grid grid-cols-12 gap-2.5">
+                <div className="col-span-6">
+                  <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
+                    IMAP 服务器
+                  </label>
+                  <input
+                    type="text"
+                    value={imapHost}
+                    onChange={(e) => setImapHost(e.target.value)}
+                    placeholder="imap.example.com"
+                    className="input-surface h-8.5 w-full rounded-lg px-2.5 font-mono text-xs"
+                  />
                 </div>
+
+                <div className="col-span-2">
+                  <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
+                    端口
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={65535}
+                    value={imapPort}
+                    onChange={(e) => setImapPort(e.target.value)}
+                    className="input-surface h-8.5 w-full rounded-lg px-2 font-mono text-xs"
+                  />
+                </div>
+
+                <div className="col-span-4">
+                  <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
+                    加密方式
+                  </label>
+                  <div className="flex h-8.5 rounded-lg bg-[var(--surface-subtle)] p-0.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setUseTls(true);
+                        if (imapPort === "143") setImapPort("993");
+                      }}
+                      className={`flex-1 rounded-md text-[11px] font-medium transition-colors duration-150 ${
+                        useTls
+                          ? "bg-[var(--accent)] text-[var(--accent-fg)]"
+                          : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                      }`}
+                    >
+                      TLS
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setUseTls(false);
+                        if (imapPort === "993") setImapPort("143");
+                      }}
+                      className={`flex-1 rounded-md text-[11px] font-medium transition-colors duration-150 ${
+                        !useTls
+                          ? "bg-[var(--accent)] text-[var(--accent-fg)]"
+                          : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                      }`}
+                    >
+                      STARTTLS
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div className="border-t border-[var(--border-hairline)] pt-2.5">
+                <button
+                  type="button"
+                  onClick={() => setShowSmtpFields((prev) => !prev)}
+                  className="inline-flex items-center gap-1.5 text-[11.5px] font-medium text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)]"
+                >
+                  {showSmtpFields ? (
+                    <ChevronUp className="h-3.5 w-3.5" />
+                  ) : (
+                    <ChevronDown className="h-3.5 w-3.5" />
+                  )}
+                  <span>发信服务器 (SMTP，可选)</span>
+                  <span className="font-normal text-[var(--text-faint)]">
+                    留空自动推断
+                  </span>
+                </button>
+
+                {showSmtpFields && (
+                  <div className="mt-2.5 grid grid-cols-12 gap-2.5">
+                    <div className="col-span-9">
+                      <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
+                        SMTP 服务器
+                      </label>
+                      <input
+                        type="text"
+                        value={smtpHost}
+                        onChange={(e) => setSmtpHost(e.target.value)}
+                        placeholder="留空自动推断，如 smtp.example.com"
+                        className="input-surface h-8.5 w-full rounded-lg px-2.5 font-mono text-xs"
+                      />
+                    </div>
+                    <div className="col-span-3">
+                      <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
+                        SMTP 端口
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={65535}
+                        value={smtpPort}
+                        onChange={(e) => setSmtpPort(e.target.value)}
+                        placeholder="465"
+                        className="input-surface h-8.5 w-full rounded-lg px-2 font-mono text-xs"
+                      />
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
           )}

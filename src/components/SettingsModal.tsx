@@ -54,7 +54,7 @@ interface SettingsModalProps {
   onDataImported: () => Promise<void>;
 }
 
-const POLL_PRESETS = [30, 60, 120, 300] as const;
+const POLL_PRESETS = [15, 30, 60, 120, 300] as const;
 const CACHE_PRESETS = [30, 50, 100, 200] as const;
 
 export function SettingsModal({
@@ -94,6 +94,9 @@ export function SettingsModal({
     String(settings.maxMessagesPerAccount)
   );
   const [autoCopyOtp, setAutoCopyOtp] = useState(settings.autoCopyOtp);
+  const [autoLoadRemoteImages, setAutoLoadRemoteImages] = useState(
+    settings.autoLoadRemoteImages
+  );
   const [aliasDomains, setAliasDomains] = useState<string[]>(
     settings.aliasDomains
   );
@@ -128,6 +131,9 @@ export function SettingsModal({
   // Appearance & System fields
   const [theme, setTheme] = useState<ThemeMode>(settings.theme);
   const [notifyOnOtp, setNotifyOnOtp] = useState(settings.notifyOnOtp);
+  const [notifyOnNewMail, setNotifyOnNewMail] = useState(
+    settings.notifyOnNewMail
+  );
   const [closeToTray, setCloseToTray] = useState(settings.closeToTray);
   const [launchOnStartup, setLaunchOnStartup] = useState(
     settings.launchOnStartup
@@ -173,6 +179,7 @@ export function SettingsModal({
     setPollIntervalSec(String(next.pollIntervalSec));
     setMaxMessages(String(next.maxMessagesPerAccount));
     setAutoCopyOtp(next.autoCopyOtp);
+    setAutoLoadRemoteImages(next.autoLoadRemoteImages);
     setAliasDomains(next.aliasDomains);
     setAliasDomainInput("");
     setAliasDomainError(null);
@@ -185,6 +192,7 @@ export function SettingsModal({
     setPushE2eeEnabled(next.pushE2eeEnabled);
     setTheme(next.theme);
     setNotifyOnOtp(next.notifyOnOtp);
+    setNotifyOnNewMail(next.notifyOnNewMail);
     setCloseToTray(next.closeToTray);
     setLaunchOnStartup(next.launchOnStartup);
     setStartMinimized(next.startMinimized);
@@ -304,7 +312,9 @@ export function SettingsModal({
         theme,
         accentColor: settings.accentColor,
         notifyOnOtp,
+        notifyOnNewMail,
         autoCopyOtp,
+        autoLoadRemoteImages,
         closeToTray,
         launchOnStartup,
         startMinimized,
@@ -720,13 +730,18 @@ export function SettingsModal({
                           key={val}
                           type="button"
                           onClick={() => setPollIntervalSec(String(val))}
-                          className={`rounded-lg border px-2.5 py-1.5 font-mono text-[11px] font-medium transition-colors duration-150 ${
+                          className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-medium transition-colors duration-150 ${
                             active
                               ? "border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-soft-fg)]"
                               : "border-[var(--border-hairline)] bg-[var(--surface-subtle)] text-[var(--text-secondary)] hover:bg-[var(--surface-subtle-hover)]"
                           }`}
                         >
-                          {val}s
+                          <span className="font-mono">{val} 秒</span>
+                          {val === 30 && (
+                            <span className="ml-1 text-[10px] opacity-75">
+                              推荐
+                            </span>
+                          )}
                         </button>
                       );
                     })}
@@ -779,9 +794,9 @@ export function SettingsModal({
                 </div>
               </div>
 
-              {/* Auto-copy OTP Toggle */}
+              {/* Auto-copy OTP & Remote Images Toggles */}
               <div className="border-t border-[var(--border-hairline)] pt-4">
-                <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-subtle)]/45 p-3.5">
+                <div className="space-y-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-subtle)]/45 p-3.5">
                   <label className="flex cursor-pointer items-center justify-between gap-3">
                     <div>
                       <div className="text-xs font-medium text-[var(--text-primary)]">
@@ -805,6 +820,36 @@ export function SettingsModal({
                       <span
                         className={`inline-block h-3.5 w-3.5 transform rounded-full shadow-xs transition-transform duration-150 ${
                           autoCopyOtp
+                            ? "translate-x-4.5 bg-[var(--accent-fg)]"
+                            : "translate-x-1 bg-white"
+                        }`}
+                      />
+                    </button>
+                  </label>
+
+                  <label className="flex cursor-pointer items-center justify-between gap-3 border-t border-[var(--border-hairline)] pt-3">
+                    <div>
+                      <div className="text-xs font-medium text-[var(--text-primary)]">
+                        自动加载远程图片
+                      </div>
+                      <div className="mt-0.5 text-[11px] text-[var(--text-muted)]">
+                        打开邮件时直接显示正文中的远程图片；关闭后可拦截追踪像素并按需手动加载
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={autoLoadRemoteImages}
+                      onClick={() => setAutoLoadRemoteImages((prev) => !prev)}
+                      className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors duration-150 ${
+                        autoLoadRemoteImages
+                          ? "bg-[var(--accent)]"
+                          : "bg-[var(--border-strong)]"
+                      }`}
+                    >
+                      <span
+                        className={`inline-block h-3.5 w-3.5 transform rounded-full shadow-xs transition-transform duration-150 ${
+                          autoLoadRemoteImages
                             ? "translate-x-4.5 bg-[var(--accent-fg)]"
                             : "translate-x-1 bg-white"
                         }`}
@@ -1016,6 +1061,36 @@ export function SettingsModal({
                     <span
                       className={`inline-block h-3.5 w-3.5 transform rounded-full shadow-xs transition-transform duration-150 ${
                         notifyOnOtp
+                          ? "translate-x-4.5 bg-[var(--accent-fg)]"
+                          : "translate-x-1 bg-white"
+                      }`}
+                    />
+                  </button>
+                </label>
+
+                <label className="flex cursor-pointer items-center justify-between gap-3 border-t border-[var(--border-hairline)] pt-3">
+                  <div>
+                    <div className="text-xs font-medium text-[var(--text-primary)]">
+                      收到新邮件时弹出通知
+                    </div>
+                    <div className="mt-0.5 text-[11px] text-[var(--text-muted)]">
+                      普通新邮件到达时弹出系统通知与应用内预览卡片；验证码邮件由上方高优提醒处理
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={notifyOnNewMail}
+                    onClick={() => setNotifyOnNewMail((prev) => !prev)}
+                    className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors duration-150 ${
+                      notifyOnNewMail
+                        ? "bg-[var(--accent)]"
+                        : "bg-[var(--border-strong)]"
+                    }`}
+                  >
+                    <span
+                      className={`inline-block h-3.5 w-3.5 transform rounded-full shadow-xs transition-transform duration-150 ${
+                        notifyOnNewMail
                           ? "translate-x-4.5 bg-[var(--accent-fg)]"
                           : "translate-x-1 bg-white"
                       }`}

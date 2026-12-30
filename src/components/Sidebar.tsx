@@ -22,6 +22,7 @@ import {
   Settings,
   ShieldAlert,
   Smartphone,
+  SquarePen,
   Star,
   Sun,
   Trash2,
@@ -59,6 +60,7 @@ interface SidebarProps {
   isSyncingAll: boolean;
   syncingFolder: FolderKind | null;
   onToggleCollapse: () => void;
+  onCompose: () => void;
   onSelectScope: (scope: ViewScope) => void;
   onSelectQuickView: (view: QuickViewMode) => void;
   onSelectFolder: (folder: FolderKind) => void;
@@ -150,6 +152,7 @@ export function Sidebar({
   isSyncingAll,
   syncingFolder,
   onToggleCollapse,
+  onCompose,
   onSelectScope,
   onSelectQuickView,
   onSelectFolder,
@@ -297,13 +300,23 @@ export function Sidebar({
           </button>
         </div>
 
-        {/* Refresh + Quick View Icons */}
+        {/* Compose + Refresh + Quick View Icons */}
         <div className="flex w-full shrink-0 flex-col items-center gap-1 border-b border-[var(--border-hairline)] py-2.5">
+          <button
+            type="button"
+            onClick={onCompose}
+            title="写邮件 (Ctrl+N)"
+            aria-label="写邮件"
+            className="btn-accent inline-flex h-8 w-8 items-center justify-center rounded-lg shadow-2xs"
+          >
+            <SquarePen className="h-3.5 w-3.5" />
+          </button>
+
           <button
             type="button"
             onClick={onRefreshAll}
             disabled={accounts.length === 0 || anyAccountSyncing}
-            title="立即刷新全部邮箱 (Ctrl+R)"
+            title="立即刷新全部邮箱"
             aria-label="立即刷新全部邮箱"
             className="focus-accent inline-flex h-8 w-8 items-center justify-center rounded-lg text-[var(--text-secondary)] transition-colors duration-150 hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-40"
           >
@@ -651,7 +664,7 @@ export function Sidebar({
             type="button"
             onClick={onRefreshAll}
             disabled={accounts.length === 0 || anyAccountSyncing}
-            title="立即刷新全部邮箱 (Ctrl+R)"
+            title="立即刷新全部邮箱"
             className="focus-accent inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs font-medium text-[var(--text-secondary)] transition-colors duration-150 hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-40"
           >
             <RefreshCw
@@ -676,8 +689,26 @@ export function Sidebar({
         </div>
       </div>
 
+      {/* Primary Compose Action */}
+      <div className="shrink-0 px-2.5 pt-2.5 pb-1">
+        <button
+          type="button"
+          onClick={onCompose}
+          title="写邮件 (Ctrl+N)"
+          className="btn-accent flex h-9 w-full items-center justify-between rounded-xl px-3 text-[13px] font-medium shadow-2xs"
+        >
+          <span className="inline-flex items-center gap-2">
+            <SquarePen className="h-3.5 w-3.5 shrink-0" />
+            <span>写邮件</span>
+          </span>
+          <kbd className="rounded bg-white/15 px-1.5 py-0.5 font-mono text-[10px] font-normal opacity-85 dark:bg-black/15">
+            Ctrl+N
+          </kbd>
+        </button>
+      </div>
+
       {/* Tier 1: Quick Views + Collapsible More Folders */}
-      <div className="border-b border-[var(--border-hairline)] px-2 pt-2.5 pb-2">
+      <div className="border-b border-[var(--border-hairline)] px-2 pt-1.5 pb-2">
         <nav aria-label="快捷视图" className="space-y-0.5">
           {/* Inbox */}
           <button

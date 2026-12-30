@@ -6,6 +6,7 @@ import {
   Copy,
   Info,
   KeyRound,
+  Mail,
   X,
 } from "lucide-react";
 import { formatOtpDisplay } from "../lib/format";
@@ -121,6 +122,78 @@ function OtpToastCard({
   );
 }
 
+function NewMailToastCard({
+  toast,
+  onDismiss,
+  onOpenMessage,
+}: {
+  toast: Extract<ToastItem, { kind: "mail" }>;
+  onDismiss: (id: string) => void;
+  onOpenMessage: (messageId: string) => void;
+}) {
+  const { mail } = toast;
+  const sender = mail.fromName.trim() || mail.fromEmail;
+
+  return (
+    <div
+      role="button"
+      tabIndex={0}
+      onClick={() => {
+        onOpenMessage(mail.localMessageId);
+        onDismiss(toast.id);
+      }}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          onOpenMessage(mail.localMessageId);
+          onDismiss(toast.id);
+        }
+      }}
+      className="pointer-events-auto cursor-pointer rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)]/95 p-3.5 shadow-lg backdrop-blur-md transition-colors duration-150 hover:border-[var(--accent)]"
+    >
+      <div className="flex items-start justify-between gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+          <Mail className="h-3.5 w-3.5 shrink-0 text-[var(--accent-soft-fg)]" />
+          <span className="text-xs font-semibold text-[var(--text-primary)]">
+            收到新邮件
+          </span>
+          <span className="inline-flex max-w-[120px] items-center gap-1 text-[10.5px] text-[var(--text-muted)]">
+            <span
+              className="h-1.5 w-1.5 shrink-0 rounded-full"
+              style={{ backgroundColor: mail.accountColor }}
+            />
+            <span className="truncate">{mail.accountLabel}</span>
+          </span>
+        </div>
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onDismiss(toast.id);
+          }}
+          className="rounded p-0.5 text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+        >
+          <X className="h-3.5 w-3.5" />
+        </button>
+      </div>
+
+      <p className="mt-1 truncate text-[11px] text-[var(--text-muted)]">
+        {sender}
+      </p>
+
+      <div className="mt-1 truncate text-xs font-medium text-[var(--text-primary)]">
+        {mail.subject.trim() || "(无主题)"}
+      </div>
+
+      {mail.snippet.trim() && (
+        <p className="mt-1 line-clamp-2 text-[11px] leading-relaxed text-[var(--text-muted)]">
+          {mail.snippet}
+        </p>
+      )}
+    </div>
+  );
+}
+
 export function ToastContainer({
   toasts,
   onDismiss,
@@ -139,6 +212,17 @@ export function ToastContainer({
               toast={toast}
               onDismiss={onDismiss}
               onCopyOtp={onCopyOtp}
+              onOpenMessage={onOpenMessage}
+            />
+          );
+        }
+
+        if (toast.kind === "mail") {
+          return (
+            <NewMailToastCard
+              key={toast.id}
+              toast={toast}
+              onDismiss={onDismiss}
               onOpenMessage={onOpenMessage}
             />
           );

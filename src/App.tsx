@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { AlertTriangle, Loader2, Trash2, X } from "lucide-react";
 import { AccountModal } from "./components/AccountModal";
+import { ComposeModal, type ComposeMode } from "./components/ComposeModal";
 import { FilesPanel } from "./components/FilesPanel";
 import { MessageList } from "./components/MessageList";
 import { MessageReader } from "./components/MessageReader";
@@ -20,6 +22,7 @@ import {
 import {
   copyToClipboard,
   deleteLocalAttachmentFile,
+  deleteMessage,
   downloadAttachment,
   formatError,
   getFolderCounts,
@@ -32,6 +35,7 @@ import {
   markMessageRead,
   markMessageStarred,
   onMailUpdated,
+  onNewMail,
   onNewOtp,
   onSyncStatus,
   openExternalUrl,
@@ -234,6 +238,16 @@ export default function App() {
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
   const [settingsSection, setSettingsSection] =
     useState<SettingsSection>("proxy");
+  const [composeOpen, setComposeOpen] = useState(false);
+  const [composeMode, setComposeMode] = useState<ComposeMode>("new");
+  const [composeSourceDetail, setComposeSourceDetail] =
+    useState<MessageDetail | null>(null);
+  const [composeInitialAccountId, setComposeInitialAccountId] = useState<
+    string | null
+  >(null);
+  const [pendingPermanentDelete, setPendingPermanentDelete] =
+    useState<MessageSummary | null>(null);
+  const [permanentDeleting, setPermanentDeleting] = useState(false);
 
   // Toasts
   const [toasts, setToasts] = useState<ToastItem[]>([]);
@@ -243,6 +257,10 @@ export default function App() {
   const messagesReqIdRef = useRef(0);
   const countsReqIdRef = useRef(0);
   const detailReqIdRef = useRef(0);
+  const pendingPrintMessageIdRef = useRef<string | null>(null);
+  const lastAutoSyncAtRef = useRef<number>(Date.now());
+  const accountsCountRef = useRef<number>(0);
+  const anySyncingRef = useRef<boolean>(false);
 
   const dismissToast = useCallback((id: string) => {
     const timer = toastTimersRef.current.get(id);
@@ -257,14 +275,17 @@ export default function App() {
     (
       toast:
         | Omit<Extract<ToastItem, { kind: "success" | "info" | "error" }>, "id">
-        | Omit<Extract<ToastItem, { kind: "otp" }>, "id">,
+        | Omit<Extract<ToastItem, { kind: "otp" }>, "id">
+        | Omit<Extract<ToastItem, { kind: "mail" }>, "id">,
       durationMs?: number
     ) => {
       const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
       const fullToast = { ...toast, id } as ToastItem;
       setToasts((prev) => [...prev.slice(-3), fullToast]);
 
-      const timeout = durationMs ?? (toast.kind === "otp" ? 9000 : 3200);
+      const timeout =
+        durationMs ??
+        (toast.kind === "otp" || toast.kind === "mail" ? 9000 : 3200);
       const timer = window.setTimeout(() => {
         dismissToast(id);
       }, timeout);
@@ -444,33 +465,38 @@ export default function App() {
   );
 
   // Fetch messages for current scope, quick view / folder & filters
-  const refreshMessages = useCallback(async () => {
-    if (!isTauriRuntime()) return;
-    const reqId = ++messagesReqIdRef.current;
-    setMessagesLoading(true);
-    setLoadingMoreMessages(false);
-    try {
-      const result = await listMessages(
-        buildMessageFilter(0, MESSAGE_PAGE_SIZE)
-      );
-      if (reqId === messagesReqIdRef.current) {
-        setMessages(result);
-        setHasMoreMessages(result.length >= MESSAGE_PAGE_SIZE);
+  const refreshMessages = useCallback(
+    async (silent = false) => {
+      if (!isTauriRuntime()) return;
+      const reqId = ++messagesReqIdRef.current;
+      if (!silent) {
+        setMessagesLoading(true);
+        setLoadingMoreMessages(false);
       }
-    } catch (err) {
-      if (reqId === messagesReqIdRef.current) {
-        pushToast({
-          kind: "error",
-          title: "加载邮件列表失败",
-          description: formatError(err),
-        });
+      try {
+        const result = await listMessages(
+          buildMessageFilter(0, MESSAGE_PAGE_SIZE)
+        );
+        if (reqId === messagesReqIdRef.current) {
+          setMessages(result);
+          setHasMoreMessages(result.length >= MESSAGE_PAGE_SIZE);
+        }
+      } catch (err) {
+        if (!silent && reqId === messagesReqIdRef.current) {
+          pushToast({
+            kind: "error",
+            title: "加载邮件列表失败",
+            description: formatError(err),
+          });
+        }
+      } finally {
+        if (!silent && reqId === messagesReqIdRef.current) {
+          setMessagesLoading(false);
+        }
       }
-    } finally {
-      if (reqId === messagesReqIdRef.current) {
-        setMessagesLoading(false);
-      }
-    }
-  }, [buildMessageFilter, pushToast]);
+    },
+    [buildMessageFilter, pushToast]
+  );
 
   // Paginated load more for current message filter
   const loadMoreMessages = useCallback(async () => {
@@ -556,12 +582,13 @@ export default function App() {
     async (
       messageId: string,
       loadRemoteImages: boolean,
-      darkModeOverride?: boolean
-    ) => {
-      if (!isTauriRuntime()) return;
+      darkModeOverride?: boolean,
+      isImageReload = false
+    ): Promise<MessageDetail | null> => {
+      if (!isTauriRuntime()) return null;
       const reqId = ++detailReqIdRef.current;
       const darkMode = darkModeOverride ?? effectiveDarkMode;
-      if (loadRemoteImages) {
+      if (isImageReload) {
         setDetailLoadingImages(true);
       } else {
         setDetailLoading(true);
@@ -577,10 +604,11 @@ export default function App() {
           setMessageDetail(detail);
           setDetailError(null);
         }
+        return detail;
       } catch (err) {
         if (reqId === detailReqIdRef.current) {
           const errText = formatError(err);
-          if (loadRemoteImages) {
+          if (isImageReload) {
             pushToast({
               kind: "error",
               title: "加载远程图片失败",
@@ -591,6 +619,7 @@ export default function App() {
             setDetailError(errText);
           }
         }
+        return null;
       } finally {
         if (reqId === detailReqIdRef.current) {
           setDetailLoading(false);
@@ -609,26 +638,68 @@ export default function App() {
     if (selectedMessageId && isTauriRuntime()) {
       void loadMessageDetailById(
         selectedMessageId,
-        messageDetail?.remoteImagesLoaded ?? false,
-        effectiveDarkMode
+        messageDetail?.remoteImagesLoaded ?? settings.autoLoadRemoteImages,
+        effectiveDarkMode,
+        true
       );
     }
   }, [
     effectiveDarkMode,
     selectedMessageId,
     messageDetail?.remoteImagesLoaded,
+    settings.autoLoadRemoteImages,
     loadMessageDetailById,
   ]);
 
+  // Trigger deferred print after requested message detail finishes rendering
+  useEffect(() => {
+    const targetId = pendingPrintMessageIdRef.current;
+    if (!targetId || detailLoading || messageDetail?.summary.id !== targetId) {
+      return;
+    }
+    pendingPrintMessageIdRef.current = null;
+    const timer = window.setTimeout(() => {
+      window.print();
+    }, 120);
+    return () => window.clearTimeout(timer);
+  }, [messageDetail, detailLoading]);
+
   const handleToggleDarkReader = useCallback(() => {
     setUseDarkReader((prev) => !prev);
+  }, []);
+
+  const handleAlwaysLoadRemoteImages = useCallback(async () => {
+    setSettings((prev) => ({ ...prev, autoLoadRemoteImages: true }));
+    if (isTauriRuntime()) {
+      try {
+        const updated = await updateSettings({ autoLoadRemoteImages: true });
+        setSettings(updated);
+      } catch (err) {
+        pushToast({
+          kind: "error",
+          title: "保存远程图片设置失败",
+          description: formatError(err),
+        });
+        return;
+      }
+    }
+    pushToast({ kind: "success", title: "已开启自动加载远程图片" });
+    if (selectedMessageId) {
+      void loadMessageDetailById(selectedMessageId, true, undefined, true);
+    }
+  }, [selectedMessageId, loadMessageDetailById, pushToast]);
+
+  const handleCloseReader = useCallback(() => {
+    setSelectedMessageId(null);
+    setMessageDetail(null);
+    setDetailError(null);
   }, []);
 
   // Select a message from list
   const handleSelectMessage = useCallback(
     (msg: MessageSummary) => {
       setSelectedMessageId(msg.id);
-      void loadMessageDetailById(msg.id, false);
+      void loadMessageDetailById(msg.id, settings.autoLoadRemoteImages);
 
       if (!msg.isReadLocal && isTauriRuntime()) {
         // Optimistic UI update
@@ -671,11 +742,17 @@ export default function App() {
           .catch(() => {
             void refreshAccounts();
             void refreshFolderCounts();
-            void refreshMessages();
+            void refreshMessages(true);
           });
       }
     },
-    [loadMessageDetailById, refreshAccounts, refreshFolderCounts, refreshMessages]
+    [
+      settings.autoLoadRemoteImages,
+      loadMessageDetailById,
+      refreshAccounts,
+      refreshFolderCounts,
+      refreshMessages,
+    ]
   );
 
   const handleToggleRead = useCallback(
@@ -842,6 +919,7 @@ export default function App() {
   const handleSyncFolder = useCallback(
     async (folder: FolderKind, silent = false) => {
       if (!isTauriRuntime() || accounts.length === 0) return;
+      lastAutoSyncAtRef.current = Date.now();
       const { accountId, providers } = getScopeQueryParams(viewScope);
       setSyncingFolder(folder);
       try {
@@ -935,6 +1013,7 @@ export default function App() {
   const handleSyncAccount = useCallback(
     async (accountId: string) => {
       if (!isTauriRuntime()) return;
+      lastAutoSyncAtRef.current = Date.now();
       setSyncStatusMap((prev) => ({
         ...prev,
         [accountId]: {
@@ -1064,6 +1143,7 @@ export default function App() {
 
   const handleRefreshAll = useCallback(async () => {
     if (!isTauriRuntime() || accounts.length === 0 || isSyncingAll) return;
+    lastAutoSyncAtRef.current = Date.now();
     setIsSyncingAll(true);
     try {
       const results =
@@ -1248,18 +1328,192 @@ export default function App() {
     (messageId: string) => {
       setWorkspaceMode("mail");
       setSelectedMessageId(messageId);
-      void loadMessageDetailById(messageId, false);
+      void loadMessageDetailById(messageId, settings.autoLoadRemoteImages);
       void markMessageRead(messageId, true)
         .then(() =>
           Promise.all([
             refreshAccounts(),
             refreshFolderCounts(),
-            refreshMessages(),
+            refreshMessages(true),
           ])
         )
         .catch(() => {});
     },
-    [loadMessageDetailById, refreshAccounts, refreshFolderCounts, refreshMessages]
+    [
+      settings.autoLoadRemoteImages,
+      loadMessageDetailById,
+      refreshAccounts,
+      refreshFolderCounts,
+      refreshMessages,
+    ]
+  );
+
+  const handleOpenComposeNew = useCallback(() => {
+    if (accounts.length === 0) {
+      pushToast({ kind: "info", title: "请先添加至少一个邮箱账号" });
+      return;
+    }
+    const defaultAccountId =
+      viewScope.kind === "account"
+        ? viewScope.accountId
+        : accounts[0]?.id ?? null;
+    setComposeMode("new");
+    setComposeSourceDetail(null);
+    setComposeInitialAccountId(defaultAccountId);
+    setComposeOpen(true);
+  }, [accounts, viewScope, pushToast]);
+
+  const handleOpenComposeForDetail = useCallback(
+    (mode: Exclude<ComposeMode, "new">, detail: MessageDetail) => {
+      setComposeMode(mode);
+      setComposeSourceDetail(detail);
+      setComposeInitialAccountId(detail.summary.accountId);
+      setComposeOpen(true);
+    },
+    []
+  );
+
+  const handleOpenComposeForSummary = useCallback(
+    async (mode: Exclude<ComposeMode, "new">, summary: MessageSummary) => {
+      if (messageDetail && messageDetail.summary.id === summary.id) {
+        handleOpenComposeForDetail(mode, messageDetail);
+        return;
+      }
+
+      setSelectedMessageId(summary.id);
+      const loaded = await loadMessageDetailById(
+        summary.id,
+        settings.autoLoadRemoteImages
+      );
+      if (loaded) {
+        handleOpenComposeForDetail(mode, loaded);
+        return;
+      }
+
+      const fallbackDetail: MessageDetail = {
+        summary,
+        toRaw: summary.toRaw,
+        messageId: null,
+        textBody: summary.snippet || null,
+        sanitizedHtml: null,
+        hasRemoteImages: false,
+        remoteImagesLoaded: false,
+        actionLinks: [],
+        attachments: [],
+        darkReaderApplied: false,
+      };
+      handleOpenComposeForDetail(mode, fallbackDetail);
+    },
+    [
+      messageDetail,
+      settings.autoLoadRemoteImages,
+      loadMessageDetailById,
+      handleOpenComposeForDetail,
+    ]
+  );
+
+  const handleRequestDeleteMessage = useCallback(
+    async (msg: MessageSummary) => {
+      if (!isTauriRuntime()) return;
+      if (msg.folder === "trash") {
+        setPendingPermanentDelete(msg);
+        return;
+      }
+
+      const previousMessages = messages;
+      const wasSelected = selectedMessageId === msg.id;
+
+      setMessages((prev) => prev.filter((item) => item.id !== msg.id));
+      if (wasSelected) {
+        setSelectedMessageId(null);
+        setMessageDetail(null);
+        setDetailError(null);
+      }
+
+      try {
+        await deleteMessage(msg.id);
+        pushToast({ kind: "success", title: "已移至回收站" });
+        await Promise.all([refreshAccounts(), refreshFolderCounts()]);
+      } catch (err) {
+        setMessages(previousMessages);
+        pushToast({
+          kind: "error",
+          title: "移至回收站失败",
+          description: formatError(err),
+        });
+        void Promise.all([
+          refreshAccounts(),
+          refreshFolderCounts(),
+          refreshMessages(true),
+        ]);
+      }
+    },
+    [
+      messages,
+      selectedMessageId,
+      refreshAccounts,
+      refreshFolderCounts,
+      refreshMessages,
+      pushToast,
+    ]
+  );
+
+  const handleConfirmPermanentDelete = useCallback(async () => {
+    if (!pendingPermanentDelete || permanentDeleting || !isTauriRuntime()) {
+      return;
+    }
+    const target = pendingPermanentDelete;
+    setPermanentDeleting(true);
+    try {
+      await deleteMessage(target.id);
+      setMessages((prev) => prev.filter((item) => item.id !== target.id));
+      if (selectedMessageId === target.id) {
+        setSelectedMessageId(null);
+        setMessageDetail(null);
+        setDetailError(null);
+      }
+      setPendingPermanentDelete(null);
+      pushToast({ kind: "success", title: "已彻底删除邮件" });
+      await Promise.all([refreshAccounts(), refreshFolderCounts()]);
+    } catch (err) {
+      pushToast({
+        kind: "error",
+        title: "彻底删除失败",
+        description: formatError(err),
+      });
+    } finally {
+      setPermanentDeleting(false);
+    }
+  }, [
+    pendingPermanentDelete,
+    permanentDeleting,
+    selectedMessageId,
+    refreshAccounts,
+    refreshFolderCounts,
+    pushToast,
+  ]);
+
+  const handleFilterBySender = useCallback((fromEmail: string) => {
+    setWorkspaceMode("mail");
+    setSearchQuery(fromEmail);
+    setDebouncedSearch(fromEmail);
+  }, []);
+
+  const handlePrintMessage = useCallback(
+    (msg: MessageSummary) => {
+      setWorkspaceMode("mail");
+      if (
+        selectedMessageId === msg.id &&
+        messageDetail?.summary.id === msg.id &&
+        !detailLoading
+      ) {
+        window.print();
+        return;
+      }
+      pendingPrintMessageIdRef.current = msg.id;
+      handleSelectMessage(msg);
+    },
+    [selectedMessageId, messageDetail, detailLoading, handleSelectMessage]
   );
 
   const handleCopyLabeledText = useCallback(
@@ -1475,7 +1729,7 @@ export default function App() {
     const unlisteners: (() => void)[] = [];
 
     void (async () => {
-      const [u1, u2, u3] = await Promise.all([
+      const [u1, u2, u3, u4] = await Promise.all([
         onSyncStatus((event) => {
           if (!active) return;
           setSyncStatusMap((prev) => ({ ...prev, [event.accountId]: event }));
@@ -1483,7 +1737,7 @@ export default function App() {
             void refreshAccountsRef.current();
             void refreshFolderCountsRef.current();
             if (event.state === "idle" && event.newCount > 0) {
-              void refreshMessagesRef.current();
+              void refreshMessagesRef.current(true);
             }
           }
         }),
@@ -1491,14 +1745,21 @@ export default function App() {
           if (!active) return;
           void refreshAccountsRef.current();
           void refreshFolderCountsRef.current();
-          void refreshMessagesRef.current();
+          void refreshMessagesRef.current(true);
         }),
         onNewOtp((otpEvent) => {
           if (!active) return;
           pushToastRef.current({ kind: "otp", otp: otpEvent }, 9000);
           void refreshAccountsRef.current();
           void refreshFolderCountsRef.current();
-          void refreshMessagesRef.current();
+          void refreshMessagesRef.current(true);
+        }),
+        onNewMail((mailEvent) => {
+          if (!active) return;
+          pushToastRef.current({ kind: "mail", mail: mailEvent }, 9000);
+          void refreshAccountsRef.current();
+          void refreshFolderCountsRef.current();
+          void refreshMessagesRef.current(true);
         }),
       ]);
 
@@ -1506,8 +1767,9 @@ export default function App() {
         u1();
         u2();
         u3();
+        u4();
       } else {
-        unlisteners.push(u1, u2, u3);
+        unlisteners.push(u1, u2, u3, u4);
       }
     })();
 
@@ -1519,21 +1781,140 @@ export default function App() {
     };
   }, []);
 
+  // Silent background auto-sync on window focus / tab visibility restore (10s throttle)
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+
+    const triggerFocusAutoSync = () => {
+      if (accountsCountRef.current === 0 || anySyncingRef.current) return;
+      const now = Date.now();
+      if (now - lastAutoSyncAtRef.current < 10_000) return;
+      lastAutoSyncAtRef.current = now;
+
+      void syncAllNow()
+        .then((results) => {
+          setSyncStatusMap((prev) => {
+            const next = { ...prev };
+            for (const ev of results) {
+              next[ev.accountId] = ev;
+            }
+            return next;
+          });
+          void refreshAccountsRef.current();
+          void refreshFolderCountsRef.current();
+          void refreshMessagesRef.current(true);
+        })
+        .catch(() => {
+          // Silent background sync: do not spam toast errors on focus
+        });
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        triggerFocusAutoSync();
+      }
+    };
+
+    window.addEventListener("focus", triggerFocusAutoSync);
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    return () => {
+      window.removeEventListener("focus", triggerFocusAutoSync);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    };
+  }, []);
+
   // Global desktop keyboard shortcuts
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       const mod = e.ctrlKey || e.metaKey;
+      const key = e.key.toLowerCase();
+      const anyModalOpen =
+        accountModalOpen ||
+        settingsModalOpen ||
+        composeOpen ||
+        pendingPermanentDelete !== null;
 
-      if (mod && e.shiftKey && e.key.toLowerCase() === "c") {
-        if (!accountModalOpen && !settingsModalOpen) {
+      const activeEl = document.activeElement as HTMLElement | null;
+      const activeTag = activeEl?.tagName;
+      const isEditingInput = Boolean(
+        activeEl &&
+          (activeTag === "INPUT" ||
+            activeTag === "TEXTAREA" ||
+            activeTag === "SELECT" ||
+            activeEl.isContentEditable)
+      );
+
+      if (e.key === "Escape") {
+        if (pendingPermanentDelete) {
+          if (!permanentDeleting) {
+            e.preventDefault();
+            setPendingPermanentDelete(null);
+          }
+          return;
+        }
+        if (!anyModalOpen && workspaceMode === "mail" && selectedMessageId) {
+          e.preventDefault();
+          handleCloseReader();
+        }
+        return;
+      }
+
+      if (mod && !e.shiftKey && !e.altKey && key === "n") {
+        e.preventDefault();
+        if (!anyModalOpen) {
+          handleOpenComposeNew();
+        }
+        return;
+      }
+
+      if (mod && e.shiftKey && !e.altKey && key === "r") {
+        e.preventDefault();
+        if (!anyModalOpen && workspaceMode === "mail" && selectedMessageId) {
+          if (messageDetail?.summary.id === selectedMessageId) {
+            handleOpenComposeForDetail("replyAll", messageDetail);
+          } else {
+            const currentMsg = messages.find((m) => m.id === selectedMessageId);
+            if (currentMsg) {
+              void handleOpenComposeForSummary("replyAll", currentMsg);
+            }
+          }
+        }
+        return;
+      }
+
+      if (mod && !e.shiftKey && !e.altKey && key === "r") {
+        e.preventDefault();
+        if (!anyModalOpen && workspaceMode === "mail" && selectedMessageId) {
+          if (messageDetail?.summary.id === selectedMessageId) {
+            handleOpenComposeForDetail("reply", messageDetail);
+          } else {
+            const currentMsg = messages.find((m) => m.id === selectedMessageId);
+            if (currentMsg) {
+              void handleOpenComposeForSummary("reply", currentMsg);
+            }
+          }
+        }
+        return;
+      }
+
+      if (mod && !e.shiftKey && !e.altKey && key === "p") {
+        if (!anyModalOpen && workspaceMode === "mail" && selectedMessageId) {
+          e.preventDefault();
+          window.print();
+        }
+        return;
+      }
+
+      if (mod && e.shiftKey && key === "c") {
+        if (!anyModalOpen) {
           e.preventDefault();
           void handleCopyLatestOtp();
         }
         return;
       }
 
-      if (mod && e.key.toLowerCase() === "k") {
-        if (workspaceMode === "mail") {
+      if (mod && !e.shiftKey && !e.altKey && key === "k") {
+        if (!anyModalOpen && workspaceMode === "mail") {
           e.preventDefault();
           searchInputRef.current?.focus();
           searchInputRef.current?.select();
@@ -1541,18 +1922,31 @@ export default function App() {
         return;
       }
 
-      if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "b") {
-        if (!accountModalOpen && !settingsModalOpen) {
+      if (mod && !e.shiftKey && !e.altKey && key === "b") {
+        if (!anyModalOpen) {
           e.preventDefault();
           setSidebarCollapsed((prev) => !prev);
         }
         return;
       }
 
-      if (mod && e.key.toLowerCase() === "r") {
-        if (!accountModalOpen && !settingsModalOpen) {
-          e.preventDefault();
-          void handleRefreshAll();
+      if (anyModalOpen || workspaceMode !== "mail" || isEditingInput) {
+        return;
+      }
+
+      const currentMsg = selectedMessageId
+        ? messages.find((m) => m.id === selectedMessageId) ??
+          (messageDetail?.summary.id === selectedMessageId
+            ? messageDetail.summary
+            : null)
+        : null;
+
+      if (!mod && !e.altKey && e.shiftKey && key === "f" && currentMsg) {
+        e.preventDefault();
+        if (messageDetail?.summary.id === currentMsg.id) {
+          handleOpenComposeForDetail("forward", messageDetail);
+        } else {
+          void handleOpenComposeForSummary("forward", currentMsg);
         }
         return;
       }
@@ -1560,50 +1954,32 @@ export default function App() {
       if (
         !mod &&
         !e.altKey &&
-        e.key.toLowerCase() === "s" &&
-        workspaceMode === "mail" &&
-        !accountModalOpen &&
-        !settingsModalOpen &&
-        selectedMessageId
+        !e.shiftKey &&
+        e.key === "Delete" &&
+        currentMsg
       ) {
-        const activeEl = document.activeElement as HTMLElement | null;
-        const activeTag = activeEl?.tagName;
-        if (
-          activeTag === "INPUT" ||
-          activeTag === "TEXTAREA" ||
-          activeTag === "SELECT" ||
-          activeEl?.isContentEditable
-        ) {
-          return;
-        }
-        const currentMsg =
-          messages.find((m) => m.id === selectedMessageId) ??
-          (messageDetail?.summary.id === selectedMessageId
-            ? messageDetail.summary
-            : null);
-        if (currentMsg) {
-          e.preventDefault();
-          void handleToggleStar(currentMsg.id, !currentMsg.isStarred);
-        }
+        e.preventDefault();
+        void handleRequestDeleteMessage(currentMsg);
+        return;
+      }
+
+      if (!mod && !e.altKey && !e.shiftKey && key === "s" && currentMsg) {
+        e.preventDefault();
+        void handleToggleStar(currentMsg.id, !currentMsg.isStarred);
+        return;
+      }
+
+      if (!mod && !e.altKey && !e.shiftKey && key === "u" && currentMsg) {
+        e.preventDefault();
+        void handleToggleRead(currentMsg.id, !currentMsg.isReadLocal);
         return;
       }
 
       // Arrow key navigation through message list
       if (
         (e.key === "ArrowDown" || e.key === "ArrowUp") &&
-        workspaceMode === "mail" &&
-        !accountModalOpen &&
-        !settingsModalOpen &&
         messages.length > 0
       ) {
-        const activeTag = document.activeElement?.tagName;
-        if (
-          activeTag === "INPUT" ||
-          activeTag === "TEXTAREA" ||
-          activeTag === "SELECT"
-        ) {
-          return;
-        }
         e.preventDefault();
         const currentIndex = messages.findIndex(
           (m) => m.id === selectedMessageId
@@ -1629,12 +2005,20 @@ export default function App() {
     workspaceMode,
     accountModalOpen,
     settingsModalOpen,
+    composeOpen,
+    pendingPermanentDelete,
+    permanentDeleting,
     messages,
     selectedMessageId,
     messageDetail,
+    handleCloseReader,
+    handleOpenComposeNew,
+    handleOpenComposeForDetail,
+    handleOpenComposeForSummary,
     handleCopyLatestOtp,
-    handleRefreshAll,
+    handleRequestDeleteMessage,
     handleSelectMessage,
+    handleToggleRead,
     handleToggleStar,
   ]);
 
@@ -1642,6 +2026,11 @@ export default function App() {
     isSyncingAll ||
     syncingFolder !== null ||
     Object.values(syncStatusMap).some((s) => s.state === "syncing");
+
+  useEffect(() => {
+    accountsCountRef.current = accounts.length;
+    anySyncingRef.current = anySyncing;
+  }, [accounts.length, anySyncing]);
 
   const handleOpenAddAccount = (preset?: ProviderKind) => {
     setEditingAccount(null);
@@ -1706,6 +2095,7 @@ export default function App() {
         isSyncingAll={isSyncingAll}
         syncingFolder={syncingFolder}
         onToggleCollapse={() => setSidebarCollapsed((prev) => !prev)}
+        onCompose={handleOpenComposeNew}
         onSelectScope={(scope) => {
           setWorkspaceMode("mail");
           setViewScope(scope);
@@ -1796,6 +2186,24 @@ export default function App() {
             onToggleStar={(id, nextStarred) =>
               void handleToggleStar(id, nextStarred)
             }
+            onToggleRead={(id, nextIsRead) =>
+              void handleToggleRead(id, nextIsRead)
+            }
+            onReplyMessage={(msg) =>
+              void handleOpenComposeForSummary("reply", msg)
+            }
+            onReplyAllMessage={(msg) =>
+              void handleOpenComposeForSummary("replyAll", msg)
+            }
+            onForwardMessage={(msg) =>
+              void handleOpenComposeForSummary("forward", msg)
+            }
+            onDeleteMessage={(msg) => void handleRequestDeleteMessage(msg)}
+            onFilterBySender={handleFilterBySender}
+            onCopySenderEmail={(email) =>
+              void handleCopyLabeledText("发件人地址", email)
+            }
+            onPrintMessage={handlePrintMessage}
             onMarkAllRead={() => void handleMarkAllRead()}
             onCopyOtp={handleCopyOtp}
             onAddAccountWithPreset={handleOpenAddAccount}
@@ -1849,14 +2257,23 @@ export default function App() {
             error={detailError}
             onRetry={() => {
               if (selectedMessageId) {
-                void loadMessageDetailById(selectedMessageId, false);
+                void loadMessageDetailById(
+                  selectedMessageId,
+                  settings.autoLoadRemoteImages
+                );
               }
             }}
             onLoadRemoteImages={() => {
               if (selectedMessageId) {
-                void loadMessageDetailById(selectedMessageId, true);
+                void loadMessageDetailById(
+                  selectedMessageId,
+                  true,
+                  undefined,
+                  true
+                );
               }
             }}
+            onAlwaysLoadRemoteImages={() => void handleAlwaysLoadRemoteImages()}
             onToggleDarkReader={handleToggleDarkReader}
             onToggleRead={(id, nextIsRead) =>
               void handleToggleRead(id, nextIsRead)
@@ -1864,6 +2281,17 @@ export default function App() {
             onToggleStar={(id, nextStarred) =>
               void handleToggleStar(id, nextStarred)
             }
+            onReply={(detail) => handleOpenComposeForDetail("reply", detail)}
+            onReplyAll={(detail) =>
+              handleOpenComposeForDetail("replyAll", detail)
+            }
+            onForward={(detail) =>
+              handleOpenComposeForDetail("forward", detail)
+            }
+            onDelete={(detail) =>
+              void handleRequestDeleteMessage(detail.summary)
+            }
+            onClose={handleCloseReader}
             onCopyOtp={handleCopyOtp}
             onOpenExternalUrl={handleOpenExternalUrl}
             onDownloadAttachment={handleDownloadAttachmentInReader}
@@ -1946,6 +2374,14 @@ export default function App() {
           setSettings(updated);
           setSettingsModalOpen(false);
           pushToast({ kind: "success", title: "设置已保存" });
+          if (
+            updated.autoLoadRemoteImages &&
+            selectedMessageId &&
+            messageDetail?.hasRemoteImages &&
+            !messageDetail.remoteImagesLoaded
+          ) {
+            void loadMessageDetailById(selectedMessageId, true, undefined, true);
+          }
         }}
         onSettingsUpdated={(updated) => {
           setSettings(updated);
@@ -1962,6 +2398,96 @@ export default function App() {
         onChangeAccent={(accent) => void handleChangeAccent(accent)}
         onDataImported={handleDataImported}
       />
+
+      {/* Compose / Reply / Forward Modal */}
+      <ComposeModal
+        open={composeOpen}
+        mode={composeMode}
+        accounts={accounts}
+        initialAccountId={composeInitialAccountId}
+        sourceDetail={composeSourceDetail}
+        onClose={() => setComposeOpen(false)}
+        onSent={(info) => {
+          setComposeOpen(false);
+          pushToast({
+            kind: "success",
+            title: "邮件已发送",
+            description: info.to.join(", "),
+          });
+          void refreshAccounts();
+          void refreshFolderCounts();
+          if (quickView === "folder" && activeFolder === "sent") {
+            void handleSyncFolder("sent", true);
+          }
+        }}
+      />
+
+      {/* Permanent Delete Confirmation Modal (Trash Folder) */}
+      {pendingPermanentDelete && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-[2px]"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget && !permanentDeleting) {
+              setPendingPermanentDelete(null);
+            }
+          }}
+        >
+          <div className="w-full max-w-[420px] overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] shadow-2xl">
+            <div className="flex items-start justify-between gap-3 px-5 pt-5 pb-3">
+              <div className="flex items-start gap-3">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-rose-500/12 text-rose-600 dark:text-rose-400">
+                  <AlertTriangle className="h-4.5 w-4.5" />
+                </div>
+                <div>
+                  <h3 className="text-[14.5px] font-semibold text-[var(--text-primary)]">
+                    彻底删除邮件
+                  </h3>
+                  <p className="mt-1 text-xs leading-relaxed text-[var(--text-muted)]">
+                    确认彻底删除这封邮件？将从邮箱服务器永久清除，无法恢复。
+                  </p>
+                  {pendingPermanentDelete.subject.trim() && (
+                    <p className="mt-2 truncate rounded-lg bg-[var(--surface-subtle)] px-2.5 py-1.5 text-[11.5px] font-medium text-[var(--text-secondary)]">
+                      {pendingPermanentDelete.subject}
+                    </p>
+                  )}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPendingPermanentDelete(null)}
+                disabled={permanentDeleting}
+                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] disabled:opacity-40"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 border-t border-[var(--border-hairline)] bg-[var(--surface-rail)]/65 px-5 py-3">
+              <button
+                type="button"
+                onClick={() => setPendingPermanentDelete(null)}
+                disabled={permanentDeleting}
+                className="inline-flex h-8 items-center rounded-lg px-3 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] disabled:opacity-50"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleConfirmPermanentDelete()}
+                disabled={permanentDeleting}
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-rose-600 px-3.5 text-xs font-medium text-white transition-colors hover:bg-rose-700 disabled:opacity-50"
+              >
+                {permanentDeleting ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Trash2 className="h-3.5 w-3.5" />
+                )}
+                <span>{permanentDeleting ? "删除中..." : "彻底删除"}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Floating Toasts & Live OTP Alerts */}
       <ToastContainer
