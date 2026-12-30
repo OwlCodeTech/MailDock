@@ -1,6 +1,6 @@
 [package]
 name = "maildock"
-version = "0.1.0"
+version = "1.0.0"
 description = "MailDock - Minimalist local multi-mailbox unified inbox & verification code catcher"
 authors = ["MailDock"]
 edition = "2021"
