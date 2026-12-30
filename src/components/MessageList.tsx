@@ -55,6 +55,7 @@ import type {
 
 interface MessageListProps {
   width: number;
+  isExpanded?: boolean;
   accounts: AccountSummary[];
   messages: MessageSummary[];
   aliasDomains: string[];
@@ -111,6 +112,7 @@ export const MessageList = forwardRef<HTMLInputElement, MessageListProps>(
   function MessageList(
     {
       width,
+      isExpanded = false,
       accounts,
       messages,
       aliasDomains,
@@ -317,11 +319,19 @@ export const MessageList = forwardRef<HTMLInputElement, MessageListProps>(
 
     return (
       <section
-        style={{ width }}
-        className="flex h-full shrink-0 flex-col border-r border-[var(--border-hairline)] bg-[var(--surface-list)]"
+        style={isExpanded ? undefined : { width }}
+        className={`flex h-full flex-col bg-[var(--surface-list)] ${
+          isExpanded
+            ? "min-w-0 flex-1"
+            : "shrink-0 border-r border-[var(--border-hairline)]"
+        }`}
       >
         {/* Pane Header */}
-        <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-hairline)] px-4">
+        <div
+          className={`flex h-12 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-hairline)] ${
+            isExpanded ? "px-6" : "px-4"
+          }`}
+        >
           <div className="flex min-w-0 items-center gap-2">
             {selectedAccount && (
               <span
@@ -357,8 +367,18 @@ export const MessageList = forwardRef<HTMLInputElement, MessageListProps>(
         </div>
 
         {/* Search & Streamlined Category Filter Strip */}
-        <div className="shrink-0 space-y-2 border-b border-[var(--border-hairline)] px-3 py-2.5">
-          <div className="relative flex items-center">
+        <div
+          className={`shrink-0 border-b border-[var(--border-hairline)] ${
+            isExpanded
+              ? "flex flex-wrap items-center justify-between gap-3 px-6 py-2.5"
+              : "space-y-2 px-3 py-2.5"
+          }`}
+        >
+          <div
+            className={`relative flex items-center ${
+              isExpanded ? "min-w-[220px] max-w-[440px] flex-1" : "w-full"
+            }`}
+          >
             <Search className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-[var(--text-faint)]" />
             <input
               ref={searchInputRef}
@@ -384,7 +404,11 @@ export const MessageList = forwardRef<HTMLInputElement, MessageListProps>(
             )}
           </div>
 
-          <div className="flex items-center justify-between gap-2">
+          <div
+            className={`flex items-center gap-2.5 ${
+              isExpanded ? "shrink-0" : "justify-between"
+            }`}
+          >
             <div
               role="tablist"
               aria-label="智能分类筛选"
@@ -421,7 +445,11 @@ export const MessageList = forwardRef<HTMLInputElement, MessageListProps>(
 
         {/* Sync Error Diagnostic Banner */}
         {firstFailure && (
-          <div className="shrink-0 border-b border-red-500/20 bg-red-500/[0.06] px-3.5 py-2.5 dark:bg-red-500/10">
+          <div
+            className={`shrink-0 border-b border-red-500/20 bg-red-500/[0.06] py-2.5 dark:bg-red-500/10 ${
+              isExpanded ? "px-6" : "px-3.5"
+            }`}
+          >
             <div className="flex items-start gap-2">
               <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-red-600 dark:text-red-400" />
               <div className="min-w-0 flex-1">
@@ -629,6 +657,134 @@ export const MessageList = forwardRef<HTMLInputElement, MessageListProps>(
                 const hasBottomRow = hasLeftMeta || Boolean(msg.otpCode);
                 const isContextTarget = contextMenu?.message.id === msg.id;
 
+                const starButton = (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onToggleStar(msg.id, !msg.isStarred);
+                    }}
+                    aria-label={msg.isStarred ? "取消星标" : "加星标"}
+                    aria-pressed={msg.isStarred}
+                    title={
+                      msg.isStarred
+                        ? "取消星标（取消免清理保护）"
+                        : "加星标（本地永久保留，免自动清理）"
+                    }
+                    className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded transition-all duration-120 ${
+                      msg.isStarred
+                        ? "text-amber-500 opacity-100 hover:bg-amber-500/10 dark:text-amber-400"
+                        : "text-[var(--text-faint)] opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:bg-[var(--surface-subtle-hover)] hover:text-amber-500"
+                    }`}
+                  >
+                    <Star
+                      className={`h-3.5 w-3.5 ${
+                        msg.isStarred
+                          ? "fill-amber-400 text-amber-500 dark:fill-amber-400 dark:text-amber-400"
+                          : ""
+                      }`}
+                    />
+                  </button>
+                );
+
+                const metaBadges = hasLeftMeta ? (
+                  <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 text-[10.5px] text-[var(--text-muted)]">
+                    {recipientAlias && (
+                      <span
+                        title={recipientAlias}
+                        className="inline-flex max-w-[200px] items-center rounded bg-[var(--surface-subtle)] px-1.5 py-0.5 font-mono text-[10px] leading-none text-[var(--text-secondary)]"
+                      >
+                        <span className="truncate">→ {recipientAlias}</span>
+                      </span>
+                    )}
+
+                    {showFolderTag && (
+                      <span className="text-[var(--text-faint)]">
+                        {FOLDER_META[msg.folder].shortLabel}
+                      </span>
+                    )}
+
+                    {msg.category === "security" && (
+                      <span className="inline-flex items-center gap-1 text-amber-700/90 dark:text-amber-400/90">
+                        <ShieldAlert className="h-3 w-3 shrink-0" />
+                        <span>安全</span>
+                      </span>
+                    )}
+
+                    {msg.category === "billing" && (
+                      <span className="inline-flex items-center gap-1 text-[var(--text-muted)]">
+                        <Receipt className="h-3 w-3 shrink-0" />
+                        <span>账单</span>
+                      </span>
+                    )}
+
+                    {msg.category === "order" && (
+                      <span className="inline-flex items-center gap-1 text-[var(--text-muted)]">
+                        <Package className="h-3 w-3 shrink-0" />
+                        <span>订单</span>
+                      </span>
+                    )}
+
+                    {showActionLinkChip && (
+                      <span className="inline-flex items-center gap-1 text-[var(--accent-soft-fg)]">
+                        <Link2 className="h-3 w-3 shrink-0" />
+                        <span>链接</span>
+                      </span>
+                    )}
+                  </div>
+                ) : null;
+
+                const otpChip = msg.otpCode ? (
+                  <div
+                    onClick={(e) => e.stopPropagation()}
+                    className={`inline-flex shrink-0 items-center gap-1.5 rounded-md border py-0.5 pr-1 pl-2 transition-colors duration-150 ${
+                      freshOtp
+                        ? "border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-soft-fg)]"
+                        : "border-[var(--border-hairline)] bg-[var(--surface-subtle)] text-[var(--text-muted)]"
+                    }`}
+                  >
+                    {freshOtp && (
+                      <span className="text-[10px] font-semibold tracking-tight opacity-85">
+                        新
+                      </span>
+                    )}
+                    <span
+                      className={`font-mono text-[12px] tracking-wider tabular-nums ${
+                        freshOtp
+                          ? "font-semibold text-[var(--accent-soft-fg)]"
+                          : "font-medium text-[var(--text-secondary)]"
+                      }`}
+                    >
+                      {formatOtpDisplay(msg.otpCode)}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={(e) =>
+                        void handleCardCopy(e, msg.id, msg.otpCode!)
+                      }
+                      className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium transition-colors duration-120 ${
+                        isCopied
+                          ? "bg-[var(--accent)] text-[var(--accent-fg)]"
+                          : freshOtp
+                            ? "bg-[var(--accent)]/12 text-[var(--accent-soft-fg)] hover:bg-[var(--accent)] hover:text-[var(--accent-fg)]"
+                            : "text-[var(--text-secondary)] hover:bg-[var(--surface-subtle-hover)] hover:text-[var(--text-primary)]"
+                      }`}
+                    >
+                      {isCopied ? (
+                        <>
+                          <Check className="h-3 w-3" />
+                          <span>已复制</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="h-3 w-3" />
+                          <span>复制</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                ) : null;
+
                 return (
                   <div
                     key={msg.id}
@@ -650,7 +806,9 @@ export const MessageList = forwardRef<HTMLInputElement, MessageListProps>(
                         onSelectMessage(msg);
                       }
                     }}
-                    className={`group relative cursor-pointer px-4 py-3 text-left transition-colors duration-120 ${
+                    className={`group relative cursor-pointer text-left transition-colors duration-120 ${
+                      isExpanded ? "px-6 py-3" : "px-4 py-3"
+                    } ${
                       isSelected
                         ? "bg-[var(--accent-soft)]"
                         : "hover:bg-[var(--surface-hover)]"
@@ -667,183 +825,119 @@ export const MessageList = forwardRef<HTMLInputElement, MessageListProps>(
                       <span className="absolute inset-y-2.5 left-0 w-[2px] rounded-r-full bg-amber-500/80" />
                     ) : null}
 
-                    {/* Row 1: Unread dot + Sender + Star + Timestamp */}
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex min-w-0 items-center gap-1.5">
-                        {isUnread && (
-                          <span
-                            className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--accent)]"
-                            aria-label="未读"
-                          />
-                        )}
-                        <span
-                          className={`truncate text-[13px] leading-snug ${
-                            isUnread
-                              ? "font-semibold text-[var(--text-primary)]"
-                              : "font-medium text-[var(--text-secondary)]"
-                          }`}
-                        >
-                          {senderLabel}
-                        </span>
-                      </div>
-
-                      <div className="flex shrink-0 items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onToggleStar(msg.id, !msg.isStarred);
-                          }}
-                          aria-label={msg.isStarred ? "取消星标" : "加星标"}
-                          aria-pressed={msg.isStarred}
-                          title={
-                            msg.isStarred
-                              ? "取消星标（取消免清理保护）"
-                              : "加星标（本地永久保留，免自动清理）"
-                          }
-                          className={`inline-flex h-5 w-5 items-center justify-center rounded transition-all duration-120 ${
-                            msg.isStarred
-                              ? "text-amber-500 opacity-100 hover:bg-amber-500/10 dark:text-amber-400"
-                              : "text-[var(--text-faint)] opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:bg-[var(--surface-subtle-hover)] hover:text-amber-500"
-                          }`}
-                        >
-                          <Star
-                            className={`h-3.5 w-3.5 ${
-                              msg.isStarred
-                                ? "fill-amber-400 text-amber-500 dark:fill-amber-400 dark:text-amber-400"
-                                : ""
-                            }`}
-                          />
-                        </button>
-                        <span className="font-mono text-[11px] tabular-nums text-[var(--text-faint)]">
-                          {formatRelativeTime(msg.dateTs)}
-                        </span>
-                      </div>
-                    </div>
-
-                    {/* Row 2: Subject */}
-                    <div
-                      className={`mt-1 truncate text-[13px] leading-snug ${
-                        isUnread
-                          ? "font-medium text-[var(--text-primary)]"
-                          : "text-[var(--text-secondary)]"
-                      }`}
-                    >
-                      {msg.subject.trim() || "(无主题)"}
-                    </div>
-
-                    {/* Row 3: Snippet */}
-                    {msg.snippet.trim() && (
-                      <p className="mt-0.5 truncate text-xs leading-relaxed text-[var(--text-muted)]">
-                        {msg.snippet}
-                      </p>
-                    )}
-
-                    {/* Row 4: Useful Micro-Indicators & Calm OTP Chip (omitted when none exist) */}
-                    {hasBottomRow && (
-                      <div className="mt-2 flex flex-wrap items-center justify-between gap-1.5">
-                        {hasLeftMeta ? (
-                          <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 text-[10.5px] text-[var(--text-muted)]">
-                            {recipientAlias && (
+                    {isExpanded ? (
+                      /* Expanded Full-Width Desktop Row Layout */
+                      <div className="flex items-center gap-3.5">
+                        {/* Left Column: Unread Dot + Star + Sender */}
+                        <div className="flex w-[184px] shrink-0 items-center gap-2 lg:w-[224px]">
+                          <span className="flex w-2 shrink-0 items-center justify-center">
+                            {isUnread && (
                               <span
-                                title={recipientAlias}
-                                className="inline-flex max-w-[180px] items-center rounded bg-[var(--surface-subtle)] px-1.5 py-0.5 font-mono text-[10px] leading-none text-[var(--text-secondary)]"
-                              >
-                                <span className="truncate">
-                                  → {recipientAlias}
-                                </span>
-                              </span>
+                                className="h-1.5 w-1.5 rounded-full bg-[var(--accent)]"
+                                aria-label="未读"
+                              />
                             )}
-
-                            {showFolderTag && (
-                              <span className="text-[var(--text-faint)]">
-                                {FOLDER_META[msg.folder].shortLabel}
-                              </span>
-                            )}
-
-                            {msg.category === "security" && (
-                              <span className="inline-flex items-center gap-1 text-amber-700/90 dark:text-amber-400/90">
-                                <ShieldAlert className="h-3 w-3 shrink-0" />
-                                <span>安全</span>
-                              </span>
-                            )}
-
-                            {msg.category === "billing" && (
-                              <span className="inline-flex items-center gap-1 text-[var(--text-muted)]">
-                                <Receipt className="h-3 w-3 shrink-0" />
-                                <span>账单</span>
-                              </span>
-                            )}
-
-                            {msg.category === "order" && (
-                              <span className="inline-flex items-center gap-1 text-[var(--text-muted)]">
-                                <Package className="h-3 w-3 shrink-0" />
-                                <span>订单</span>
-                              </span>
-                            )}
-
-                            {showActionLinkChip && (
-                              <span className="inline-flex items-center gap-1 text-[var(--accent-soft-fg)]">
-                                <Link2 className="h-3 w-3 shrink-0" />
-                                <span>链接</span>
-                              </span>
-                            )}
-                          </div>
-                        ) : (
-                          <span />
-                        )}
-
-                        {msg.otpCode && (
-                          <div
-                            onClick={(e) => e.stopPropagation()}
-                            className={`inline-flex items-center gap-1.5 rounded-md border py-0.5 pr-1 pl-2 transition-colors duration-150 ${
-                              freshOtp
-                                ? "border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-soft-fg)]"
-                                : "border-[var(--border-hairline)] bg-[var(--surface-subtle)] text-[var(--text-muted)]"
+                          </span>
+                          {starButton}
+                          <span
+                            className={`min-w-0 flex-1 truncate text-[13px] leading-snug ${
+                              isUnread
+                                ? "font-semibold text-[var(--text-primary)]"
+                                : "font-medium text-[var(--text-secondary)]"
                             }`}
                           >
-                            {freshOtp && (
-                              <span className="text-[10px] font-semibold tracking-tight opacity-85">
-                                新
-                              </span>
-                            )}
+                            {senderLabel}
+                          </span>
+                        </div>
+
+                        {/* Middle Column: Subject + Snippet + Optional Compact Meta Badges */}
+                        <div className="min-w-0 flex-1">
+                          <div className="flex min-w-0 items-baseline gap-2">
                             <span
-                              className={`font-mono text-[12px] tracking-wider tabular-nums ${
-                                freshOtp
-                                  ? "font-semibold text-[var(--accent-soft-fg)]"
+                              className={`max-w-[55%] shrink-0 truncate text-[13px] leading-snug ${
+                                isUnread
+                                  ? "font-semibold text-[var(--text-primary)]"
                                   : "font-medium text-[var(--text-secondary)]"
                               }`}
                             >
-                              {formatOtpDisplay(msg.otpCode)}
+                              {msg.subject.trim() || "(无主题)"}
                             </span>
-                            <button
-                              type="button"
-                              onClick={(e) =>
-                                void handleCardCopy(e, msg.id, msg.otpCode!)
-                              }
-                              className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium transition-colors duration-120 ${
-                                isCopied
-                                  ? "bg-[var(--accent)] text-[var(--accent-fg)]"
-                                  : freshOtp
-                                    ? "bg-[var(--accent)]/12 text-[var(--accent-soft-fg)] hover:bg-[var(--accent)] hover:text-[var(--accent-fg)]"
-                                    : "text-[var(--text-secondary)] hover:bg-[var(--surface-subtle-hover)] hover:text-[var(--text-primary)]"
+                            {msg.snippet.trim() && (
+                              <span className="min-w-0 flex-1 truncate text-xs leading-snug text-[var(--text-muted)]">
+                                — {msg.snippet}
+                              </span>
+                            )}
+                          </div>
+                          {metaBadges && (
+                            <div className="mt-1">{metaBadges}</div>
+                          )}
+                        </div>
+
+                        {/* Right Column: OTP Copy Pill + Timestamp */}
+                        <div className="flex shrink-0 items-center gap-3">
+                          {otpChip}
+                          <span className="min-w-[58px] text-right font-mono text-[11px] tabular-nums text-[var(--text-faint)]">
+                            {formatRelativeTime(msg.dateTs)}
+                          </span>
+                        </div>
+                      </div>
+                    ) : (
+                      /* Split-Pane Compact Card Layout */
+                      <>
+                        {/* Row 1: Unread dot + Sender + Star + Timestamp */}
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex min-w-0 items-center gap-1.5">
+                            {isUnread && (
+                              <span
+                                className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--accent)]"
+                                aria-label="未读"
+                              />
+                            )}
+                            <span
+                              className={`truncate text-[13px] leading-snug ${
+                                isUnread
+                                  ? "font-semibold text-[var(--text-primary)]"
+                                  : "font-medium text-[var(--text-secondary)]"
                               }`}
                             >
-                              {isCopied ? (
-                                <>
-                                  <Check className="h-3 w-3" />
-                                  <span>已复制</span>
-                                </>
-                              ) : (
-                                <>
-                                  <Copy className="h-3 w-3" />
-                                  <span>复制</span>
-                                </>
-                              )}
-                            </button>
+                              {senderLabel}
+                            </span>
+                          </div>
+
+                          <div className="flex shrink-0 items-center gap-1">
+                            {starButton}
+                            <span className="font-mono text-[11px] tabular-nums text-[var(--text-faint)]">
+                              {formatRelativeTime(msg.dateTs)}
+                            </span>
+                          </div>
+                        </div>
+
+                        {/* Row 2: Subject */}
+                        <div
+                          className={`mt-1 truncate text-[13px] leading-snug ${
+                            isUnread
+                              ? "font-medium text-[var(--text-primary)]"
+                              : "text-[var(--text-secondary)]"
+                          }`}
+                        >
+                          {msg.subject.trim() || "(无主题)"}
+                        </div>
+
+                        {/* Row 3: Snippet */}
+                        {msg.snippet.trim() && (
+                          <p className="mt-0.5 truncate text-xs leading-relaxed text-[var(--text-muted)]">
+                            {msg.snippet}
+                          </p>
+                        )}
+
+                        {/* Row 4: Useful Micro-Indicators & Calm OTP Chip (omitted when none exist) */}
+                        {hasBottomRow && (
+                          <div className="mt-2 flex flex-wrap items-center justify-between gap-1.5">
+                            {metaBadges ?? <span />}
+                            {otpChip}
                           </div>
                         )}
-                      </div>
+                      </>
                     )}
                   </div>
                 );
