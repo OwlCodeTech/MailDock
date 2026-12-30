@@ -1,38 +1,174 @@
 # MailDock
 
-极简、高颜值、纯本地运行的多邮箱统一收信与智能验证码跨平台工具（**Windows 桌面端 + Android 手机端**）。
+<p align="center">
+  <strong>v1.0.0 · 极简、本地优先、严格只读的多邮箱统一收信、智能验证码捕获、账密库与附件中心跨平台工具</strong>
+</p>
+
+<p align="center">
+  <a href="https://github.com/OwlCodeTech/MailDock/releases/tag/v1.0.0"><img src="https://img.shields.io/badge/Release-v1.0.0-3f444d?style=flat-square" alt="Release v1.0.0" /></a>
+  <img src="https://img.shields.io/badge/Windows-Tauri%202%20%2B%20React%2019-225cc7?style=flat-square" alt="Windows Desktop" />
+  <img src="https://img.shields.io/badge/Android-Kotlin%20%2B%20Compose%20(API%2026%2B)-2e6f5b?style=flat-square" alt="Android Native" />
+  <img src="https://img.shields.io/badge/Core-Rust%20%2B%20SQLite%20WAL-b84a39?style=flat-square" alt="Rust Core" />
+</p>
+
+<p align="center">
+  <a href="#界面预览">界面预览</a> ·
+  <a href="#核心特性">核心特性</a> ·
+  <a href="#下载与安装">下载与安装</a> ·
+  <a href="#架构设计">架构设计</a> ·
+  <a href="#从源码构建">从源码构建</a> ·
+  <a href="#安全与隐私">安全与隐私</a>
+</p>
+
+---
+
+**MailDock** 面向需要同时管理多个个人或开发测试邮箱、频繁查收登录验证码与邮件附件的用户打造，提供 **Windows 桌面端** 与 **Android 原生手机端** 双端一致体验：
+
+- **严格只读、多端无冲突**：全端采用 `EXAMINE` + `BODY.PEEK[]`，绝不删信、绝不修改服务器 `\Seen` 已读标记，电脑端与多台手机可同时在线收信。
+- **本地优先、零云端托管**：凭据仅保存在本机系统级安全存储（Windows DPAPI / AndroidKeyStore），多端同步通过离线加密二维码或 `.mdock` 文件完成。
+- **Rust 共享核心 + 纯原生 Android**：核心同步、MIME 解析、OTP 提取、SQLite WAL 与加密迁移沉淀在 `crates/maildock-core`；Android 端通过 UniFFI 驱动原生 Jetpack Compose UI，后台零 WebView、支持 16KB 页对齐。
+
+---
+
+## 界面预览
+
+### Windows 桌面端
+
+| 三栏收件箱与多服务商接入 | 外观与主题色调色盘（WCAG 对比度引擎） | 文件 / 附件中心（左栏直达账密库） |
+| :---: | :---: | :---: |
+| <img src="docs/screenshots/desktop-inbox.png" alt="MailDock Windows 桌面端三栏收件箱" width="100%" /> | <img src="docs/screenshots/desktop-palette.png" alt="MailDock Windows 桌面端外观与主题色调色盘" width="100%" /> | <img src="docs/screenshots/desktop-vault-files.png" alt="MailDock Windows 桌面端文件与附件中心" width="100%" /> |
+| 左侧文件夹/账密/附件导航与服务商树、中栏分类筛选与 `Ctrl+K` 快捷搜索、右栏阅读区与快捷键提示 | 浅色 / 深色 / 跟随系统切换、8 组克制预设色 + 自定义色板 / HEX 输入，实时计算 `AAA` 对比度 | 按邮箱与文件类型索引附件、按需下载与本地缓存清理；左侧导航直达每账号独立的「账密 / 记事本」 |
+
+### Android 手机端（Pixel 真机）
+
+<table>
+  <thead>
+    <tr>
+      <th align="center">收件箱与扫码导入</th>
+      <th align="center">主题色调色盘 Bottom Sheet</th>
+      <th align="center">文件 / 附件中心</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td align="center" valign="top">
+        <img src="docs/screenshots/android-inbox.png" width="250" alt="MailDock Android 收件箱与液态玻璃底部导航" /><br />
+        <sub>支持从电脑端扫码一键加密导入或手动接入邮箱；底部采用 Android API 31+ 液态玻璃（Liquid Glass）悬浮胶囊导航</sub>
+      </td>
+      <td align="center" valign="top">
+        <img src="docs/screenshots/android-palette.png" width="250" alt="MailDock Android 外观与主题色调色盘" /><br />
+        <sub>半透明液态玻璃 Bottom Sheet，内置 8 组预设色、HSL 三滑块与 HEX 自定义调色板，提供按钮/验证码实时预览</sub>
+      </td>
+      <td align="center" valign="top">
+        <img src="docs/screenshots/android-hub.png" width="250" alt="MailDock Android 文件与附件中心" /><br />
+        <sub>按图片 / 视频 / 文档 / 音频 / 压缩包与已下载状态筛选邮件附件，支持按需拉取与一键清理本地缓存</sub>
+      </td>
+    </tr>
+  </tbody>
+</table>
+
+> 注：以上 Windows 桌面端与 Pixel 真机截图均采集自零隐私数据的干净运行环境（不含任何个人邮箱地址、邮件正文、验证码或凭据信息）。
+
+---
 
 ## 核心特性
 
-- **多邮箱不限个数接入（严格只读、多端无冲突）**：
-  - 内置快捷模板：**Gmail**（IMAP + App Password）、**QQ 邮箱**（IMAP + 授权码）、**163 / 126 邮箱**（IMAP + 授权码，自动发送 RFC 2971 `IMAP ID` 规避 `Unsafe Login`）、**Outlook / Hotmail**（官方 OAuth 2.0 PKCE 授权 + Refresh Token 自动续期）、**自定义 IMAP**（Implicit TLS / STARTTLS）。
-  - 全端严格采用 `EXAMINE` + `BODY.PEEK[]`，绝不删信、绝不篡改服务器 `\Seen` 已读状态；电脑端与多台手机可同时登录同一批邮箱，互不顶号、互不冲突。
-  - 移动端防风控策略：短连接增量拉取（`UIDVALIDITY` + `last_uid`）、单账号互斥锁（最大并发 1）、全局低并发上限（2）+ 轮询随机抖动（Jitter）与错峰启动。
-- **跨平台共享核心 + Android 极致低内存架构**：
-  - 邮件同步、MIME 解析、中英文验证码提取、安全链接识别、HTML 净化、SQLite WAL、端到端加密迁移与协同推送逻辑统一沉淀在纯 Rust 核心 `crates/maildock-core`。
-  - **Android 端采用 UniFFI + 纯原生 Kotlin / Jetpack Compose UI**，后台同步与推送服务 **100% 纯原生零 WebView**；收件箱/验证码列表严格分页（25 条/页）与每账号 N 封缓存裁剪（默认 30 封）；正文默认纯原生文本阅读，仅在用户主动切换时按需挂载受限沙箱 HTML WebView 并在离开页面时销毁释放。
-- **双体系推送（Pixel GMS + 国产机全兼容）与统一验证码通知**：
-  - 独立高优先级「验证码」通知渠道，通知栏直接展示验证码与 **「一键复制」** 按钮（`BroadcastReceiver` 直接写入敏感剪贴板，无需打开 App），按 `account + message-id / uid` 去重，支持按邮箱开关通知。
-  - **Pixel / GMS 机型**：支持标准 **Firebase Cloud Messaging (FCM)** 零功耗唤醒；支持桌面端协同推送（仅通过用户自托管中继发送 **AES-256-GCM 端到端加密** 的脱敏验证码负载，邮箱密码/授权码永不上云），仓库 `relay/` 内置轻量 Cloudflare Worker 转发模板。
-  - **国产主流机型（小米 / 华为 / 荣耀 / OPPO / vivo）**：默认提供 **零服务器轻量前台保活服务（低存在感状态通知）+ WorkManager 兜底 + 电池优化/自启引导**；同时内置 **UnifiedPush** 与 **ntfy / WebSocket** 无 GMS 实时推送通道，并预留厂商推送 `OemVendorPushTransport` 抽象接口。
-- **无设备数限制 & 加密二维码 / `.mdock` 一键迁移**：
-  - 本地凭据完全隔离加密存储（Windows **DPAPI** / Android **AndroidKeyStore AES-256-GCM**）。
-  - 桌面端与手机端支持 **Argon2id + deflate + AES-256-GCM** 端到端加密导出（离线多片轮播二维码 + `.mdock` 加密文件），手机扫码一次即可将全部邮箱账号、备注、色标、代理与协同推送密钥安全导入。
+### 双端功能矩阵（Windows Desktop vs Android）
 
-## 仓库结构
+| 能力模块 | Windows 桌面端 | Android 原生手机端 |
+| :--- | :--- | :--- |
+| **严格只读多邮箱同步** | `EXAMINE` + `BODY.PEEK[]`，绝不删信、不改动服务器 `\Seen` 状态 | 同源 Rust 核心，短连接增量拉取（`UIDVALIDITY` + `last_uid`），绝不顶号 |
+| **邮箱服务商兼容与代理** | Gmail（应用密码）、Outlook / Hotmail（OAuth 2.0 PKCE 自动续期）、163 / 126（自动 RFC 2971 `IMAP ID`）、QQ（防频控低并发与抖动）、自定义 IMAP、按账号 HTTP / SOCKS5 代理 | 全量兼容相同服务商模板与按账号 HTTP / SOCKS5 代理；移动端默认单账号互斥锁、全局低并发与随机抖动（Jitter） |
+| **智能验证码与魔法链接** | 中英文 OTP 规则提取、30 秒可视化新鲜度衰减、全局快捷复制（`Ctrl+Shift+C`）、系统通知与安全登录链接识别 | 同源提取引擎、独立高优先级「验证码」通知渠道、通知栏 **一键复制**（`BroadcastReceiver` 写入敏感剪贴板，免开 App） |
+| **统一视图与星标保护** | 收件箱 / 所有未读 / 已加星标 / 垃圾邮件 / 已发送 / 草稿箱 / 已删除邮件 + 验证码 / 安全 / 账单 / 订单分类筛选；本地星标免受自动裁剪清理 | 收件箱 / 验证码 / 未读 / 星标 / 全部 / 垃圾箱 / 已删除快捷视图与按账号筛选；严格分页（25 条/页）与星标免裁剪保护 |
+| **账密库（Vault）** | 每账号独立加密「账密 / 记事本」（注册服务与备忘笔记），内置 16 位 CSPRNG 强密码生成器 | 与桌面端共享数据结构，本地由 `AndroidKeyStore` 加密存储，支持 16 位 `SecureRandom` 强密码生成与随多端迁移同步 |
+| **只读文件 / 附件中心（Files Hub）** | 同步邮件时自动索引附件元数据，按邮箱与类型筛选，按需下载并隔离在规范路径沙箱目录中，支持一键清理缓存 | 原生文件中心，按类型与已下载状态筛选，按需拉取不占空间，支持系统分享 / 打开与缓存清理 |
+| **零服务器多端加密同步** | `Argon2id + deflate + AES-256-GCM`；支持按账号多选导出（含关联账密库）、12 位随机口令、离线多片轮播二维码、`.mdock` 加密文件与密文文本导入导出 | CameraX 离线扫描轮播二维码、选择 `.mdock` 文件或粘贴密文导入，同时支持反向加密导出备份 |
+| **推送与后台保活** | 系统托盘常驻、HKCU 开机自启、桌面端协同推送发送端（支持 FCM 中继 / ntfy / Webhook，默认 AES-256-GCM 端到端加密） | 纯原生 Kotlin/Compose、后台零 WebView、16KB 页对齐 Rust 核心；Pixel / GMS 支持 FCM 零功耗唤醒；国产机支持前台轻量保活 + WorkManager + UnifiedPush + ntfy / WebSocket |
+| **主题色调色盘与视觉** | 浅色 / 深色 / 跟随系统；8 组预设色（`graphite` / `ocean` / `sage` / `amber` / `terracotta` / `indigo` / `plum` / `slate`）+ 自定义 `#RRGGBB` 调色盘与 WCAG 对比度自适应 | 同步支持 8 组预设色与自定义 `#RRGGBB` HSL 调色盘、深浅自适应对比度；Android API 31+ 原生 `RenderEffect` 液态玻璃顶栏与悬浮胶囊底栏 |
+
+---
+
+## 下载与安装
+
+前往 GitHub Releases 获取官方预构建安装包：
+
+- 最新版本入口：[https://github.com/OwlCodeTech/MailDock/releases/latest](https://github.com/OwlCodeTech/MailDock/releases/latest)
+- `v1.0.0` 发布页：[https://github.com/OwlCodeTech/MailDock/releases/tag/v1.0.0](https://github.com/OwlCodeTech/MailDock/releases/tag/v1.0.0)
+
+### `v1.0.0` 官方发布产物
+
+| 安装包文件名 | 适用平台 | 说明 |
+| :--- | :--- | :--- |
+| `MailDock-v1.0.0-windows-x64-setup.exe` | Windows 10/11 (x64) | **推荐**。NSIS 安装包（简体中文 / 英文），支持自定义安装目录与静默安装参数（例如 `/S /D=F:\software\MailDock`） |
+| `MailDock-v1.0.0-windows-x64.msi` | Windows 10/11 (x64) | 标准 Windows Installer（MSI）安装包 |
+| `MailDock-v1.0.0-windows-x64-portable.zip` | Windows 10/11 (x64) | 免安装便携压缩包，解压后直接运行 |
+| `MailDock-v1.0.0-android-arm64-v8a.apk` | Android 8.0+ (API 26+, ARM64) | 正式签名 Release APK，16KB 页对齐（兼容 Android 15/16 及 Pixel 9/10 等新设备） |
+
+### 多端快速上手
+
+1. **在 Windows 桌面端接入邮箱**：安装并打开 MailDock，点击 **「+ 添加第一个邮箱」**，选择 Gmail / QQ / 163 / Outlook 或自定义 IMAP，填写授权码或完成 Outlook OAuth 登录。
+2. **生成离线加密迁移包**：打开桌面端 **设置 → 多端同步**，勾选需要同步的邮箱账号（可选包含关联的账密库、代理与协同推送密钥），系统会自动生成 12 位随机加密口令并展示离线轮播二维码（或导出为 `.mdock` 加密文件）。
+3. **手机端一键导入**：在 Android 端点击 **「扫码从电脑导入」**（或导入 `.mdock` 文件 / 粘贴密文）并输入口令，全部账号配置将在手机本地通过 `AndroidKeyStore` 重新加密落盘，全程不经过任何第三方服务器。
+
+---
+
+## 架构设计
+
+```mermaid
+flowchart LR
+    subgraph Core["共享纯 Rust 核心 (crates/maildock-core)"]
+        IMAP["严格只读 IMAP / OAuth2 PKCE\nEXAMINE + BODY.PEEK[]"]
+        Parser["MIME 解析 / HTML 净化\n中英文 OTP & 魔法链接提取"]
+        DB["SQLite WAL\n邮件 / 附件索引 / 账密库 Vault"]
+        Crypto["Argon2id + deflate + AES-256-GCM\n离线二维码 / .mdock 迁移"]
+        PushCore["E2EE 协同推送编码\nAES-256-GCM 脱敏负载"]
+    end
+
+    subgraph Win["Windows 桌面端"]
+        Tauri["src-tauri (Tauri 2)\nDPAPI · 系统托盘 · 开机自启"]
+        WebUI["src/ (React 19 + Tailwind v4)\n三栏收件箱 · 调色盘 · Vault · Files"]
+        Tauri <--> WebUI
+    end
+
+    subgraph Android["Android 原生端 (API 26+, 16KB 页对齐)"]
+        UniFFI["crates/maildock-uniffi\nUniFFI + JNA 绑定"]
+        KotlinUI["Kotlin + Jetpack Compose\nLiquid Glass · 后台零 WebView\nAndroidKeyStore"]
+        PushRx["FCM / UnifiedPush / ntfy\n前台保活 + WorkManager"]
+        UniFFI <--> KotlinUI
+        KotlinUI <--> PushRx
+    end
+
+    subgraph Relay["可选自托管中继 (relay/)"]
+        Worker["Cloudflare Worker / 自建 ntfy\n仅转发 E2EE 密文信封"]
+    end
+
+    Core <--> Tauri
+    Core <--> UniFFI
+    PushCore -. "可选 E2EE 推送" .-> Worker
+    Worker -. "Data-Only 密文" .-> PushRx
+```
+
+### 仓库目录结构
 
 ```text
 MailDock/
-├── crates/maildock-core/      # 跨平台纯 Rust 核心（IMAP/OAuth/OTP/SQLite/加密迁移/协同推送）
-├── crates/maildock-uniffi/    # Android UniFFI FFI 包装层与 uniffi-bindgen
-├── src-tauri/                 # Windows Tauri 2 桌面端壳（DPAPI、系统托盘、HKCU 开机自启）
-├── src/                       # Windows 桌面端 React 19 + Tailwind v4 UI
-├── android/                   # Android 原生 Kotlin + Jetpack Compose 工程（minSdk 26 / targetSdk 34）
-├── relay/                     # 可选轻量自托管推送中继模板（Cloudflare Worker）
-└── scripts/                   # Android Rust 交叉编译与 Kotlin 绑定生成脚本
+├── crates/
+│   ├── maildock-core/          # 跨平台纯 Rust 核心（IMAP/OAuth/OTP/SQLite/Vault/附件/加密迁移/协同推送）
+│   └── maildock-uniffi/        # Android UniFFI FFI 包装层与 uniffi-bindgen 工具
+├── src-tauri/                  # Windows Tauri 2 桌面端壳（DPAPI 加密、系统托盘、HKCU 开机自启、NSIS/MSI 打包）
+├── src/                        # Windows 桌面端 React 19 + TypeScript + Tailwind v4 前端界面
+├── android/                    # Android 原生 Kotlin + Jetpack Compose 工程（minSdk 26 / targetSdk 34）
+├── relay/                      # 可选零依赖自托管推送中继模板（Cloudflare Worker & ntfy 部署指南）
+├── scripts/                    # Android Rust 交叉编译（16KB 页对齐）与 Kotlin 绑定生成脚本
+└── docs/screenshots/           # 桌面端与 Pixel 真机界面截图
 ```
 
-## Windows 桌面端开发与构建
+---
+
+## 从源码构建
+
+### 1. Windows 桌面端
 
 前置要求：Windows 10/11、Node.js 22+、`pnpm`、Rust 工具链、Visual Studio C++ Build Tools、WebView2 Runtime。
 
@@ -43,37 +179,45 @@ pnpm install
 # 启动桌面端开发模式
 pnpm tauri dev
 
-# 运行全工作区 Rust 单元测试
-cargo test --workspace
-
-# 前端类型检查与构建
+# 前端类型检查与生产资源构建
 pnpm typecheck
 pnpm build
 
-# 构建 Windows 生产安装包
+# 运行全工作区 Rust 单元测试
+cargo test --workspace
+
+# 打包 Windows 生产安装包（NSIS .exe + MSI）
 pnpm tauri build
 ```
 
-## Android 手机端构建与本地调试
+### 2. Android 原生端
 
-完整步骤（含可选 `google-services.json` 自动降级编译、ADB 无线调试与国产机保活说明）请参阅 [android/README.md](android/README.md)。快速构建（无需 Firebase 配置即可直接打出可安装测试 APK）：
+完整环境要求、多 ABI 构建、ADB 无线调试与国产机保活指南请参阅 [android/README.md](android/README.md)。
+
+- **自动 `nofcm` 降级**：当 `android/app/google-services.json` 不存在时，Gradle 会自动切换为 `nofcm` 变体（跳过 Google Services 插件与 Firebase 依赖），无需配置 Firebase 即可直接编译完整可安装 APK（支持本地定时拉取、前台保活、UnifiedPush 与 ntfy / WebSocket）。
+- **可选 Release 签名**：构建 Release 包时，Gradle 会依次检查 `android/keystore.properties`、`MAILDOCK_KEYSTORE_PROPS` 指定路径、`~/.maildock-keys/keystore.properties`，或环境变量 `MAILDOCK_KEYSTORE_PATH` / `MAILDOCK_KEYSTORE_PASSWORD` / `MAILDOCK_KEY_ALIAS` / `MAILDOCK_KEY_PASSWORD`；未配置时仅输出未签名 Release 包，不阻断本地调试。
 
 ```powershell
-# 1. 安装 Android Rust Target 与 cargo-ndk（首次）
+# 1. 首次安装 Android ARM64 Target 与 cargo-ndk
 rustup target add aarch64-linux-android
 cargo install cargo-ndk --locked
 
-# 2. 编译 Rust 核心并生成 Kotlin 绑定（生产包可加 -Release）
+# 2. 编译 16KB 页对齐的 Rust 动态库并生成 Kotlin 绑定
 powershell -ExecutionPolicy Bypass -File scripts/build-android-rust.ps1 -Release
+# Linux / macOS: bash scripts/build-android-rust.sh --release
 
-# 3. 编译测试 APK 与运行单元测试（无 google-services.json 自动降级为 nofcm 模式）
+# 3. 运行单测、Lint 并构建 Debug / Release APK
 Set-Location android
-.\gradlew.bat testDebugUnitTest assembleDebug
+.\gradlew.bat testDebugUnitTest lintDebug assembleDebug
+# 已配置签名属性或环境变量时可构建正式签名包：
+.\gradlew.bat assembleRelease
 ```
 
-产出的测试安装包位于 `android/app/build/outputs/apk/debug/app-debug.apk`。
+### 3. 可选：自托管协同推送中继（Cloudflare Worker / ntfy）
 
-## Outlook / Hotmail OAuth 2.0 Client ID 配置提示
+如需在桌面端捕获新验证码时秒级零功耗推送至手机端，仓库内置零依赖 Cloudflare Worker 转发模板（免费额度每日 10 万次请求）与自建 `ntfy` 配置方案，详见 [relay/README.md](relay/README.md)。
+
+### 4. Outlook / Hotmail OAuth 2.0 Client ID 配置
 
 1. 前往 Azure Portal → **Microsoft Entra ID** → **应用注册（App registrations）** → **新注册**。
 2. 受支持的账户类型选择 **“仅限个人 Microsoft 账户”**（`consumers`）或 **“任何组织目录中的账户和个人 Microsoft 账户”**（`common`）。
@@ -81,4 +225,14 @@ Set-Location android
    - Windows 桌面端：`http://localhost`
    - Android 手机端：`maildock://oauth/callback`
 4. 在 **API 权限** 中添加 Microsoft Office 365 / Exchange 委托权限 `IMAP.AccessAsUser.All` 与 `offline_access`。
-5. 复制 **应用程序（客户端）ID** 填入 MailDock 即可完成本地 OAuth 登录。
+5. 复制 **应用程序（客户端）ID** 填入 MailDock 即可完成本地 OAuth 2.0 PKCE 授权与自动续期。
+
+---
+
+## 安全与隐私
+
+- **本地 SQLite WAL + 系统级凭据加密**：邮件索引、账密库与账号配置全部存储在本地 SQLite WAL 数据库中；邮箱密码、OAuth Token、代理凭据与 Vault 密文分别由 **Windows DPAPI** 与 **AndroidKeyStore（AES-256-GCM）** 硬件/系统级密钥隔离保护。
+- **凭据绝不上云**：MailDock 无官方中心化后端，邮箱账号密码与授权码绝不上传至任何服务器；多端迁移通过用户临时生成的 12 位随机口令经 `Argon2id + deflate + AES-256-GCM` 本地离线加密。
+- **严格只读，零服务器副作用**：所有邮箱连接仅使用 `EXAMINE` 与 `BODY.PEEK[]`，绝不执行删除、移动或修改 `\Seen` 已读状态操作；附件按需下载并经过文件名净化与规范路径沙箱校验，防止路径穿越。
+- **推送中继端到端加密**：即使启用自托管推送中继，桌面端也仅发送经 AES-256-GCM 加密的脱敏验证码信封，中继与 FCM 仅转发 `data` 密文字段，无法窥探验证码明文。
+- **仓库清洁保障**：本仓库严格通过 `.gitignore` 隔离所有签名密钥、Keystore、`google-services.json`、本地数据库与个人运行缓存，不含任何私钥或个人隐私数据。
