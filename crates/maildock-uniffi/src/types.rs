@@ -60,6 +60,10 @@ pub struct FfiCreateAccountInput {
     pub email: String,
     pub imap_host: Option<String>,
     pub imap_port: Option<u16>,
+    #[uniffi(default = None)]
+    pub smtp_host: Option<String>,
+    #[uniffi(default = None)]
+    pub smtp_port: Option<u16>,
     pub use_tls: Option<bool>,
     pub auth_type: FfiAuthType,
     pub password: Option<String>,
@@ -77,6 +81,8 @@ impl From<FfiCreateAccountInput> for CreateAccountInput {
             email: value.email,
             imap_host: value.imap_host,
             imap_port: value.imap_port,
+            smtp_host: value.smtp_host,
+            smtp_port: value.smtp_port,
             use_tls: value.use_tls,
             auth_type: value.auth_type.into(),
             password: value.password,
@@ -95,6 +101,10 @@ pub struct FfiUpdateAccountInput {
     pub color: Option<String>,
     pub imap_host: Option<String>,
     pub imap_port: Option<u16>,
+    #[uniffi(default = None)]
+    pub smtp_host: Option<String>,
+    #[uniffi(default = None)]
+    pub smtp_port: Option<u16>,
     pub use_tls: Option<bool>,
     pub password: Option<String>,
     pub oauth_session_id: Option<String>,
@@ -111,6 +121,8 @@ impl From<FfiUpdateAccountInput> for UpdateAccountInput {
             color: value.color,
             imap_host: value.imap_host,
             imap_port: value.imap_port,
+            smtp_host: value.smtp_host,
+            smtp_port: value.smtp_port,
             use_tls: value.use_tls,
             password: value.password,
             oauth_session_id: value.oauth_session_id,
@@ -323,6 +335,10 @@ pub struct FfiAccountSummary {
     pub notify_enabled: bool,
     #[uniffi(default = 0)]
     pub vault_entry_count: u32,
+    #[uniffi(default = None)]
+    pub smtp_host: Option<String>,
+    #[uniffi(default = None)]
+    pub smtp_port: Option<u16>,
 }
 impl From<AccountSummary> for FfiAccountSummary {
     fn from(value: AccountSummary) -> Self {
@@ -334,6 +350,8 @@ impl From<AccountSummary> for FfiAccountSummary {
             email: value.email,
             imap_host: value.imap_host,
             imap_port: value.imap_port,
+            smtp_host: value.smtp_host,
+            smtp_port: value.smtp_port,
             use_tls: value.use_tls,
             auth_type: value.auth_type.into(),
             use_proxy: value.use_proxy,
@@ -921,6 +939,87 @@ impl From<AttachmentCacheStats> for FfiAttachmentCacheStats {
             total_count: value.total_count,
             downloaded_count: value.downloaded_count,
             downloaded_bytes: value.downloaded_bytes,
+        }
+    }
+}
+
+ffi_enum!(FfiDeleteMode, DeleteMode, MovedToTrash, DeletedPermanently);
+
+#[derive(uniffi::Record)]
+pub struct FfiOutgoingAttachment {
+    pub filename: String,
+    #[uniffi(default = None)]
+    pub mime_type: Option<String>,
+    #[uniffi(default = None)]
+    pub file_path: Option<String>,
+    #[uniffi(default = None)]
+    pub content_base64: Option<String>,
+}
+impl From<FfiOutgoingAttachment> for OutgoingAttachment {
+    fn from(value: FfiOutgoingAttachment) -> Self {
+        Self {
+            filename: value.filename,
+            mime_type: value.mime_type,
+            file_path: value.file_path,
+            content_base64: value.content_base64,
+        }
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct FfiSendMailInput {
+    pub account_id: String,
+    pub to: Vec<String>,
+    #[uniffi(default = [])]
+    pub cc: Vec<String>,
+    pub subject: String,
+    pub text_body: String,
+    #[uniffi(default = None)]
+    pub in_reply_to: Option<String>,
+    #[uniffi(default = None)]
+    pub references: Option<String>,
+    #[uniffi(default = [])]
+    pub attachments: Vec<FfiOutgoingAttachment>,
+}
+impl From<FfiSendMailInput> for SendMailInput {
+    fn from(value: FfiSendMailInput) -> Self {
+        Self {
+            account_id: value.account_id,
+            to: value.to,
+            cc: value.cc,
+            subject: value.subject,
+            text_body: value.text_body,
+            in_reply_to: value.in_reply_to,
+            references: value.references,
+            attachments: value.attachments.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct FfiSendMailResult {
+    pub message_id: String,
+    pub sent_at: i64,
+}
+impl From<SendMailResult> for FfiSendMailResult {
+    fn from(value: SendMailResult) -> Self {
+        Self {
+            message_id: value.message_id,
+            sent_at: value.sent_at,
+        }
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct FfiDeleteMessageResult {
+    pub message_id: String,
+    pub mode: FfiDeleteMode,
+}
+impl From<DeleteMessageResult> for FfiDeleteMessageResult {
+    fn from(value: DeleteMessageResult) -> Self {
+        Self {
+            message_id: value.message_id,
+            mode: value.mode.into(),
         }
     }
 }

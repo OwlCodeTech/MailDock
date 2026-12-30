@@ -66,6 +66,10 @@ pub struct ExportAccount {
     pub email: String,
     pub imap_host: String,
     pub imap_port: u16,
+    #[serde(default)]
+    pub smtp_host: Option<String>,
+    #[serde(default)]
+    pub smtp_port: Option<u16>,
     pub use_tls: bool,
     pub auth_type: AuthType,
     pub secret: AccountSecret,
@@ -348,6 +352,8 @@ pub fn export_from_database(db: &Database, input: &ExportConfigInput) -> AppResu
             email: a.email,
             imap_host: a.imap_host,
             imap_port: a.imap_port,
+            smtp_host: a.smtp_host,
+            smtp_port: a.smtp_port,
             use_tls: a.use_tls,
             auth_type: a.auth_type,
             secret,

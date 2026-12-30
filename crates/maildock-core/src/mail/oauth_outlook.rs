@@ -22,7 +22,7 @@ use url::Url;
 use uuid::Uuid;
 
 pub const DEFAULT_TENANT: &str = "consumers";
-const SCOPE: &str = "offline_access openid email https://outlook.office.com/IMAP.AccessAsUser.All";
+const SCOPE: &str = "offline_access openid email https://outlook.office.com/IMAP.AccessAsUser.All https://outlook.office.com/SMTP.Send";
 const SESSION_TTL: Duration = Duration::from_secs(600);
 
 #[derive(Default)]

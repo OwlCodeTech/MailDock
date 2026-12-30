@@ -51,6 +51,14 @@ pub struct StoredMessageDetail {
     pub html_body: Option<String>,
 }
 
+#[derive(Debug, Clone)]
+pub struct MessageDeleteInfo {
+    pub account_id: String,
+    pub folder: FolderKind,
+    pub uid: u32,
+    pub uid_validity: u32,
+}
+
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS accounts (
  id TEXT PRIMARY KEY NOT NULL, provider TEXT NOT NULL, label TEXT NOT NULL,
@@ -159,6 +167,8 @@ fn account(row: &Row<'_>) -> rusqlite::Result<AccountRecord> {
         email: row.get("email")?,
         imap_host: row.get("imap_host")?,
         imap_port: row.get("imap_port")?,
+        smtp_host: row.get("smtp_host")?,
+        smtp_port: row.get("smtp_port")?,
         use_tls: row.get("use_tls")?,
         auth_type: AuthType::from_db(row.get_ref("auth_type")?.as_str()?),
         secret_dpapi_b64: row.get("secret_dpapi_b64")?,
@@ -212,6 +222,8 @@ impl Database {
         tx.execute_batch(SCHEMA)?;
         for (table, column, spec) in [
             ("accounts", "notify_enabled", "INTEGER NOT NULL DEFAULT 1"),
+            ("accounts", "smtp_host", "TEXT"),
+            ("accounts", "smtp_port", "INTEGER"),
             ("settings", "push_secrets_sealed", "TEXT"),
         ] {
             let exists: bool = tx.query_row(
@@ -258,13 +270,13 @@ impl Database {
 
     fn persist_account(conn: &Connection, a: &AccountRecord, insert: bool) -> AppResult<()> {
         let sql = if insert {
-            "INSERT INTO accounts(id,provider,label,color,email,imap_host,imap_port,use_tls,auth_type,
+            "INSERT INTO accounts(id,provider,label,color,email,imap_host,imap_port,smtp_host,smtp_port,use_tls,auth_type,
             secret_dpapi_b64,oauth_client_id,use_proxy,uid_validity,last_uid,last_sync_at,last_error,enabled,created_at,notify_enabled)
-            VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19)"
+            VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21)"
         } else {
             "UPDATE accounts SET provider=?2,label=?3,color=?4,email=?5,imap_host=?6,imap_port=?7,
-            use_tls=?8,auth_type=?9,secret_dpapi_b64=?10,oauth_client_id=?11,use_proxy=?12,uid_validity=?13,
-            last_uid=?14,last_sync_at=?15,last_error=?16,enabled=?17,created_at=?18,notify_enabled=?19 WHERE id=?1"
+            smtp_host=?8,smtp_port=?9,use_tls=?10,auth_type=?11,secret_dpapi_b64=?12,oauth_client_id=?13,use_proxy=?14,
+            uid_validity=?15,last_uid=?16,last_sync_at=?17,last_error=?18,enabled=?19,created_at=?20,notify_enabled=?21 WHERE id=?1"
         };
         if conn.execute(
             sql,
@@ -276,6 +288,8 @@ impl Database {
                 a.email,
                 a.imap_host,
                 a.imap_port,
+                a.smtp_host,
+                a.smtp_port,
                 a.use_tls,
                 a.auth_type.as_str(),
                 a.secret_dpapi_b64,
@@ -312,6 +326,16 @@ impl Database {
         };
         for a in accounts {
             crate::mail::proxy::validate_host(&a.imap_host, a.imap_port)?;
+            let smtp_host = a
+                .smtp_host
+                .as_deref()
+                .map(str::trim)
+                .filter(|h| !h.is_empty())
+                .map(str::to_owned);
+            let smtp_port = a.smtp_port.filter(|&p| p > 0);
+            if let Some(host) = smtp_host.as_deref() {
+                crate::mail::proxy::validate_host(host, smtp_port.unwrap_or(465))?;
+            }
             if a.id.is_empty()
                 || !matches!(
                     (&a.secret, a.auth_type),
@@ -350,6 +374,8 @@ impl Database {
                 email: a.email,
                 imap_host: a.imap_host,
                 imap_port: a.imap_port,
+                smtp_host,
+                smtp_port,
                 use_tls: a.use_tls,
                 auth_type: a.auth_type,
                 secret_dpapi_b64,
@@ -428,6 +454,8 @@ impl Database {
                 email: a.email,
                 imap_host: a.imap_host,
                 imap_port: a.imap_port,
+                smtp_host: a.smtp_host,
+                smtp_port: a.smtp_port,
                 use_tls: a.use_tls,
                 auth_type: a.auth_type,
                 use_proxy: a.use_proxy,
@@ -665,6 +693,53 @@ impl Database {
                 })
             })
             .optional()?)
+    }
+
+    pub fn get_message_delete_info(&self, message_id: &str) -> AppResult<Option<MessageDeleteInfo>> {
+        Ok(self
+            .lock()?
+            .query_row(
+                "SELECT account_id, folder, uid, uid_validity FROM messages WHERE id=?1",
+                [message_id],
+                |row| {
+                    Ok(MessageDeleteInfo {
+                        account_id: row.get(0)?,
+                        folder: FolderKind::from_db(row.get_ref(1)?.as_str()?),
+                        uid: row.get(2)?,
+                        uid_validity: row.get(3)?,
+                    })
+                },
+            )
+            .optional()?)
+    }
+
+    /// Delete a message row from local SQLite and clean up its cached attachment rows/files.
+    pub fn delete_local_message(&self, message_id: &str) -> AppResult<()> {
+        let paths: Vec<String> = {
+            let mut conn = self.lock()?;
+            let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+            let paths: Vec<String> = {
+                let mut stmt = tx.prepare(
+                    "SELECT local_path FROM attachments WHERE message_id=?1 AND local_path IS NOT NULL",
+                )?;
+                let rows = stmt.query_map([message_id], |r| r.get::<_, String>(0))?;
+                rows.collect::<rusqlite::Result<_>>()?
+            };
+            tx.execute("DELETE FROM attachments WHERE message_id=?1", [message_id])?;
+            if tx.execute("DELETE FROM messages WHERE id=?1", [message_id])? == 0 {
+                return Err(AppError::NotFound("邮件不存在".into()));
+            }
+            tx.commit()?;
+            paths
+        };
+        for path in paths {
+            if let Err(err) = std::fs::remove_file(&path) {
+                if err.kind() != std::io::ErrorKind::NotFound {
+                    tracing::warn!("删除本地附件缓存文件失败 ({path}): {err}");
+                }
+            }
+        }
+        Ok(())
     }
 
     pub fn mark_message_read(&self, id: &str, read: bool) -> AppResult<()> {
@@ -1025,6 +1100,8 @@ mod tests {
             email: format!("{id}@example.org"),
             imap_host: "imap.gmail.com".into(),
             imap_port: 993,
+            smtp_host: None,
+            smtp_port: None,
             use_tls: true,
             auth_type: AuthType::Password,
             secret_dpapi_b64: String::new(),
@@ -2149,6 +2226,64 @@ mod tests {
         })?;
         assert!(!partial.auto_load_remote_images);
         assert!(partial.notify_on_new_mail);
+        Ok(())
+    }
+
+    #[test]
+    fn smtp_columns_and_delete_local_message_cleanup() -> AppResult<()> {
+        let dir = tempfile::tempdir()?;
+        let db_path = dir.path().join("smtp_delete.db");
+        let cached_file = dir.path().join("cached_att.pdf");
+        std::fs::write(&cached_file, b"pdf-bytes")?;
+
+        {
+            let db = Database::open(&db_path, Arc::new(MemoryVault))?;
+            let mut acc = record("smtp1");
+            acc.smtp_host = Some("smtp.custom.org".into());
+            acc.smtp_port = Some(587);
+            db.insert_account(&acc)?;
+
+            let loaded = db.get_account("smtp1")?.unwrap();
+            assert_eq!(loaded.smtp_host.as_deref(), Some("smtp.custom.org"));
+            assert_eq!(loaded.smtp_port, Some(587));
+
+            let summaries = db.list_account_summaries()?;
+            assert_eq!(summaries[0].smtp_host.as_deref(), Some("smtp.custom.org"));
+            assert_eq!(summaries[0].smtp_port, Some(587));
+
+            let mut msg = message("smtp1", 77);
+            msg.id = "smtp1:inbox:1:77".into();
+            msg.attachments = vec![crate::mail::parser::ParsedAttachment {
+                part_index: 0,
+                filename: "doc.pdf".into(),
+                mime_type: "application/pdf".into(),
+                file_kind: AttachmentFileKind::Document,
+                size_bytes: 9,
+            }];
+            db.upsert_messages(&[msg])?;
+            let atts = db.list_message_attachments("smtp1:inbox:1:77")?;
+            assert_eq!(atts.len(), 1);
+            db.mark_attachment_downloaded(
+                &atts[0].id,
+                cached_file.to_str().unwrap(),
+                1_700_000_000,
+            )?;
+
+            let info = db.get_message_delete_info("smtp1:inbox:1:77")?.unwrap();
+            assert_eq!(info.account_id, "smtp1");
+            assert_eq!(info.folder, FolderKind::Inbox);
+            assert_eq!(info.uid, 77);
+            assert_eq!(info.uid_validity, 1);
+
+            db.delete_local_message("smtp1:inbox:1:77")?;
+            assert!(db.get_message_delete_info("smtp1:inbox:1:77")?.is_none());
+            assert!(db.list_message_attachments("smtp1:inbox:1:77")?.is_empty());
+            assert!(!cached_file.exists());
+            assert!(matches!(
+                db.delete_local_message("smtp1:inbox:1:77"),
+                Err(AppError::NotFound(_))
+            ));
+        }
         Ok(())
     }
 }

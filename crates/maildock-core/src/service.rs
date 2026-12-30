@@ -8,8 +8,12 @@ use crate::{
     db::Database,
     error::{AppError, AppResult},
     mail::{
-        imap_client::test_imap_connection, oauth_outlook::PendingOAuthStore,
-        otp::extract_action_links, proxy::validate_host, sanitizer::sanitize_email_html,
+        imap_client::{delete_or_trash_imap_message, test_imap_connection, ImapDeleteParams},
+        oauth_outlook::PendingOAuthStore,
+        otp::extract_action_links,
+        proxy::validate_host,
+        sanitizer::sanitize_email_html,
+        smtp_client::{send_smtp_mail, SmtpSendParams},
     },
     models::*,
     sync::SyncEngine,
@@ -100,6 +104,18 @@ pub fn create_account(state: &MailService, input: CreateAccountInput) -> AppResu
     let email = email_address(&input.email)?;
     let (imap_host, imap_port) =
         endpoint(input.provider, input.imap_host.as_deref(), input.imap_port)?;
+    let smtp_host = input
+        .smtp_host
+        .as_deref()
+        .map(str::trim)
+        .filter(|h| !h.is_empty())
+        .map(str::to_owned);
+    if input.smtp_port == Some(0) {
+        return Err(AppError::Validation("SMTP 端口无效".into()));
+    }
+    if let Some(host) = smtp_host.as_deref() {
+        validate_host(host, input.smtp_port.unwrap_or(465))?;
+    }
     let secret = match input.auth_type {
         AuthType::Password => password_secret(input.provider, input.password.unwrap_or_default())?,
         AuthType::OAuth2 => state
@@ -118,6 +134,8 @@ pub fn create_account(state: &MailService, input: CreateAccountInput) -> AppResu
         email,
         imap_host,
         imap_port,
+        smtp_host,
+        smtp_port: input.smtp_port,
         use_tls: input.use_tls.unwrap_or(true),
         auth_type: input.auth_type,
         secret_dpapi_b64: seal_json(state.db.vault.as_ref(), &secret)?,
@@ -152,6 +170,16 @@ pub async fn update_account(
         input.imap_host.as_deref().or(Some(&account.imap_host)),
         input.imap_port.or(Some(account.imap_port)),
     )?;
+    if let Some(value) = input.smtp_host {
+        let trimmed = value.trim();
+        account.smtp_host = (!trimmed.is_empty()).then(|| trimmed.to_owned());
+    }
+    if let Some(port) = input.smtp_port {
+        account.smtp_port = (port > 0).then_some(port);
+    }
+    if let Some(host) = account.smtp_host.as_deref() {
+        validate_host(host, account.smtp_port.unwrap_or(465))?;
+    }
     account.use_tls = input.use_tls.unwrap_or(account.use_tls);
     account.use_proxy = input.use_proxy.unwrap_or(account.use_proxy);
     account.notify_enabled = input.notify_enabled.unwrap_or(account.notify_enabled);
@@ -189,6 +217,90 @@ pub async fn delete_account(state: &MailService, account_id: String) -> AppResul
     let _guard = state.sync_manager.lock_account(&account_id).await;
     clear_local_attachment_cache(&state.db, Some(&account_id))?;
     state.db.delete_account(&account_id)
+}
+
+pub async fn send_mail(
+    service: &MailService,
+    input: SendMailInput,
+) -> AppResult<SendMailResult> {
+    let _guard = service.sync_manager.lock_account(&input.account_id).await;
+    let _permit = service.sync_manager.connection_permit().await?;
+    let account = service.sync_manager.account(&input.account_id)?;
+    let proxy = service.sync_manager.proxy(account.use_proxy)?;
+    let auth = service
+        .sync_manager
+        .stored_secret(&account, proxy.as_ref())
+        .await?
+        .into();
+    let (smtp_host, smtp_port, implicit_tls) = resolve_smtp_endpoint(
+        account.provider,
+        &account.imap_host,
+        account.smtp_host.as_deref(),
+        account.smtp_port,
+    );
+    send_smtp_mail(&SmtpSendParams {
+        provider: account.provider,
+        from_email: account.email,
+        from_name: account.label,
+        smtp_host,
+        smtp_port,
+        implicit_tls,
+        auth,
+        proxy,
+        input,
+    })
+    .await
+}
+
+pub async fn delete_message(
+    service: &MailService,
+    message_id: String,
+) -> AppResult<DeleteMessageResult> {
+    let lookup = || {
+        service
+            .db
+            .get_message_delete_info(&message_id)?
+            .ok_or_else(|| AppError::NotFound("邮件不存在".into()))
+    };
+    let account_id = lookup()?.account_id;
+    let _guard = service.sync_manager.lock_account(&account_id).await;
+    let info = lookup()?;
+    let _permit = service.sync_manager.connection_permit().await?;
+    let account = service.sync_manager.account(&info.account_id)?;
+    let proxy = service.sync_manager.proxy(account.use_proxy)?;
+    let auth = service
+        .sync_manager
+        .stored_secret(&account, proxy.as_ref())
+        .await?
+        .into();
+    let cached_remote_mailbox = service
+        .db
+        .get_account_folder_state(&info.account_id, info.folder)?
+        .and_then(|s| s.remote_mailbox);
+    let cached_trash_mailbox = service
+        .db
+        .get_account_folder_state(&info.account_id, FolderKind::Trash)?
+        .and_then(|s| s.remote_mailbox);
+    let mode = delete_or_trash_imap_message(&ImapDeleteParams {
+        folder: info.folder,
+        cached_remote_mailbox,
+        cached_trash_mailbox,
+        uid_validity: info.uid_validity,
+        uid: info.uid,
+        provider: account.provider,
+        email: account.email,
+        host: account.imap_host,
+        port: account.imap_port,
+        use_tls: account.use_tls,
+        auth,
+        proxy,
+    })
+    .await?;
+    service.db.delete_local_message(&message_id)?;
+    service
+        .sync_manager
+        .emit_mail_updated(&info.account_id, info.folder, 0);
+    Ok(DeleteMessageResult { message_id, mode })
 }
 
 pub async fn test_connection(

@@ -14,6 +14,8 @@ fn account() -> ExportAccount {
         email: "test@example.net".into(),
         imap_host: "imap.example.net".into(),
         imap_port: 993,
+        smtp_host: None,
+        smtp_port: None,
         use_tls: true,
         auth_type: AuthType::Password,
         secret: AccountSecret::Password {
@@ -28,10 +30,14 @@ fn account() -> ExportAccount {
 #[test]
 fn v1_account_without_vault_entries() -> AppResult<()> {
     let mut value = serde_json::to_value(account())?;
-    value.as_object_mut().unwrap().remove("vaultEntries");
-    assert!(serde_json::from_value::<ExportAccount>(value)?
-        .vault_entries
-        .is_empty());
+    let obj = value.as_object_mut().unwrap();
+    obj.remove("vaultEntries");
+    obj.remove("smtpHost");
+    obj.remove("smtpPort");
+    let parsed = serde_json::from_value::<ExportAccount>(value)?;
+    assert!(parsed.vault_entries.is_empty());
+    assert!(parsed.smtp_host.is_none());
+    assert!(parsed.smtp_port.is_none());
     Ok(())
 }
 

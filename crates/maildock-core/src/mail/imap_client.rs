@@ -5,7 +5,7 @@ use super::{
 use crate::{
     error::{AppError, AppResult},
     models::{
-        AccountSecret, FolderKind, NewMessageRecord, ProviderKind, ProxyConfig,
+        AccountSecret, DeleteMode, FolderKind, NewMessageRecord, ProviderKind, ProxyConfig,
         TestConnectionResult,
     },
 };
@@ -553,6 +553,233 @@ pub async fn fetch_raw_message_by_uid(params: &ImapAttachmentFetchParams) -> App
     .map_err(|_| AppError::Network("下载附件超时".into()))?
 }
 
+pub struct ImapDeleteParams {
+    pub folder: FolderKind,
+    pub cached_remote_mailbox: Option<String>,
+    pub cached_trash_mailbox: Option<String>,
+    pub uid_validity: u32,
+    pub uid: u32,
+    pub provider: ProviderKind,
+    pub email: String,
+    pub host: String,
+    pub port: u16,
+    pub use_tls: bool,
+    pub auth: ImapAuth,
+    pub proxy: Option<ProxyConfig>,
+}
+
+async fn discover_mailbox_name<T: Transport>(
+    session: &mut Session<T>,
+    folder: FolderKind,
+) -> Result<Option<String>, Error> {
+    if folder == FolderKind::Inbox {
+        return Ok(Some("INBOX".into()));
+    }
+    let names = session
+        .list(Some(""), Some("*"))
+        .await?
+        .try_collect::<Vec<_>>()
+        .await?;
+    let mut selectable = names
+        .iter()
+        .filter(|n| !n.attributes().contains(&NameAttribute::NoSelect));
+    let candidate = selectable
+        .clone()
+        .find(|n| {
+            n.attributes()
+                .iter()
+                .any(|attr| matches_attribute(folder, attr))
+        })
+        .or_else(|| selectable.find(|n| matches_name(folder, n.name())));
+    Ok(candidate.map(|n| n.name().to_owned()))
+}
+
+/// Open a mailbox in read-write mode (SELECT). Used ONLY for explicit user delete actions.
+async fn select_mailbox_rw<T: Transport>(
+    session: &mut Session<T>,
+    folder: FolderKind,
+    cached_remote_mailbox: Option<&str>,
+) -> Result<Option<(String, Mailbox)>, Error> {
+    if folder == FolderKind::Inbox {
+        return Ok(Some(("INBOX".into(), session.select("INBOX").await?)));
+    }
+    if let Some(name) = cached_remote_mailbox.filter(|s| !s.is_empty()) {
+        if let Ok(mailbox) = session.select(name).await {
+            return Ok(Some((name.to_owned(), mailbox)));
+        }
+    }
+    let Some(name) = discover_mailbox_name(session, folder).await? else {
+        return Ok(None);
+    };
+    match session.select(&name).await {
+        Ok(mailbox) => Ok(Some((name, mailbox))),
+        Err(Error::No(message)) => {
+            let lower = message.to_ascii_lowercase();
+            if [
+                "nonexistent",
+                "not found",
+                "doesn't exist",
+                "does not exist",
+                "no such mailbox",
+                "不存在",
+            ]
+            .iter()
+            .any(|hint| lower.contains(hint))
+            {
+                Ok(None)
+            } else {
+                Err(Error::No(message))
+            }
+        }
+        Err(err) => Err(err),
+    }
+}
+
+async fn mark_deleted_and_expunge<T: Transport>(
+    session: &mut Session<T>,
+    uid_str: &str,
+    has_uidplus: bool,
+) -> Result<(), Error> {
+    {
+        let stream = session
+            .uid_store(uid_str, "+FLAGS.SILENT (\\Deleted)")
+            .await?;
+        futures::pin_mut!(stream);
+        while stream.try_next().await?.is_some() {}
+    }
+    if has_uidplus {
+        let stream = session.uid_expunge(uid_str).await?;
+        futures::pin_mut!(stream);
+        while stream.try_next().await?.is_some() {}
+    } else {
+        let stream = session.expunge().await?;
+        futures::pin_mut!(stream);
+        while stream.try_next().await?.is_some() {}
+    }
+    Ok(())
+}
+
+async fn delete_or_trash_on_client<T: Transport>(
+    client: Client<T>,
+    p: &ImapDeleteParams,
+) -> AppResult<DeleteMode> {
+    let mut session = login(client, p.provider, &p.email, &p.auth).await?;
+    let protocol_error = |e| diagnostic(p.provider, e, false);
+    let result = async {
+        let (source_mailbox, mailbox) =
+            select_mailbox_rw(&mut session, p.folder, p.cached_remote_mailbox.as_deref())
+                .await
+                .map_err(protocol_error)?
+                .ok_or_else(|| AppError::NotFound("邮件文件夹不存在".into()))?;
+        if p.uid == 0 || (p.uid_validity != 0 && mailbox.uid_validity != Some(p.uid_validity)) {
+            return Err(AppError::Imap("邮件 UID 已变化，请刷新后再删除".into()));
+        }
+
+        let caps = session.capabilities().await.map_err(protocol_error)?;
+        let has_move = caps.has_str("MOVE");
+        let has_uidplus = caps.has_str("UIDPLUS");
+        let uid_str = p.uid.to_string();
+
+        if p.folder == FolderKind::Trash {
+            mark_deleted_and_expunge(&mut session, &uid_str, has_uidplus)
+                .await
+                .map_err(protocol_error)?;
+            return Ok(DeleteMode::DeletedPermanently);
+        }
+
+        // Resolve Trash mailbox name using LIST (never EXAMINE/SELECT, which would deselect source).
+        let mut used_cache = false;
+        let trash_mailbox = if let Some(cached) =
+            p.cached_trash_mailbox.as_deref().filter(|s| !s.is_empty())
+        {
+            used_cache = true;
+            Some(cached.to_owned())
+        } else {
+            discover_mailbox_name(&mut session, FolderKind::Trash)
+                .await
+                .map_err(protocol_error)?
+        };
+
+        let mut target_trash = trash_mailbox.filter(|name| name != &source_mailbox);
+        if let Some(trash_name) = target_trash.clone() {
+            if has_move {
+                match session.uid_mv(&uid_str, &trash_name).await {
+                    Ok(()) => return Ok(DeleteMode::MovedToTrash),
+                    Err(Error::No(_)) if used_cache => {
+                        // Cached Trash mailbox may be stale; rediscover once via LIST.
+                        target_trash = discover_mailbox_name(&mut session, FolderKind::Trash)
+                            .await
+                            .map_err(protocol_error)?
+                            .filter(|name| name != &source_mailbox);
+                        if let Some(fresh_trash) = target_trash {
+                            session
+                                .uid_mv(&uid_str, &fresh_trash)
+                                .await
+                                .map_err(protocol_error)?;
+                            return Ok(DeleteMode::MovedToTrash);
+                        }
+                    }
+                    Err(err) => return Err(protocol_error(err)),
+                }
+            } else {
+                match session.uid_copy(&uid_str, &trash_name).await {
+                    Ok(()) => {
+                        mark_deleted_and_expunge(&mut session, &uid_str, has_uidplus)
+                            .await
+                            .map_err(protocol_error)?;
+                        return Ok(DeleteMode::MovedToTrash);
+                    }
+                    Err(Error::No(_)) if used_cache => {
+                        target_trash = discover_mailbox_name(&mut session, FolderKind::Trash)
+                            .await
+                            .map_err(protocol_error)?
+                            .filter(|name| name != &source_mailbox);
+                        if let Some(fresh_trash) = target_trash {
+                            session
+                                .uid_copy(&uid_str, &fresh_trash)
+                                .await
+                                .map_err(protocol_error)?;
+                            mark_deleted_and_expunge(&mut session, &uid_str, has_uidplus)
+                                .await
+                                .map_err(protocol_error)?;
+                            return Ok(DeleteMode::MovedToTrash);
+                        }
+                    }
+                    Err(err) => return Err(protocol_error(err)),
+                }
+            }
+        }
+
+        // Rare server with no Trash mailbox: mark \Deleted + EXPUNGE cleanly.
+        mark_deleted_and_expunge(&mut session, &uid_str, has_uidplus)
+            .await
+            .map_err(protocol_error)?;
+        Ok(DeleteMode::DeletedPermanently)
+    }
+    .await;
+    let logout = session.logout().await;
+    let mode = result?;
+    let _ = logout;
+    Ok(mode)
+}
+
+/// Explicitly move a message to Trash (or permanently delete if already in Trash).
+/// This is the ONLY IMAP entry point that opens a mailbox with read-write `SELECT`.
+pub async fn delete_or_trash_imap_message(params: &ImapDeleteParams) -> AppResult<DeleteMode> {
+    timeout(Duration::from_secs(90), async {
+        let client = connect(
+            &params.host,
+            params.port,
+            params.use_tls,
+            params.proxy.as_ref(),
+        )
+        .await?;
+        delete_or_trash_on_client(client, params).await
+    })
+    .await
+    .map_err(|_| AppError::Network("删除邮件超时，请检查网络和代理设置".into()))?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -962,5 +1189,126 @@ mod tests {
         .await;
         assert_eq!(res.last_uid, Some(45));
         assert_eq!(res.messages.len(), 2);
+    }
+
+    fn delete_params(
+        folder: FolderKind,
+        cached_remote_mailbox: Option<&str>,
+        cached_trash_mailbox: Option<&str>,
+        uid_validity: u32,
+        uid: u32,
+    ) -> ImapDeleteParams {
+        ImapDeleteParams {
+            folder,
+            cached_remote_mailbox: cached_remote_mailbox.map(str::to_owned),
+            cached_trash_mailbox: cached_trash_mailbox.map(str::to_owned),
+            uid_validity,
+            uid,
+            provider: ProviderKind::Netease163,
+            email: "u@test".into(),
+            host: "localhost".into(),
+            port: 993,
+            use_tls: true,
+            auth: ImapAuth::Password("test".into()),
+            proxy: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn delete_moves_to_trash_via_uid_move_when_supported() {
+        let commands = vec![
+            (
+                "SELECT \"INBOX\"",
+                "* 3 EXISTS\r\n* OK [UIDVALIDITY 9] valid\r\n".into(),
+            ),
+            (
+                "CAPABILITY",
+                "* CAPABILITY IMAP4rev1 MOVE UIDPLUS\r\n".into(),
+            ),
+            ("LIST \"\" *", "* LIST (\\Trash) \"/\" \"Deleted Messages\"\r\n".into()),
+            ("UID MOVE 42 \"Deleted Messages\"", String::new()),
+        ];
+        let (client, server) = mock_server(commands).await;
+        let mode = timeout(
+            Duration::from_secs(5),
+            delete_or_trash_on_client(client, &delete_params(FolderKind::Inbox, None, None, 9, 42)),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        server.await.unwrap();
+        assert_eq!(mode, DeleteMode::MovedToTrash);
+    }
+
+    #[tokio::test]
+    async fn delete_moves_to_trash_via_copy_store_expunge_fallback() {
+        let commands = vec![
+            (
+                "SELECT \"INBOX\"",
+                "* 3 EXISTS\r\n* OK [UIDVALIDITY 9] valid\r\n".into(),
+            ),
+            ("CAPABILITY", "* CAPABILITY IMAP4rev1 UIDPLUS\r\n".into()),
+            ("UID COPY 42 \"Trash\"", String::new()),
+            ("UID STORE 42 +FLAGS.SILENT (\\Deleted)", String::new()),
+            ("UID EXPUNGE 42", "* 1 EXPUNGE\r\n".into()),
+        ];
+        let (client, server) = mock_server(commands).await;
+        let mode = timeout(
+            Duration::from_secs(5),
+            delete_or_trash_on_client(
+                client,
+                &delete_params(FolderKind::Inbox, None, Some("Trash"), 9, 42),
+            ),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        server.await.unwrap();
+        assert_eq!(mode, DeleteMode::MovedToTrash);
+    }
+
+    #[tokio::test]
+    async fn delete_in_trash_permanently_expunges() {
+        let commands = vec![
+            (
+                "SELECT \"Deleted Items\"",
+                "* 1 EXISTS\r\n* OK [UIDVALIDITY 12] valid\r\n".into(),
+            ),
+            ("CAPABILITY", "* CAPABILITY IMAP4rev1 UIDPLUS\r\n".into()),
+            ("UID STORE 99 +FLAGS.SILENT (\\Deleted)", String::new()),
+            ("UID EXPUNGE 99", "* 1 EXPUNGE\r\n".into()),
+        ];
+        let (client, server) = mock_server(commands).await;
+        let mode = timeout(
+            Duration::from_secs(5),
+            delete_or_trash_on_client(
+                client,
+                &delete_params(FolderKind::Trash, Some("Deleted Items"), None, 12, 99),
+            ),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        server.await.unwrap();
+        assert_eq!(mode, DeleteMode::DeletedPermanently);
+    }
+
+    #[tokio::test]
+    async fn delete_refuses_on_uidvalidity_mismatch() {
+        let commands = vec![(
+            "SELECT \"INBOX\"",
+            "* 3 EXISTS\r\n* OK [UIDVALIDITY 10] valid\r\n".into(),
+        )];
+        let (client, server) = mock_server(commands).await;
+        let err = timeout(
+            Duration::from_secs(5),
+            delete_or_trash_on_client(client, &delete_params(FolderKind::Inbox, None, None, 9, 42)),
+        )
+        .await
+        .unwrap()
+        .unwrap_err();
+        server.await.unwrap();
+        assert!(matches!(err, AppError::Imap(_)));
+        assert!(err.to_string().contains("UID"));
     }
 }

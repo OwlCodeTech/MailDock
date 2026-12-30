@@ -147,6 +147,55 @@ impl ProviderKind {
     }
 }
 
+/// Resolve the SMTP server `(host, port, implicit_tls)` for an account.
+///
+/// Explicit `smtp_host` takes precedence (defaulting to port 465 / implicit TLS, or
+/// STARTTLS when a non-465 port such as 587 is specified). Otherwise provider-specific
+/// defaults are used, and `Custom` derives `smtp.<rest>` from `imap.<rest>` if present.
+pub fn resolve_smtp_endpoint(
+    provider: ProviderKind,
+    imap_host: &str,
+    smtp_host: Option<&str>,
+    smtp_port: Option<u16>,
+) -> (String, u16, bool) {
+    if let Some(host) = smtp_host.map(str::trim).filter(|h| !h.is_empty()) {
+        let port = smtp_port.unwrap_or(465);
+        return (host.to_owned(), port, port == 465);
+    }
+    match provider {
+        ProviderKind::Gmail => {
+            let port = smtp_port.unwrap_or(465);
+            ("smtp.gmail.com".to_owned(), port, port == 465)
+        }
+        ProviderKind::Qq => {
+            let port = smtp_port.unwrap_or(465);
+            ("smtp.qq.com".to_owned(), port, port == 465)
+        }
+        ProviderKind::Netease163 => {
+            let port = smtp_port.unwrap_or(465);
+            ("smtp.163.com".to_owned(), port, port == 465)
+        }
+        ProviderKind::Netease126 => {
+            let port = smtp_port.unwrap_or(465);
+            ("smtp.126.com".to_owned(), port, port == 465)
+        }
+        ProviderKind::Outlook => {
+            let port = smtp_port.unwrap_or(587);
+            ("smtp.office365.com".to_owned(), port, port == 465)
+        }
+        ProviderKind::Custom => {
+            let trimmed = imap_host.trim();
+            let host = if trimmed.len() > 5 && trimmed[..5].eq_ignore_ascii_case("imap.") {
+                format!("smtp.{}", &trimmed[5..])
+            } else {
+                trimmed.to_owned()
+            };
+            let port = smtp_port.unwrap_or(465);
+            (host, port, port == 465)
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum AuthType {
@@ -410,6 +459,8 @@ pub struct AccountRecord {
     pub email: String,
     pub imap_host: String,
     pub imap_port: u16,
+    pub smtp_host: Option<String>,
+    pub smtp_port: Option<u16>,
     pub use_tls: bool,
     pub auth_type: AuthType,
     pub secret_dpapi_b64: String,
@@ -437,6 +488,10 @@ pub struct AccountSummary {
     pub email: String,
     pub imap_host: String,
     pub imap_port: u16,
+    #[serde(default)]
+    pub smtp_host: Option<String>,
+    #[serde(default)]
+    pub smtp_port: Option<u16>,
     pub use_tls: bool,
     pub auth_type: AuthType,
     pub use_proxy: bool,
@@ -463,6 +518,10 @@ pub struct CreateAccountInput {
     pub email: String,
     pub imap_host: Option<String>,
     pub imap_port: Option<u16>,
+    #[serde(default)]
+    pub smtp_host: Option<String>,
+    #[serde(default)]
+    pub smtp_port: Option<u16>,
     pub use_tls: Option<bool>,
     pub auth_type: AuthType,
     pub password: Option<String>,
@@ -482,6 +541,10 @@ pub struct UpdateAccountInput {
     pub color: Option<String>,
     pub imap_host: Option<String>,
     pub imap_port: Option<u16>,
+    #[serde(default)]
+    pub smtp_host: Option<String>,
+    #[serde(default)]
+    pub smtp_port: Option<u16>,
     pub use_tls: Option<bool>,
     pub password: Option<String>,
     pub oauth_session_id: Option<String>,
@@ -962,6 +1025,58 @@ pub struct AttachmentCacheStats {
     pub downloaded_bytes: u64,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OutgoingAttachment {
+    pub filename: String,
+    #[serde(default)]
+    pub mime_type: Option<String>,
+    /// Raw file path on local filesystem (preferred for Desktop & Android to avoid huge JSON/IPC base64)
+    /// OR inline bytes via base64 (`content_base64`) when convenient.
+    #[serde(default)]
+    pub file_path: Option<String>,
+    #[serde(default)]
+    pub content_base64: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SendMailInput {
+    pub account_id: String,
+    pub to: Vec<String>,
+    #[serde(default)]
+    pub cc: Vec<String>,
+    pub subject: String,
+    pub text_body: String,
+    #[serde(default)]
+    pub in_reply_to: Option<String>,
+    #[serde(default)]
+    pub references: Option<String>,
+    #[serde(default)]
+    pub attachments: Vec<OutgoingAttachment>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SendMailResult {
+    pub message_id: String,
+    pub sent_at: i64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DeleteMode {
+    MovedToTrash,
+    DeletedPermanently,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeleteMessageResult {
+    pub message_id: String,
+    pub mode: DeleteMode,
+}
+
 pub fn classify_attachment_kind(mime_type: &str, filename: &str) -> AttachmentFileKind {
     use AttachmentFileKind::*;
     let mime = mime_type
@@ -1196,5 +1311,69 @@ mod tests {
             None
         );
         assert_eq!(extract_recipient_alias("", "me@gmail.com", &domains), None);
+    }
+
+    #[test]
+    fn resolve_smtp_endpoint_defaults_and_overrides() {
+        assert_eq!(
+            resolve_smtp_endpoint(ProviderKind::Gmail, "imap.gmail.com", None, None),
+            ("smtp.gmail.com".into(), 465, true)
+        );
+        assert_eq!(
+            resolve_smtp_endpoint(ProviderKind::Qq, "imap.qq.com", None, None),
+            ("smtp.qq.com".into(), 465, true)
+        );
+        assert_eq!(
+            resolve_smtp_endpoint(ProviderKind::Netease163, "imap.163.com", None, None),
+            ("smtp.163.com".into(), 465, true)
+        );
+        assert_eq!(
+            resolve_smtp_endpoint(ProviderKind::Netease126, "imap.126.com", None, None),
+            ("smtp.126.com".into(), 465, true)
+        );
+        assert_eq!(
+            resolve_smtp_endpoint(ProviderKind::Outlook, "outlook.office365.com", None, None),
+            ("smtp.office365.com".into(), 587, false)
+        );
+        assert_eq!(
+            resolve_smtp_endpoint(ProviderKind::Custom, "imap.example.org", None, None),
+            ("smtp.example.org".into(), 465, true)
+        );
+        assert_eq!(
+            resolve_smtp_endpoint(ProviderKind::Custom, "IMAP.Example.Org", None, Some(587)),
+            ("smtp.Example.Org".into(), 587, false)
+        );
+        assert_eq!(
+            resolve_smtp_endpoint(ProviderKind::Custom, "mail.example.org", None, None),
+            ("mail.example.org".into(), 465, true)
+        );
+        assert_eq!(
+            resolve_smtp_endpoint(
+                ProviderKind::Gmail,
+                "imap.gmail.com",
+                Some("  smtp.relay.local  "),
+                None
+            ),
+            ("smtp.relay.local".into(), 465, true)
+        );
+        assert_eq!(
+            resolve_smtp_endpoint(
+                ProviderKind::Custom,
+                "imap.example.org",
+                Some("mailout.example.org"),
+                Some(587)
+            ),
+            ("mailout.example.org".into(), 587, false)
+        );
+        // Blank explicit smtp_host falls back to provider default.
+        assert_eq!(
+            resolve_smtp_endpoint(
+                ProviderKind::Outlook,
+                "outlook.office365.com",
+                Some("  "),
+                None
+            ),
+            ("smtp.office365.com".into(), 587, false)
+        );
     }
 }

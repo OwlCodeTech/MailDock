@@ -295,6 +295,18 @@ impl MailDockCore {
             .db
             .mark_message_starred(&message_id, is_starred)?)
     }
+    pub fn send_mail(&self, input: FfiSendMailInput) -> Result<FfiSendMailResult, FfiError> {
+        Ok(self
+            .runtime
+            .block_on(service::send_mail(&self.service, input.into()))?
+            .into())
+    }
+    pub fn delete_message(&self, message_id: String) -> Result<FfiDeleteMessageResult, FfiError> {
+        Ok(self
+            .runtime
+            .block_on(service::delete_message(&self.service, message_id))?
+            .into())
+    }
     pub fn mark_all_read(
         &self,
         account_id: Option<String>,
@@ -485,6 +497,38 @@ mod tests {
             })?
             .is_empty());
         assert!(core.mark_message_starred("missing".into(), true).is_err());
+        assert!(core.delete_message("missing".into()).is_err());
+        let created = core.create_account(FfiCreateAccountInput {
+            provider: FfiProviderKind::Custom,
+            label: "SMTP Test".into(),
+            color: "#2563eb".into(),
+            email: "me@example.org".into(),
+            imap_host: Some("imap.example.org".into()),
+            imap_port: Some(993),
+            smtp_host: Some("smtp.example.org".into()),
+            smtp_port: Some(587),
+            use_tls: Some(true),
+            auth_type: FfiAuthType::Password,
+            password: Some("secret".into()),
+            oauth_session_id: None,
+            oauth_client_id: None,
+            use_proxy: false,
+            notify_enabled: true,
+        })?;
+        assert_eq!(created.smtp_host.as_deref(), Some("smtp.example.org"));
+        assert_eq!(created.smtp_port, Some(587));
+        assert!(core
+            .send_mail(FfiSendMailInput {
+                account_id: created.id.clone(),
+                to: vec![],
+                cc: vec![],
+                subject: "Empty To".into(),
+                text_body: "Hello".into(),
+                in_reply_to: None,
+                references: None,
+                attachments: vec![],
+            })
+            .is_err());
         Ok(())
     }
 }

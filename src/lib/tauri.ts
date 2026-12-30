@@ -10,6 +10,7 @@ import {
   type AttachmentSummary,
   type CreateAccountInput,
   type CreateVaultEntryInput,
+  type DeleteMessageResult,
   type ExportConfigInput,
   type ExportConfigOutput,
   type FolderCounts,
@@ -24,6 +25,8 @@ import {
   type OAuthStartResult,
   type PlatformInfo,
   type ProviderKind,
+  type SendMailInput,
+  type SendMailResult,
   type SyncStatusEvent,
   type TestConnectionInput,
   type TestConnectionResult,
@@ -134,6 +137,16 @@ export async function markMessageStarred(
   isStarred: boolean
 ): Promise<void> {
   return invoke<void>("mark_message_starred", { messageId, isStarred });
+}
+
+export async function sendMail(input: SendMailInput): Promise<SendMailResult> {
+  return invoke<SendMailResult>("send_mail", { input });
+}
+
+export async function deleteMessage(
+  messageId: string
+): Promise<DeleteMessageResult> {
+  return invoke<DeleteMessageResult>("delete_message", { messageId });
 }
 
 export async function markAllRead(

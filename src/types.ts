@@ -63,6 +63,8 @@ export interface AccountSummary {
   email: string;
   imapHost: string;
   imapPort: number;
+  smtpHost?: string | null;
+  smtpPort?: number | null;
   useTls: boolean;
   authType: AuthType;
   useProxy: boolean;
@@ -87,6 +89,8 @@ export interface CreateAccountInput {
   email: string;
   imapHost?: string | null;
   imapPort?: number | null;
+  smtpHost?: string | null;
+  smtpPort?: number | null;
   useTls?: boolean | null;
   authType: AuthType;
   password?: string | null;
@@ -102,6 +106,8 @@ export interface UpdateAccountInput {
   color?: string | null;
   imapHost?: string | null;
   imapPort?: number | null;
+  smtpHost?: string | null;
+  smtpPort?: number | null;
   useTls?: boolean | null;
   password?: string | null;
   oauthSessionId?: string | null;
@@ -293,6 +299,36 @@ export interface AttachmentCacheStats {
   totalCount: number;
   downloadedCount: number;
   downloadedBytes: number;
+}
+
+export interface OutgoingAttachment {
+  filename: string;
+  mimeType?: string | null;
+  filePath?: string | null;
+  contentBase64?: string | null;
+}
+
+export interface SendMailInput {
+  accountId: string;
+  to: string[];
+  cc?: string[];
+  subject: string;
+  textBody: string;
+  inReplyTo?: string | null;
+  references?: string | null;
+  attachments?: OutgoingAttachment[];
+}
+
+export interface SendMailResult {
+  messageId: string;
+  sentAt: number;
+}
+
+export type DeleteMode = "movedToTrash" | "deletedPermanently";
+
+export interface DeleteMessageResult {
+  messageId: string;
+  mode: DeleteMode;
 }
 
 export interface MessageDetail {

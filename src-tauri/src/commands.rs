@@ -179,6 +179,22 @@ pub fn mark_message_starred(
 }
 
 #[tauri::command]
+pub async fn send_mail(
+    state: State<'_, AppState>,
+    input: SendMailInput,
+) -> AppResult<SendMailResult> {
+    service::send_mail(&state, input).await
+}
+
+#[tauri::command]
+pub async fn delete_message(
+    state: State<'_, AppState>,
+    message_id: String,
+) -> AppResult<DeleteMessageResult> {
+    service::delete_message(&state, message_id).await
+}
+
+#[tauri::command]
 pub fn mark_all_read(
     state: State<'_, AppState>,
     account_id: Option<String>,

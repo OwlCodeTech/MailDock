@@ -138,6 +138,10 @@ impl SyncEngine {
         result
     }
 
+    pub(crate) fn emit_mail_updated(&self, account_id: &str, folder: FolderKind, new_count: u32) {
+        self.events.on_mail_updated(account_id, folder, new_count);
+    }
+
     pub(crate) async fn connection_permit(&self) -> AppResult<tokio::sync::SemaphorePermit<'_>> {
         self.permits
             .acquire()
@@ -441,6 +445,8 @@ mod tests {
             email: format!("{id}@example.org"),
             imap_host: "imap.gmail.com".into(),
             imap_port: 993,
+            smtp_host: None,
+            smtp_port: None,
             use_tls: true,
             auth_type: AuthType::Password,
             secret_dpapi_b64: String::new(),

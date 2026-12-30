@@ -818,6 +818,10 @@ internal open class UniffiVTableCallbackInterfaceForeignSecretVault(
 
 
 
+
+
+
+
 // A JNA Library to expose the extern-C FFI definitions.
 // This is an implementation detail which will be called internally by the public API.
 
@@ -860,6 +864,8 @@ internal interface UniffiLib : Library {
     ): Unit
     fun uniffi_maildock_uniffi_fn_method_maildockcore_delete_local_attachment_file(`ptr`: Pointer,`attachmentId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Long
+    fun uniffi_maildock_uniffi_fn_method_maildockcore_delete_message(`ptr`: Pointer,`messageId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
+    ): RustBuffer.ByValue
     fun uniffi_maildock_uniffi_fn_method_maildockcore_delete_vault_entry(`ptr`: Pointer,`entryId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
     fun uniffi_maildock_uniffi_fn_method_maildockcore_download_attachment(`ptr`: Pointer,`attachmentId`: RustBuffer.ByValue,`destDir`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
@@ -901,6 +907,8 @@ internal interface UniffiLib : Library {
     fun uniffi_maildock_uniffi_fn_method_maildockcore_parse_https_url_safe(`ptr`: Pointer,`raw`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
     fun uniffi_maildock_uniffi_fn_method_maildockcore_regenerate_push_e2ee_key(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus,
+    ): RustBuffer.ByValue
+    fun uniffi_maildock_uniffi_fn_method_maildockcore_send_mail(`ptr`: Pointer,`input`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
     fun uniffi_maildock_uniffi_fn_method_maildockcore_sync_account_folder(`ptr`: Pointer,`accountId`: RustBuffer.ByValue,`folder`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
@@ -1048,6 +1056,8 @@ internal interface UniffiLib : Library {
     ): Short
     fun uniffi_maildock_uniffi_checksum_method_maildockcore_delete_local_attachment_file(
     ): Short
+    fun uniffi_maildock_uniffi_checksum_method_maildockcore_delete_message(
+    ): Short
     fun uniffi_maildock_uniffi_checksum_method_maildockcore_delete_vault_entry(
     ): Short
     fun uniffi_maildock_uniffi_checksum_method_maildockcore_download_attachment(
@@ -1089,6 +1099,8 @@ internal interface UniffiLib : Library {
     fun uniffi_maildock_uniffi_checksum_method_maildockcore_parse_https_url_safe(
     ): Short
     fun uniffi_maildock_uniffi_checksum_method_maildockcore_regenerate_push_e2ee_key(
+    ): Short
+    fun uniffi_maildock_uniffi_checksum_method_maildockcore_send_mail(
     ): Short
     fun uniffi_maildock_uniffi_checksum_method_maildockcore_sync_account_folder(
     ): Short
@@ -1153,6 +1165,9 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
     if (lib.uniffi_maildock_uniffi_checksum_method_maildockcore_delete_local_attachment_file() != 55602.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_maildock_uniffi_checksum_method_maildockcore_delete_message() != 60928.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_maildock_uniffi_checksum_method_maildockcore_delete_vault_entry() != 27354.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1214,6 +1229,9 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_maildock_uniffi_checksum_method_maildockcore_regenerate_push_e2ee_key() != 7311.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_maildock_uniffi_checksum_method_maildockcore_send_mail() != 59436.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_maildock_uniffi_checksum_method_maildockcore_sync_account_folder() != 35202.toShort()) {
@@ -1693,6 +1711,8 @@ public interface MailDockCoreInterface {
 
     fun `deleteLocalAttachmentFile`(`attachmentId`: kotlin.String): kotlin.ULong
 
+    fun `deleteMessage`(`messageId`: kotlin.String): FfiDeleteMessageResult
+
     fun `deleteVaultEntry`(`entryId`: kotlin.String)
 
     fun `downloadAttachment`(`attachmentId`: kotlin.String, `destDir`: kotlin.String): FfiAttachmentSummary
@@ -1734,6 +1754,8 @@ public interface MailDockCoreInterface {
     fun `parseHttpsUrlSafe`(`raw`: kotlin.String): kotlin.String?
 
     fun `regeneratePushE2eeKey`(): kotlin.String
+
+    fun `sendMail`(`input`: FfiSendMailInput): FfiSendMailResult
 
     fun `syncAccountFolder`(`accountId`: kotlin.String, `folder`: FfiFolderKind): FfiSyncOutcome
 
@@ -1942,6 +1964,19 @@ open class MailDockCore: Disposable, AutoCloseable, MailDockCoreInterface {
     uniffiRustCallWithError(FfiException) { _status ->
     UniffiLib.INSTANCE.uniffi_maildock_uniffi_fn_method_maildockcore_delete_local_attachment_file(
         it, FfiConverterString.lower(`attachmentId`),_status)
+}
+    }
+    )
+    }
+
+
+
+    @Throws(FfiException::class)override fun `deleteMessage`(`messageId`: kotlin.String): FfiDeleteMessageResult {
+            return FfiConverterTypeFfiDeleteMessageResult.lift(
+    callWithPointer {
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.INSTANCE.uniffi_maildock_uniffi_fn_method_maildockcore_delete_message(
+        it, FfiConverterString.lower(`messageId`),_status)
 }
     }
     )
@@ -2216,6 +2251,19 @@ open class MailDockCore: Disposable, AutoCloseable, MailDockCoreInterface {
 
 
 
+    @Throws(FfiException::class)override fun `sendMail`(`input`: FfiSendMailInput): FfiSendMailResult {
+            return FfiConverterTypeFfiSendMailResult.lift(
+    callWithPointer {
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.INSTANCE.uniffi_maildock_uniffi_fn_method_maildockcore_send_mail(
+        it, FfiConverterTypeFfiSendMailInput.lower(`input`),_status)
+}
+    }
+    )
+    }
+
+
+
     @Throws(FfiException::class)override fun `syncAccountFolder`(`accountId`: kotlin.String, `folder`: FfiFolderKind): FfiSyncOutcome {
             return FfiConverterTypeFfiSyncOutcome.lift(
     callWithPointer {
@@ -2379,7 +2427,9 @@ data class FfiAccountSummary (
     var `otpCount`: kotlin.UInt,
     var `createdAt`: kotlin.Long,
     var `notifyEnabled`: kotlin.Boolean,
-    var `vaultEntryCount`: kotlin.UInt = 0u
+    var `vaultEntryCount`: kotlin.UInt = 0u,
+    var `smtpHost`: kotlin.String? = null,
+    var `smtpPort`: kotlin.UShort? = null
 ) {
 
     companion object
@@ -2413,6 +2463,8 @@ public object FfiConverterTypeFfiAccountSummary: FfiConverterRustBuffer<FfiAccou
             FfiConverterLong.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterUInt.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalUShort.read(buf),
         )
     }
 
@@ -2438,7 +2490,9 @@ public object FfiConverterTypeFfiAccountSummary: FfiConverterRustBuffer<FfiAccou
             FfiConverterUInt.allocationSize(value.`otpCount`) +
             FfiConverterLong.allocationSize(value.`createdAt`) +
             FfiConverterBoolean.allocationSize(value.`notifyEnabled`) +
-            FfiConverterUInt.allocationSize(value.`vaultEntryCount`)
+            FfiConverterUInt.allocationSize(value.`vaultEntryCount`) +
+            FfiConverterOptionalString.allocationSize(value.`smtpHost`) +
+            FfiConverterOptionalUShort.allocationSize(value.`smtpPort`)
     )
 
     override fun write(value: FfiAccountSummary, buf: ByteBuffer) {
@@ -2464,6 +2518,8 @@ public object FfiConverterTypeFfiAccountSummary: FfiConverterRustBuffer<FfiAccou
             FfiConverterLong.write(value.`createdAt`, buf)
             FfiConverterBoolean.write(value.`notifyEnabled`, buf)
             FfiConverterUInt.write(value.`vaultEntryCount`, buf)
+            FfiConverterOptionalString.write(value.`smtpHost`, buf)
+            FfiConverterOptionalUShort.write(value.`smtpPort`, buf)
     }
 }
 
@@ -2884,6 +2940,8 @@ data class FfiCreateAccountInput (
     var `email`: kotlin.String,
     var `imapHost`: kotlin.String?,
     var `imapPort`: kotlin.UShort?,
+    var `smtpHost`: kotlin.String? = null,
+    var `smtpPort`: kotlin.UShort? = null,
     var `useTls`: kotlin.Boolean?,
     var `authType`: FfiAuthType,
     var `password`: kotlin.String?,
@@ -2908,6 +2966,8 @@ public object FfiConverterTypeFfiCreateAccountInput: FfiConverterRustBuffer<FfiC
             FfiConverterString.read(buf),
             FfiConverterOptionalString.read(buf),
             FfiConverterOptionalUShort.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalUShort.read(buf),
             FfiConverterOptionalBoolean.read(buf),
             FfiConverterTypeFfiAuthType.read(buf),
             FfiConverterOptionalString.read(buf),
@@ -2925,6 +2985,8 @@ public object FfiConverterTypeFfiCreateAccountInput: FfiConverterRustBuffer<FfiC
             FfiConverterString.allocationSize(value.`email`) +
             FfiConverterOptionalString.allocationSize(value.`imapHost`) +
             FfiConverterOptionalUShort.allocationSize(value.`imapPort`) +
+            FfiConverterOptionalString.allocationSize(value.`smtpHost`) +
+            FfiConverterOptionalUShort.allocationSize(value.`smtpPort`) +
             FfiConverterOptionalBoolean.allocationSize(value.`useTls`) +
             FfiConverterTypeFfiAuthType.allocationSize(value.`authType`) +
             FfiConverterOptionalString.allocationSize(value.`password`) +
@@ -2941,6 +3003,8 @@ public object FfiConverterTypeFfiCreateAccountInput: FfiConverterRustBuffer<FfiC
             FfiConverterString.write(value.`email`, buf)
             FfiConverterOptionalString.write(value.`imapHost`, buf)
             FfiConverterOptionalUShort.write(value.`imapPort`, buf)
+            FfiConverterOptionalString.write(value.`smtpHost`, buf)
+            FfiConverterOptionalUShort.write(value.`smtpPort`, buf)
             FfiConverterOptionalBoolean.write(value.`useTls`, buf)
             FfiConverterTypeFfiAuthType.write(value.`authType`, buf)
             FfiConverterOptionalString.write(value.`password`, buf)
@@ -3000,6 +3064,38 @@ public object FfiConverterTypeFfiCreateVaultEntryInput: FfiConverterRustBuffer<F
             FfiConverterOptionalString.write(value.`password`, buf)
             FfiConverterOptionalString.write(value.`url`, buf)
             FfiConverterString.write(value.`note`, buf)
+    }
+}
+
+
+
+data class FfiDeleteMessageResult (
+    var `messageId`: kotlin.String,
+    var `mode`: FfiDeleteMode
+) {
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiDeleteMessageResult: FfiConverterRustBuffer<FfiDeleteMessageResult> {
+    override fun read(buf: ByteBuffer): FfiDeleteMessageResult {
+        return FfiDeleteMessageResult(
+            FfiConverterString.read(buf),
+            FfiConverterTypeFfiDeleteMode.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FfiDeleteMessageResult) = (
+            FfiConverterString.allocationSize(value.`messageId`) +
+            FfiConverterTypeFfiDeleteMode.allocationSize(value.`mode`)
+    )
+
+    override fun write(value: FfiDeleteMessageResult, buf: ByteBuffer) {
+            FfiConverterString.write(value.`messageId`, buf)
+            FfiConverterTypeFfiDeleteMode.write(value.`mode`, buf)
     }
 }
 
@@ -3573,6 +3669,46 @@ public object FfiConverterTypeFfiOAuthStartResult: FfiConverterRustBuffer<FfiOAu
 
 
 
+data class FfiOutgoingAttachment (
+    var `filename`: kotlin.String,
+    var `mimeType`: kotlin.String? = null,
+    var `filePath`: kotlin.String? = null,
+    var `contentBase64`: kotlin.String? = null
+) {
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiOutgoingAttachment: FfiConverterRustBuffer<FfiOutgoingAttachment> {
+    override fun read(buf: ByteBuffer): FfiOutgoingAttachment {
+        return FfiOutgoingAttachment(
+            FfiConverterString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FfiOutgoingAttachment) = (
+            FfiConverterString.allocationSize(value.`filename`) +
+            FfiConverterOptionalString.allocationSize(value.`mimeType`) +
+            FfiConverterOptionalString.allocationSize(value.`filePath`) +
+            FfiConverterOptionalString.allocationSize(value.`contentBase64`)
+    )
+
+    override fun write(value: FfiOutgoingAttachment, buf: ByteBuffer) {
+            FfiConverterString.write(value.`filename`, buf)
+            FfiConverterOptionalString.write(value.`mimeType`, buf)
+            FfiConverterOptionalString.write(value.`filePath`, buf)
+            FfiConverterOptionalString.write(value.`contentBase64`, buf)
+    }
+}
+
+
+
 data class FfiOutlookOAuthRequest (
     var `authorizeUrl`: kotlin.String,
     var `state`: kotlin.String,
@@ -3684,6 +3820,94 @@ public object FfiConverterTypeFfiPushOtpPayload: FfiConverterRustBuffer<FfiPushO
             FfiConverterUInt.write(value.`uidValidity`, buf)
             FfiConverterUInt.write(value.`uid`, buf)
             FfiConverterLong.write(value.`dateTs`, buf)
+    }
+}
+
+
+
+data class FfiSendMailInput (
+    var `accountId`: kotlin.String,
+    var `to`: List<kotlin.String>,
+    var `cc`: List<kotlin.String> = listOf(),
+    var `subject`: kotlin.String,
+    var `textBody`: kotlin.String,
+    var `inReplyTo`: kotlin.String? = null,
+    var `references`: kotlin.String? = null,
+    var `attachments`: List<FfiOutgoingAttachment> = listOf()
+) {
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiSendMailInput: FfiConverterRustBuffer<FfiSendMailInput> {
+    override fun read(buf: ByteBuffer): FfiSendMailInput {
+        return FfiSendMailInput(
+            FfiConverterString.read(buf),
+            FfiConverterSequenceString.read(buf),
+            FfiConverterSequenceString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterSequenceTypeFfiOutgoingAttachment.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FfiSendMailInput) = (
+            FfiConverterString.allocationSize(value.`accountId`) +
+            FfiConverterSequenceString.allocationSize(value.`to`) +
+            FfiConverterSequenceString.allocationSize(value.`cc`) +
+            FfiConverterString.allocationSize(value.`subject`) +
+            FfiConverterString.allocationSize(value.`textBody`) +
+            FfiConverterOptionalString.allocationSize(value.`inReplyTo`) +
+            FfiConverterOptionalString.allocationSize(value.`references`) +
+            FfiConverterSequenceTypeFfiOutgoingAttachment.allocationSize(value.`attachments`)
+    )
+
+    override fun write(value: FfiSendMailInput, buf: ByteBuffer) {
+            FfiConverterString.write(value.`accountId`, buf)
+            FfiConverterSequenceString.write(value.`to`, buf)
+            FfiConverterSequenceString.write(value.`cc`, buf)
+            FfiConverterString.write(value.`subject`, buf)
+            FfiConverterString.write(value.`textBody`, buf)
+            FfiConverterOptionalString.write(value.`inReplyTo`, buf)
+            FfiConverterOptionalString.write(value.`references`, buf)
+            FfiConverterSequenceTypeFfiOutgoingAttachment.write(value.`attachments`, buf)
+    }
+}
+
+
+
+data class FfiSendMailResult (
+    var `messageId`: kotlin.String,
+    var `sentAt`: kotlin.Long
+) {
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiSendMailResult: FfiConverterRustBuffer<FfiSendMailResult> {
+    override fun read(buf: ByteBuffer): FfiSendMailResult {
+        return FfiSendMailResult(
+            FfiConverterString.read(buf),
+            FfiConverterLong.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FfiSendMailResult) = (
+            FfiConverterString.allocationSize(value.`messageId`) +
+            FfiConverterLong.allocationSize(value.`sentAt`)
+    )
+
+    override fun write(value: FfiSendMailResult, buf: ByteBuffer) {
+            FfiConverterString.write(value.`messageId`, buf)
+            FfiConverterLong.write(value.`sentAt`, buf)
     }
 }
 
@@ -3915,6 +4139,8 @@ data class FfiUpdateAccountInput (
     var `color`: kotlin.String?,
     var `imapHost`: kotlin.String?,
     var `imapPort`: kotlin.UShort?,
+    var `smtpHost`: kotlin.String? = null,
+    var `smtpPort`: kotlin.UShort? = null,
     var `useTls`: kotlin.Boolean?,
     var `password`: kotlin.String?,
     var `oauthSessionId`: kotlin.String?,
@@ -3938,6 +4164,8 @@ public object FfiConverterTypeFfiUpdateAccountInput: FfiConverterRustBuffer<FfiU
             FfiConverterOptionalString.read(buf),
             FfiConverterOptionalString.read(buf),
             FfiConverterOptionalUShort.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalUShort.read(buf),
             FfiConverterOptionalBoolean.read(buf),
             FfiConverterOptionalString.read(buf),
             FfiConverterOptionalString.read(buf),
@@ -3954,6 +4182,8 @@ public object FfiConverterTypeFfiUpdateAccountInput: FfiConverterRustBuffer<FfiU
             FfiConverterOptionalString.allocationSize(value.`color`) +
             FfiConverterOptionalString.allocationSize(value.`imapHost`) +
             FfiConverterOptionalUShort.allocationSize(value.`imapPort`) +
+            FfiConverterOptionalString.allocationSize(value.`smtpHost`) +
+            FfiConverterOptionalUShort.allocationSize(value.`smtpPort`) +
             FfiConverterOptionalBoolean.allocationSize(value.`useTls`) +
             FfiConverterOptionalString.allocationSize(value.`password`) +
             FfiConverterOptionalString.allocationSize(value.`oauthSessionId`) +
@@ -3969,6 +4199,8 @@ public object FfiConverterTypeFfiUpdateAccountInput: FfiConverterRustBuffer<FfiU
             FfiConverterOptionalString.write(value.`color`, buf)
             FfiConverterOptionalString.write(value.`imapHost`, buf)
             FfiConverterOptionalUShort.write(value.`imapPort`, buf)
+            FfiConverterOptionalString.write(value.`smtpHost`, buf)
+            FfiConverterOptionalUShort.write(value.`smtpPort`, buf)
             FfiConverterOptionalBoolean.write(value.`useTls`, buf)
             FfiConverterOptionalString.write(value.`password`, buf)
             FfiConverterOptionalString.write(value.`oauthSessionId`, buf)
@@ -4217,6 +4449,36 @@ public object FfiConverterTypeFfiAuthType: FfiConverterRustBuffer<FfiAuthType> {
     override fun allocationSize(value: FfiAuthType) = 4UL
 
     override fun write(value: FfiAuthType, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+
+enum class FfiDeleteMode {
+
+    MOVED_TO_TRASH,
+    DELETED_PERMANENTLY;
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiDeleteMode: FfiConverterRustBuffer<FfiDeleteMode> {
+    override fun read(buf: ByteBuffer) = try {
+        FfiDeleteMode.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: FfiDeleteMode) = 4UL
+
+    override fun write(value: FfiDeleteMode, buf: ByteBuffer) {
         buf.putInt(value.ordinal + 1)
     }
 }
@@ -5363,6 +5625,34 @@ public object FfiConverterSequenceTypeFfiNewOtpEvent: FfiConverterRustBuffer<Lis
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeFfiNewOtpEvent.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeFfiOutgoingAttachment: FfiConverterRustBuffer<List<FfiOutgoingAttachment>> {
+    override fun read(buf: ByteBuffer): List<FfiOutgoingAttachment> {
+        val len = buf.getInt()
+        return List<FfiOutgoingAttachment>(len) {
+            FfiConverterTypeFfiOutgoingAttachment.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<FfiOutgoingAttachment>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeFfiOutgoingAttachment.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<FfiOutgoingAttachment>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeFfiOutgoingAttachment.write(it, buf)
         }
     }
 }
