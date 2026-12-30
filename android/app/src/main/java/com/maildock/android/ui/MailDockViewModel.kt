@@ -90,6 +90,7 @@ fun emptyUpdateSettingsInput() = FfiUpdateSettingsInput(
     pushDeviceToken = null,
     pushE2eeEnabled = null,
     pushE2eeKeyB64 = null,
+    aliasDomains = null,
 )
 
 class MailDockViewModel(application: Application) : AndroidViewModel(application) {

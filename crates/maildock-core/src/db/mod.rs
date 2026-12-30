@@ -375,7 +375,10 @@ impl Database {
                 report.added += 1
             }
         }
-        if report.proxy_imported || report.push_pairing_imported {
+        if report.proxy_imported
+            || report.push_pairing_imported
+            || settings.alias_domains.is_some()
+        {
             self.write_settings(&tx, &settings)?;
         }
         tx.commit()?;
@@ -631,7 +634,8 @@ impl Database {
             r"SELECT {SUMMARY} FROM messages m JOIN accounts a ON a.id=m.account_id
             WHERE (?1 IS NULL OR m.folder=?1) AND (NOT ?2 OR m.otp_code IS NOT NULL)
             AND (?3 IS NULL OR m.subject LIKE ?3 ESCAPE '\' OR m.from_name LIKE ?3 ESCAPE '\'
-            OR m.from_email LIKE ?3 ESCAPE '\' OR m.snippet LIKE ?3 ESCAPE '\'
+            OR m.from_email LIKE ?3 ESCAPE '\' OR m.to_raw LIKE ?3 ESCAPE '\'
+            OR m.snippet LIKE ?3 ESCAPE '\'
             OR m.text_body LIKE ?3 ESCAPE '\' OR m.otp_code LIKE ?3 ESCAPE '\')
             AND (?4 IS NULL OR m.category=?4)
             AND (NOT ?5 OR m.is_read_local=0)
@@ -646,7 +650,7 @@ impl Database {
 
     pub fn get_message_detail(&self, id: &str) -> AppResult<Option<StoredMessageDetail>> {
         let sql = format!(
-            "SELECT {SUMMARY},m.to_raw,m.message_id,m.text_body,m.html_body
+            "SELECT {SUMMARY},m.message_id,m.text_body,m.html_body
             FROM messages m JOIN accounts a ON a.id=m.account_id WHERE m.id=?1"
         );
         Ok(self
@@ -946,6 +950,9 @@ impl Database {
         if let Some(accent) = &input.accent_color {
             view.accent_color = normalize_accent_color(accent)?;
         }
+        if let Some(domains) = &input.alias_domains {
+            view.alias_domains = normalize_alias_domains(domains)?;
+        }
         view.notify_on_otp = input.notify_on_otp.unwrap_or(view.notify_on_otp);
         view.auto_copy_otp = input.auto_copy_otp.unwrap_or(view.auto_copy_otp);
         view.launch_on_startup = input.launch_on_startup.unwrap_or(view.launch_on_startup);
@@ -971,7 +978,7 @@ fn settings(conn: &Connection) -> AppResult<(AppSettingsView, Option<String>)> {
 }
 
 const SUMMARY:&str = "m.id,m.account_id,m.folder,m.category,m.has_action_link,a.label,a.color,a.email,a.provider,m.uid,m.subject,m.from_name,
-    m.from_email,m.date_ts,m.snippet,m.otp_code,m.otp_confidence,m.is_read_local,m.is_starred,m.html_body IS NOT NULL AS has_html,m.fetched_at";
+    m.from_email,m.to_raw,m.date_ts,m.snippet,m.otp_code,m.otp_confidence,m.is_read_local,m.is_starred,m.html_body IS NOT NULL AS has_html,m.fetched_at";
 
 fn summary(row: &Row<'_>) -> rusqlite::Result<MessageSummary> {
     Ok(MessageSummary {
@@ -988,6 +995,7 @@ fn summary(row: &Row<'_>) -> rusqlite::Result<MessageSummary> {
         subject: row.get("subject")?,
         from_name: row.get("from_name")?,
         from_email: row.get("from_email")?,
+        to_raw: row.get("to_raw")?,
         date_ts: row.get("date_ts")?,
         snippet: row.get("snippet")?,
         otp_code: row.get("otp_code")?,
@@ -2015,6 +2023,81 @@ mod tests {
         assert_eq!(reset.accent_color, DEFAULT_ACCENT_COLOR);
         assert_eq!(db.get_settings_view()?.accent_color, DEFAULT_ACCENT_COLOR);
 
+        Ok(())
+    }
+
+    #[test]
+    fn alias_domains_legacy_default_persist_and_validation() -> AppResult<()> {
+        let db = database()?;
+
+        // Existing settings.view_json without "aliasDomains" deserializes to [].
+        let mut json = serde_json::to_value(AppSettingsView::default())?;
+        json.as_object_mut().unwrap().remove("aliasDomains");
+        db.lock()?
+            .execute("UPDATE settings SET view_json=?1", [json.to_string()])?;
+        assert!(db.get_settings_view()?.alias_domains.is_empty());
+
+        // Valid domains normalize, deduplicate, and persist.
+        let updated = db.update_settings(&UpdateSettingsInput {
+            alias_domains: Some(vec![
+                " @MyDomain.COM ".into(),
+                "work.dev".into(),
+                "mydomain.com".into(),
+            ]),
+            ..Default::default()
+        })?;
+        assert_eq!(updated.alias_domains, vec!["mydomain.com", "work.dev"]);
+        assert_eq!(
+            db.get_settings_view()?.alias_domains,
+            vec!["mydomain.com", "work.dev"]
+        );
+
+        // Invalid domain returns Validation error and leaves stored settings unchanged.
+        let err = db
+            .update_settings(&UpdateSettingsInput {
+                alias_domains: Some(vec!["bad_domain".into()]),
+                ..Default::default()
+            })
+            .unwrap_err();
+        assert!(matches!(err, AppError::Validation(_)));
+        assert_eq!(
+            db.get_settings_view()?.alias_domains,
+            vec!["mydomain.com", "work.dev"]
+        );
+
+        // Clearing to empty vec persists.
+        let cleared = db.update_settings(&UpdateSettingsInput {
+            alias_domains: Some(vec![]),
+            ..Default::default()
+        })?;
+        assert!(cleared.alias_domains.is_empty());
+        assert!(db.get_settings_view()?.alias_domains.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn list_messages_returns_and_searches_to_raw() -> AppResult<()> {
+        let db = database()?;
+        let mut alias_msg = message("a", 1);
+        alias_msg.to_raw = "openai@mydomain.com".into();
+        let mut plain_msg = message("b", 2);
+        plain_msg.to_raw = "b@example.org".into();
+        db.upsert_messages(&[alias_msg, plain_msg])?;
+
+        let all = db.list_messages(&MessageFilter::default())?;
+        assert_eq!(all.len(), 2);
+        let found_alias = all.iter().find(|m| m.id == "a1").unwrap();
+        assert_eq!(found_alias.to_raw, "openai@mydomain.com");
+
+        for term in ["openai@mydomain.com", "MYDOMAIN.COM", "openai@"] {
+            let matches = db.list_messages(&MessageFilter {
+                search: Some(term.into()),
+                ..Default::default()
+            })?;
+            assert_eq!(matches.len(), 1, "expected 1 match for {term:?}");
+            assert_eq!(matches[0].id, "a1");
+            assert_eq!(matches[0].to_raw, "openai@mydomain.com");
+        }
         Ok(())
     }
 }

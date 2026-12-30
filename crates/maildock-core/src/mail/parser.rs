@@ -7,9 +7,12 @@ use crate::{
     models::{classify_attachment_kind, AttachmentFileKind, MailCategory},
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
-use mail_parser::{Message, MessageParser, MessagePart, MimeHeaders, PartType};
+use mail_parser::{HeaderValue, Message, MessageParser, MessagePart, MimeHeaders, PartType};
 use regex::Regex;
-use std::{collections::HashMap, sync::LazyLock};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::LazyLock,
+};
 
 pub const MAX_ATTACHMENT_BYTES: u64 = 50 * 1024 * 1024;
 
@@ -142,6 +145,93 @@ fn embed_images(message: &Message<'_>, html: &str, mut remaining: usize) -> Stri
     .into_owned()
 }
 
+fn push_valid_addresses(raw: &str, seen: &mut HashSet<String>, out: &mut Vec<String>) {
+    for part in raw.split([',', ';']) {
+        let trimmed = part.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let candidate = match (trimmed.rfind('<'), trimmed.rfind('>')) {
+            (Some(lt), Some(gt)) if lt < gt => trimmed[lt + 1..gt].trim(),
+            _ => trimmed
+                .trim_matches(|c| c == '"' || c == '\'' || c == '<' || c == '>')
+                .trim(),
+        };
+        let Some((local, host)) = candidate.split_once('@') else {
+            continue;
+        };
+        if local.is_empty()
+            || host.is_empty()
+            || host.contains('@')
+            || candidate
+                .chars()
+                .any(|c| c.is_whitespace() || matches!(c, '<' | '>' | ',' | ';'))
+        {
+            continue;
+        }
+        let key = candidate.to_ascii_lowercase();
+        if seen.insert(key) {
+            out.push(candidate.to_owned());
+        }
+    }
+}
+
+fn extract_header_addresses(msg: &Message<'_>, header_name: &str) -> Vec<String> {
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for header in msg.headers() {
+        if !header.name.as_str().eq_ignore_ascii_case(header_name) {
+            continue;
+        }
+        match &header.value {
+            HeaderValue::Address(addr) => {
+                for item in addr.iter() {
+                    if let Some(email) = item.address() {
+                        push_valid_addresses(email, &mut seen, &mut out);
+                    }
+                }
+            }
+            HeaderValue::Text(text) => push_valid_addresses(text, &mut seen, &mut out),
+            HeaderValue::TextList(list) => {
+                for text in list {
+                    push_valid_addresses(text, &mut seen, &mut out);
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+fn extract_to_raw(msg: Option<&Message<'_>>) -> String {
+    let Some(msg) = msg else {
+        return String::new();
+    };
+    let to_addrs = msg
+        .to()
+        .map(|to| {
+            let mut seen = HashSet::new();
+            let mut out = Vec::new();
+            for item in to.iter() {
+                if let Some(email) = item.address() {
+                    push_valid_addresses(email, &mut seen, &mut out);
+                }
+            }
+            out
+        })
+        .unwrap_or_default();
+    if !to_addrs.is_empty() {
+        return to_addrs.join(", ");
+    }
+    for header_name in ["X-Original-To", "Delivered-To"] {
+        let fallback = extract_header_addresses(msg, header_name);
+        if !fallback.is_empty() {
+            return fallback.join(", ");
+        }
+    }
+    String::new()
+}
+
 pub fn parse_raw_email(raw: &[u8], fallback_date_ts: i64) -> ParsedEmail {
     parse_with_cid_limit(
         raw,
@@ -205,15 +295,7 @@ pub fn parse_with_cid_limit(
             .and_then(|a| a.address())
             .unwrap_or_default()
             .to_owned(),
-        to_raw: msg
-            .and_then(Message::to)
-            .map(|to| {
-                to.iter()
-                    .filter_map(|a| a.address())
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            })
-            .unwrap_or_default(),
+        to_raw: extract_to_raw(msg),
         date_ts: msg
             .and_then(Message::date)
             .map(|d| d.to_timestamp())
@@ -348,6 +430,30 @@ mod tests {
         assert_eq!(
             parse_raw_email(raw.as_bytes(), 0).snippet.chars().count(),
             160
+        );
+    }
+
+    #[test]
+    fn preserves_to_header_and_falls_back_to_original_or_delivered_to() {
+        let normal = parse_raw_email(
+            b"From: GitHub <noreply@github.com>\r\nTo: github@mydomain.com\r\nX-Original-To: other@mydomain.com\r\nSubject: Verify\r\n\r\nHello",
+            0,
+        );
+        assert_eq!(normal.to_raw, "github@mydomain.com");
+
+        let x_original_to = parse_raw_email(
+            b"From: Sender <noreply@service.com>\r\nX-Original-To: <hidden@mydomain.com>\r\nX-Original-To: HIDDEN@mydomain.com\r\nDelivered-To: main@gmail.com\r\nSubject: BCC forward\r\n\r\nHello",
+            0,
+        );
+        assert_eq!(x_original_to.to_raw, "hidden@mydomain.com");
+
+        let delivered_to = parse_raw_email(
+            b"From: Sender <noreply@service.com>\r\nTo: undisclosed-recipients:;\r\nDelivered-To: hidden@mydomain.com\r\nDelivered-To: Second <second@mydomain.com>\r\nDelivered-To: HIDDEN@mydomain.com\r\nSubject: Delivered fallback\r\n\r\nHello",
+            0,
+        );
+        assert_eq!(
+            delivered_to.to_raw,
+            "hidden@mydomain.com, second@mydomain.com"
         );
     }
 }

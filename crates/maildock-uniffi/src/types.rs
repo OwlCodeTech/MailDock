@@ -209,6 +209,7 @@ pub struct FfiUpdateSettingsInput {
     pub push_device_token: Option<String>,
     pub push_e2ee_enabled: Option<bool>,
     pub push_e2ee_key_b64: Option<String>,
+    pub alias_domains: Option<Vec<String>>,
 }
 impl From<FfiUpdateSettingsInput> for UpdateSettingsInput {
     fn from(value: FfiUpdateSettingsInput) -> Self {
@@ -236,6 +237,7 @@ impl From<FfiUpdateSettingsInput> for UpdateSettingsInput {
             push_device_token: value.push_device_token,
             push_e2ee_enabled: value.push_e2ee_enabled,
             push_e2ee_key_b64: value.push_e2ee_key_b64,
+            alias_domains: value.alias_domains,
         }
     }
 }
@@ -396,6 +398,7 @@ pub struct FfiMessageSummary {
     pub subject: String,
     pub from_name: String,
     pub from_email: String,
+    pub to_raw: String,
     pub date_ts: i64,
     pub snippet: String,
     pub otp_code: Option<String>,
@@ -421,6 +424,7 @@ impl From<MessageSummary> for FfiMessageSummary {
             subject: value.subject,
             from_name: value.from_name,
             from_email: value.from_email,
+            to_raw: value.to_raw,
             date_ts: value.date_ts,
             snippet: value.snippet,
             otp_code: value.otp_code,
@@ -535,6 +539,7 @@ pub struct FfiAppSettingsView {
     pub push_device_token: Option<String>,
     pub push_e2ee_enabled: bool,
     pub push_e2ee_has_key: bool,
+    pub alias_domains: Vec<String>,
 }
 impl From<AppSettingsView> for FfiAppSettingsView {
     fn from(value: AppSettingsView) -> Self {
@@ -562,6 +567,7 @@ impl From<AppSettingsView> for FfiAppSettingsView {
             push_device_token: value.push_device_token,
             push_e2ee_enabled: value.push_e2ee_enabled,
             push_e2ee_has_key: value.push_e2ee_has_key,
+            alias_domains: value.alias_domains,
         }
     }
 }

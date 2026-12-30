@@ -155,6 +155,7 @@ export interface AppSettingsView {
   pushDeviceToken: string | null;
   pushE2eeEnabled: boolean;
   pushE2eeHasKey: boolean;
+  aliasDomains: string[];
 }
 
 export interface UpdateSettingsInput {
@@ -183,6 +184,7 @@ export interface UpdateSettingsInput {
   pushDeviceToken?: string | null;
   pushE2eeEnabled?: boolean | null;
   pushE2eeKeyB64?: string | null;
+  aliasDomains?: string[] | null;
 }
 
 export interface MessageSummary {
@@ -199,6 +201,7 @@ export interface MessageSummary {
   subject: string;
   fromName: string;
   fromEmail: string;
+  toRaw: string;
   dateTs: number;
   snippet: string;
   otpCode: string | null;
@@ -428,4 +431,5 @@ export const DEFAULT_SETTINGS: AppSettingsView = {
   pushDeviceToken: null,
   pushE2eeEnabled: true,
   pushE2eeHasKey: false,
+  aliasDomains: [],
 };

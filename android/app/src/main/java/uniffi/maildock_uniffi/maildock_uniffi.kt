@@ -2604,7 +2604,8 @@ data class FfiAppSettingsView (
     var `pushRelayHasToken`: kotlin.Boolean,
     var `pushDeviceToken`: kotlin.String?,
     var `pushE2eeEnabled`: kotlin.Boolean,
-    var `pushE2eeHasKey`: kotlin.Boolean
+    var `pushE2eeHasKey`: kotlin.Boolean,
+    var `aliasDomains`: List<kotlin.String>
 ) {
 
     companion object
@@ -2639,6 +2640,7 @@ public object FfiConverterTypeFfiAppSettingsView: FfiConverterRustBuffer<FfiAppS
             FfiConverterOptionalString.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterSequenceString.read(buf),
         )
     }
 
@@ -2665,7 +2667,8 @@ public object FfiConverterTypeFfiAppSettingsView: FfiConverterRustBuffer<FfiAppS
             FfiConverterBoolean.allocationSize(value.`pushRelayHasToken`) +
             FfiConverterOptionalString.allocationSize(value.`pushDeviceToken`) +
             FfiConverterBoolean.allocationSize(value.`pushE2eeEnabled`) +
-            FfiConverterBoolean.allocationSize(value.`pushE2eeHasKey`)
+            FfiConverterBoolean.allocationSize(value.`pushE2eeHasKey`) +
+            FfiConverterSequenceString.allocationSize(value.`aliasDomains`)
     )
 
     override fun write(value: FfiAppSettingsView, buf: ByteBuffer) {
@@ -2692,6 +2695,7 @@ public object FfiConverterTypeFfiAppSettingsView: FfiConverterRustBuffer<FfiAppS
             FfiConverterOptionalString.write(value.`pushDeviceToken`, buf)
             FfiConverterBoolean.write(value.`pushE2eeEnabled`, buf)
             FfiConverterBoolean.write(value.`pushE2eeHasKey`, buf)
+            FfiConverterSequenceString.write(value.`aliasDomains`, buf)
     }
 }
 
@@ -3283,6 +3287,7 @@ data class FfiMessageSummary (
     var `subject`: kotlin.String,
     var `fromName`: kotlin.String,
     var `fromEmail`: kotlin.String,
+    var `toRaw`: kotlin.String,
     var `dateTs`: kotlin.Long,
     var `snippet`: kotlin.String,
     var `otpCode`: kotlin.String?,
@@ -3315,6 +3320,7 @@ public object FfiConverterTypeFfiMessageSummary: FfiConverterRustBuffer<FfiMessa
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
             FfiConverterLong.read(buf),
             FfiConverterString.read(buf),
             FfiConverterOptionalString.read(buf),
@@ -3340,6 +3346,7 @@ public object FfiConverterTypeFfiMessageSummary: FfiConverterRustBuffer<FfiMessa
             FfiConverterString.allocationSize(value.`subject`) +
             FfiConverterString.allocationSize(value.`fromName`) +
             FfiConverterString.allocationSize(value.`fromEmail`) +
+            FfiConverterString.allocationSize(value.`toRaw`) +
             FfiConverterLong.allocationSize(value.`dateTs`) +
             FfiConverterString.allocationSize(value.`snippet`) +
             FfiConverterOptionalString.allocationSize(value.`otpCode`) +
@@ -3364,6 +3371,7 @@ public object FfiConverterTypeFfiMessageSummary: FfiConverterRustBuffer<FfiMessa
             FfiConverterString.write(value.`subject`, buf)
             FfiConverterString.write(value.`fromName`, buf)
             FfiConverterString.write(value.`fromEmail`, buf)
+            FfiConverterString.write(value.`toRaw`, buf)
             FfiConverterLong.write(value.`dateTs`, buf)
             FfiConverterString.write(value.`snippet`, buf)
             FfiConverterOptionalString.write(value.`otpCode`, buf)
@@ -3908,7 +3916,8 @@ data class FfiUpdateSettingsInput (
     var `pushRelayToken`: kotlin.String?,
     var `pushDeviceToken`: kotlin.String?,
     var `pushE2eeEnabled`: kotlin.Boolean?,
-    var `pushE2eeKeyB64`: kotlin.String?
+    var `pushE2eeKeyB64`: kotlin.String?,
+    var `aliasDomains`: List<kotlin.String>?
 ) {
 
     companion object
@@ -3943,6 +3952,7 @@ public object FfiConverterTypeFfiUpdateSettingsInput: FfiConverterRustBuffer<Ffi
             FfiConverterOptionalString.read(buf),
             FfiConverterOptionalBoolean.read(buf),
             FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalSequenceString.read(buf),
         )
     }
 
@@ -3969,7 +3979,8 @@ public object FfiConverterTypeFfiUpdateSettingsInput: FfiConverterRustBuffer<Ffi
             FfiConverterOptionalString.allocationSize(value.`pushRelayToken`) +
             FfiConverterOptionalString.allocationSize(value.`pushDeviceToken`) +
             FfiConverterOptionalBoolean.allocationSize(value.`pushE2eeEnabled`) +
-            FfiConverterOptionalString.allocationSize(value.`pushE2eeKeyB64`)
+            FfiConverterOptionalString.allocationSize(value.`pushE2eeKeyB64`) +
+            FfiConverterOptionalSequenceString.allocationSize(value.`aliasDomains`)
     )
 
     override fun write(value: FfiUpdateSettingsInput, buf: ByteBuffer) {
@@ -3996,6 +4007,7 @@ public object FfiConverterTypeFfiUpdateSettingsInput: FfiConverterRustBuffer<Ffi
             FfiConverterOptionalString.write(value.`pushDeviceToken`, buf)
             FfiConverterOptionalBoolean.write(value.`pushE2eeEnabled`, buf)
             FfiConverterOptionalString.write(value.`pushE2eeKeyB64`, buf)
+            FfiConverterOptionalSequenceString.write(value.`aliasDomains`, buf)
     }
 }
 

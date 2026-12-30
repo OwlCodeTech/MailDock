@@ -88,6 +88,8 @@ pub struct ExportBundle {
     pub accounts: Vec<ExportAccount>,
     pub proxy: Option<ProxyConfig>,
     pub push_pairing: Option<PushPairing>,
+    #[serde(default)]
+    pub alias_domains: Vec<String>,
 }
 #[derive(Serialize, Deserialize)]
 pub struct SealedTransferEnvelope {
@@ -369,12 +371,14 @@ pub fn export_from_database(db: &Database, input: &ExportConfigInput) -> AppResu
     } else {
         None
     };
+    let alias_domains = db.get_settings_view()?.alias_domains;
     seal_transfer_bundle(
         &ExportBundle {
             v: 1,
             accounts,
             proxy,
             push_pairing,
+            alias_domains,
         },
         &input.passphrase,
     )
@@ -401,6 +405,24 @@ pub fn import_into_database(
         settings.push_relay_url = Some(p.relay_url.unwrap_or_default());
         settings.push_relay_token = Some(p.relay_token.unwrap_or_default());
         settings.push_e2ee_key_b64 = Some(p.e2ee_key_b64.unwrap_or_default());
+    }
+    if !bundle.alias_domains.is_empty() {
+        let incoming = normalize_alias_domains(&bundle.alias_domains)?;
+        if !incoming.is_empty() {
+            let mut merged = db.get_settings_view()?.alias_domains;
+            for domain in incoming {
+                if !merged
+                    .iter()
+                    .any(|existing| existing.eq_ignore_ascii_case(&domain))
+                {
+                    if merged.len() >= MAX_ALIAS_DOMAINS {
+                        break;
+                    }
+                    merged.push(domain);
+                }
+            }
+            settings.alias_domains = Some(normalize_alias_domains(&merged)?);
+        }
     }
     db.import_accounts(bundle.accounts, settings, strategy)
 }

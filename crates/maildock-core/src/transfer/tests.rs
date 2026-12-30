@@ -42,6 +42,7 @@ fn authenticated_transfer() -> AppResult<()> {
         accounts: vec![account()],
         proxy: None,
         push_pairing: None,
+        alias_domains: vec![],
     };
     assert!(seal_transfer_bundle(&bundle, "短密码").is_err());
     let sealed = seal_transfer_bundle(&bundle, PASSWORD)?;
@@ -225,5 +226,71 @@ fn conflicts_preserve_local_identity_and_failures_roll_back() -> AppResult<()> {
     );
     assert_eq!(dest.local_push_account_id("desktop")?, "phone");
     assert!(!dest.get_account("phone")?.unwrap().notify_enabled);
+    Ok(())
+}
+
+#[test]
+fn alias_domains_export_merges_and_legacy_bundle_imports() -> AppResult<()> {
+    // Legacy v1 ExportBundle JSON without aliasDomains deserializes cleanly.
+    let legacy_json = serde_json::json!({
+        "v": 1,
+        "accounts": [account()],
+        "proxy": null,
+        "pushPairing": null
+    });
+    let parsed_legacy: ExportBundle = serde_json::from_value(legacy_json)?;
+    assert!(parsed_legacy.alias_domains.is_empty());
+
+    let source = Database::open_in_memory(Arc::new(MemoryVault))?;
+    let dest = Database::open_in_memory(Arc::new(MemoryVault))?;
+    source.import_accounts(
+        vec![account()],
+        UpdateSettingsInput::default(),
+        ImportConflictStrategy::UpdateExisting,
+    )?;
+    source.update_settings(&UpdateSettingsInput {
+        alias_domains: Some(vec!["work.dev".into(), "personal.io".into()]),
+        ..Default::default()
+    })?;
+    dest.update_settings(&UpdateSettingsInput {
+        alias_domains: Some(vec!["local.me".into(), "work.dev".into()]),
+        ..Default::default()
+    })?;
+
+    // Even when include_proxy and include_push_pairing are false, alias_domains still transfer and merge.
+    let sealed = export_from_database(
+        &source,
+        &ExportConfigInput {
+            account_ids: None,
+            include_proxy: false,
+            include_push_pairing: false,
+            passphrase: PASSWORD.into(),
+        },
+    )?;
+    let report = import_into_database(
+        &dest,
+        &sealed,
+        PASSWORD,
+        ImportConflictStrategy::UpdateExisting,
+    )?;
+    assert_eq!(report.added, 1);
+    assert!(!report.proxy_imported && !report.push_pairing_imported);
+    assert_eq!(
+        dest.get_settings_view()?.alias_domains,
+        vec!["local.me", "work.dev", "personal.io"]
+    );
+
+    // Importing a legacy bundle without aliasDomains preserves existing local alias_domains.
+    let legacy_sealed = seal_transfer_bundle(&parsed_legacy, PASSWORD)?;
+    import_into_database(
+        &dest,
+        &legacy_sealed,
+        PASSWORD,
+        ImportConflictStrategy::UpdateExisting,
+    )?;
+    assert_eq!(
+        dest.get_settings_view()?.alias_domains,
+        vec!["local.me", "work.dev", "personal.io"]
+    );
     Ok(())
 }

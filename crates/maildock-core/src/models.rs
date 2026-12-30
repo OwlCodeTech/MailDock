@@ -220,6 +220,7 @@ impl ThemeMode {
 }
 
 pub const DEFAULT_ACCENT_COLOR: &str = "graphite";
+pub const MAX_ALIAS_DOMAINS: usize = 20;
 
 pub const ACCENT_COLOR_PRESETS: &[&str] = &[
     "graphite",
@@ -245,6 +246,140 @@ pub fn normalize_accent_color(raw: &str) -> crate::error::AppResult<String> {
         return Ok(normalized);
     }
     Err(crate::error::AppError::Validation("无效的主题色配置".into()))
+}
+
+fn is_valid_dns_domain(domain: &str) -> bool {
+    if !(3..=253).contains(&domain.len()) || !domain.contains('.') {
+        return false;
+    }
+    let labels: Vec<&str> = domain.split('.').collect();
+    if labels.len() < 2 {
+        return false;
+    }
+    for label in &labels {
+        if !(1..=63).contains(&label.len())
+            || label.starts_with('-')
+            || label.ends_with('-')
+            || !label
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        {
+            return false;
+        }
+    }
+    let tld = labels[labels.len() - 1];
+    let is_alpha_tld = tld.len() >= 2 && tld.bytes().all(|b| b.is_ascii_lowercase());
+    let is_punycode_tld = tld.starts_with("xn--") && tld.len() > 4;
+    is_alpha_tld || is_punycode_tld
+}
+
+pub fn normalize_alias_domains(raw: &[String]) -> crate::error::AppResult<Vec<String>> {
+    let mut result = Vec::new();
+    for entry in raw {
+        let trimmed = entry.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let candidate = trimmed
+            .strip_prefix('@')
+            .unwrap_or(trimmed)
+            .to_ascii_lowercase();
+        if !is_valid_dns_domain(&candidate) {
+            return Err(crate::error::AppError::Validation(format!(
+                "无效的自定义域名：{trimmed}"
+            )));
+        }
+        if !result.contains(&candidate) {
+            result.push(candidate);
+        }
+    }
+    if result.len() > MAX_ALIAS_DOMAINS {
+        return Err(crate::error::AppError::Validation(format!(
+            "最多支持配置 {MAX_ALIAS_DOMAINS} 个自定义域名"
+        )));
+    }
+    Ok(result)
+}
+
+fn parse_recipient_addresses(raw: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for part in raw.split([',', ';']) {
+        let trimmed = part.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let candidate = match (trimmed.rfind('<'), trimmed.rfind('>')) {
+            (Some(lt), Some(gt)) if lt < gt => trimmed[lt + 1..gt].trim(),
+            _ => trimmed
+                .trim_matches(|c| c == '"' || c == '\'' || c == '<' || c == '>')
+                .trim(),
+        };
+        let Some((local, host)) = candidate.split_once('@') else {
+            continue;
+        };
+        if local.is_empty()
+            || host.is_empty()
+            || host.contains('@')
+            || candidate.chars().any(char::is_whitespace)
+        {
+            continue;
+        }
+        let normalized = candidate.to_ascii_lowercase();
+        if !out.contains(&normalized) {
+            out.push(normalized);
+        }
+    }
+    out
+}
+
+pub fn extract_recipient_alias(
+    to_raw: &str,
+    account_email: &str,
+    alias_domains: &[String],
+) -> Option<String> {
+    let recipients = parse_recipient_addresses(to_raw);
+    if recipients.is_empty() {
+        return None;
+    }
+    let account_lower = account_email.trim().to_ascii_lowercase();
+
+    // Priority 1: configured custom alias domain match (differing from account_email).
+    for addr in &recipients {
+        if addr == &account_lower {
+            continue;
+        }
+        if let Some((_, host)) = addr.split_once('@') {
+            if alias_domains.iter().any(|domain| {
+                let d = domain.trim();
+                let d = d.strip_prefix('@').unwrap_or(d).trim();
+                !d.is_empty() && host.eq_ignore_ascii_case(d)
+            }) {
+                return Some(addr.clone());
+            }
+        }
+    }
+
+    // Priority 2: same-host +tag subaddress (e.g., Gmail/Outlook alice+github@gmail.com).
+    if let Some((acct_local, acct_host)) = account_lower.split_once('@') {
+        if !acct_local.is_empty() && !acct_host.is_empty() {
+            let prefix = format!("{acct_local}+");
+            for addr in &recipients {
+                if let Some((local, host)) = addr.split_once('@') {
+                    if host == acct_host && local.starts_with(&prefix) && local.len() > prefix.len()
+                    {
+                        return Some(addr.clone());
+                    }
+                }
+            }
+        }
+    }
+
+    // Priority 3: single-recipient catch-all fallback when recipient != account_email.
+    if recipients.len() == 1 && recipients[0] != account_lower {
+        return Some(recipients[0].clone());
+    }
+
+    None
 }
 
 /// Sensitive credentials encrypted via the platform vault before hitting SQLite.
@@ -431,6 +566,8 @@ pub struct AppSettingsView {
     pub push_e2ee_enabled: bool,
     #[serde(default)]
     pub push_e2ee_has_key: bool,
+    #[serde(default)]
+    pub alias_domains: Vec<String>,
 }
 
 fn default_true() -> bool {
@@ -467,6 +604,7 @@ impl Default for AppSettingsView {
             push_device_token: None,
             push_e2ee_enabled: true,
             push_e2ee_has_key: false,
+            alias_domains: Vec::new(),
         }
     }
 }
@@ -506,6 +644,8 @@ pub struct UpdateSettingsInput {
     pub push_e2ee_enabled: Option<bool>,
     #[serde(default)]
     pub push_e2ee_key_b64: Option<String>,
+    #[serde(default)]
+    pub alias_domains: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone)]
@@ -548,6 +688,8 @@ pub struct MessageSummary {
     pub subject: String,
     pub from_name: String,
     pub from_email: String,
+    #[serde(default)]
+    pub to_raw: String,
     pub date_ts: i64,
     pub snippet: String,
     pub otp_code: Option<String>,
@@ -922,5 +1064,110 @@ mod tests {
                 "expected Validation error for {invalid:?}, got {err:?}"
             );
         }
+    }
+
+    #[test]
+    fn normalize_alias_domains_validates_normalizes_dedups_and_caps() {
+        let normalized = normalize_alias_domains(&[
+            "  ".into(),
+            "@Example.COM".into(),
+            "sub.my-domain.io".into(),
+            "example.com".into(),
+            "xn--bcher-kva.xn--p1ai".into(),
+            "".into(),
+        ])
+        .unwrap();
+        assert_eq!(
+            normalized,
+            vec!["example.com", "sub.my-domain.io", "xn--bcher-kva.xn--p1ai"]
+        );
+
+        for invalid in [
+            "@",
+            "localhost",
+            "a.b",
+            "bad domain.com",
+            "https://example.com",
+            "user@example.com",
+            "example.com:80",
+            "-leading.com",
+            "trailing-.com",
+            "double..dot.com",
+            "numtld.123",
+            "bad_underscore.com",
+            "a.xn--",
+        ] {
+            let err = normalize_alias_domains(&[invalid.into()]).unwrap_err();
+            assert!(
+                matches!(err, AppError::Validation(_)),
+                "expected Validation error for {invalid:?}, got {err:?}"
+            );
+        }
+
+        let max_exact: Vec<String> = (0..MAX_ALIAS_DOMAINS)
+            .map(|i| format!("d{i}.example.com"))
+            .collect();
+        assert_eq!(
+            normalize_alias_domains(&max_exact).unwrap().len(),
+            MAX_ALIAS_DOMAINS
+        );
+
+        let mut too_many = max_exact;
+        too_many.push("overflow.example.com".into());
+        assert!(matches!(
+            normalize_alias_domains(&too_many),
+            Err(AppError::Validation(_))
+        ));
+    }
+
+    #[test]
+    fn extract_recipient_alias_priorities_and_suppression() {
+        let domains = vec!["mydomain.com".into(), "alt.dev".into()];
+
+        // Priority 1: configured custom domain match (even in multi-recipient mail).
+        assert_eq!(
+            extract_recipient_alias(
+                "Main <me@gmail.com>, GitHub <GitHub@MyDomain.com>",
+                "me@gmail.com",
+                &domains
+            )
+            .as_deref(),
+            Some("github@mydomain.com")
+        );
+
+        // Priority 2: same-host +tag subaddress.
+        assert_eq!(
+            extract_recipient_alias(
+                "Alice <alice+openai@gmail.com>; bob@other.com",
+                "Alice@Gmail.com",
+                &[]
+            )
+            .as_deref(),
+            Some("alice+openai@gmail.com")
+        );
+
+        // Priority 3: single-recipient catch-all fallback before alias_domains configured.
+        assert_eq!(
+            extract_recipient_alias("Service <billing@unlisted.dev>", "me@gmail.com", &[])
+                .as_deref(),
+            Some("billing@unlisted.dev")
+        );
+
+        // Multi-recipient group email without alias domain or +tag -> None.
+        assert_eq!(
+            extract_recipient_alias("a@other.com, b@other.com", "me@gmail.com", &[]),
+            None
+        );
+        assert_eq!(
+            extract_recipient_alias("me@gmail.com, bob@other.com", "me@gmail.com", &domains),
+            None
+        );
+
+        // Exact match with account email -> None (even when account uses an alias domain).
+        assert_eq!(
+            extract_recipient_alias("ME@MYDOMAIN.COM", "me@mydomain.com", &domains),
+            None
+        );
+        assert_eq!(extract_recipient_alias("", "me@gmail.com", &domains), None);
     }
 }
