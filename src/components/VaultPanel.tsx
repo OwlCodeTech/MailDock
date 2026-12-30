@@ -15,7 +15,6 @@ import {
   Plus,
   RefreshCw,
   Search,
-  ShieldCheck,
   Sparkles,
   Trash2,
   User,
@@ -388,42 +387,38 @@ export function VaultPanel({
     selectedAccountId !== null;
 
   return (
-    <main className="flex h-full min-w-0 flex-1 flex-col bg-white dark:bg-zinc-950">
+    <main className="flex h-full min-w-0 flex-1 flex-col bg-[var(--surface-reader)]">
       {/* Top Workspace Header */}
-      <div className="flex h-13 shrink-0 items-center justify-between gap-3 border-b border-zinc-200/70 px-5 dark:border-zinc-800/70">
+      <div className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-[var(--border-hairline)] px-6">
         <div className="flex min-w-0 items-center gap-2.5">
-          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-zinc-900/6 text-zinc-800 dark:bg-zinc-100/10 dark:text-zinc-100">
-            <BookLock className="h-4 w-4" />
-          </div>
-          <h1 className="truncate text-[14.5px] font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
+          <BookLock className="h-4 w-4 shrink-0 text-[var(--accent-soft-fg)]" />
+          <h1 className="truncate text-[14px] font-semibold tracking-tight text-[var(--text-primary)]">
             账密 / 记事本
           </h1>
           {selectedAccount && (
-            <span className="inline-flex max-w-[160px] items-center gap-1.5 rounded-md border border-zinc-200/80 bg-zinc-50 px-2 py-0.5 text-xs font-medium text-zinc-700 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300">
-              <span
-                className="h-2 w-2 shrink-0 rounded-full"
-                style={{ backgroundColor: selectedAccount.color }}
-              />
-              <span className="truncate">{selectedAccount.label}</span>
-            </span>
+            <>
+              <span className="text-[var(--text-faint)]">·</span>
+              <span className="inline-flex max-w-[160px] items-center gap-1.5 text-xs font-medium text-[var(--text-secondary)]">
+                <span
+                  className="h-2 w-2 shrink-0 rounded-full"
+                  style={{ backgroundColor: selectedAccount.color }}
+                />
+                <span className="truncate">{selectedAccount.label}</span>
+              </span>
+            </>
           )}
-          <span className="shrink-0 rounded-md bg-zinc-100 px-1.5 py-0.5 font-mono text-[11px] font-medium tabular-nums text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400">
+          <span className="shrink-0 font-mono text-[11px] tabular-nums text-[var(--text-faint)]">
             {filteredEntries.length}
           </span>
         </div>
 
-        <div className="flex shrink-0 items-center gap-2">
-          <span className="hidden items-center gap-1 rounded-md border border-emerald-200/80 bg-emerald-50/75 px-2 py-1 text-[11px] font-medium text-emerald-700 md:inline-flex dark:border-emerald-500/25 dark:bg-emerald-500/10 dark:text-emerald-300">
-            <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
-            <span>DPAPI 本地加密</span>
-          </span>
-
+        <div className="flex shrink-0 items-center gap-1.5">
           <button
             type="button"
             onClick={() => void loadEntries()}
             disabled={loading}
             title="刷新列表"
-            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-zinc-200/80 bg-white text-zinc-600 transition-colors hover:bg-zinc-100 hover:text-zinc-900 disabled:opacity-50 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+            className="focus-accent inline-flex h-8 w-8 items-center justify-center rounded-lg text-[var(--text-secondary)] transition-colors duration-150 hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] disabled:opacity-45"
           >
             <RefreshCw
               className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`}
@@ -434,7 +429,7 @@ export function VaultPanel({
             type="button"
             onClick={() => openCreateModal()}
             disabled={accounts.length === 0}
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-zinc-900 px-3 text-xs font-medium text-white shadow-2xs transition-colors hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-45 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200"
+            className="btn-accent inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-45"
           >
             <Plus className="h-3.5 w-3.5" />
             <span>新建条目</span>
@@ -443,14 +438,14 @@ export function VaultPanel({
       </div>
 
       {/* Filter & Search Bar */}
-      <div className="shrink-0 space-y-2.5 border-b border-zinc-200/70 bg-zinc-50/50 px-5 py-3 dark:border-zinc-800/70 dark:bg-zinc-900/30">
+      <div className="shrink-0 border-b border-[var(--border-hairline)] bg-[var(--surface-list)] px-6 py-2.5">
         <div className="flex flex-wrap items-center gap-2.5">
           {/* Account Scope Dropdown */}
           <select
             aria-label="按邮箱筛选"
             value={selectedAccountId ?? ""}
             onChange={(e) => onSelectAccountId(e.target.value || null)}
-            className="h-8 max-w-[240px] rounded-lg border border-zinc-200/90 bg-white px-2.5 text-xs font-medium text-zinc-800 focus:border-zinc-400 focus:outline-none dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-100 dark:focus:border-zinc-600"
+            className="input-surface h-8 max-w-[240px] rounded-lg px-2.5 text-xs font-medium"
           >
             <option value="">全部邮箱 ({accounts.length})</option>
             {accounts.map((acc) => (
@@ -461,11 +456,11 @@ export function VaultPanel({
             ))}
           </select>
 
-          {/* Kind Filter Pills */}
+          {/* Kind Filter Segmented Control */}
           <div
             role="tablist"
             aria-label="条目类型筛选"
-            className="inline-flex items-center gap-1 rounded-lg border border-zinc-200/80 bg-white p-0.5 dark:border-zinc-800 dark:bg-zinc-950"
+            className="inline-flex items-center gap-0.5 rounded-lg bg-[var(--surface-subtle)] p-0.5"
           >
             {KIND_FILTER_TABS.map((tab) => {
               const active = kindFilter === tab.id;
@@ -482,18 +477,16 @@ export function VaultPanel({
                   role="tab"
                   aria-selected={active}
                   onClick={() => setKindFilter(tab.id)}
-                  className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11.5px] font-medium transition-colors ${
+                  className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11.5px] font-medium transition-colors duration-150 ${
                     active
-                      ? "bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-950"
-                      : "text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100"
+                      ? "bg-[var(--accent)] text-[var(--accent-fg)]"
+                      : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                   }`}
                 >
                   <span>{tab.label}</span>
                   <span
                     className={`font-mono text-[10px] tabular-nums ${
-                      active
-                        ? "opacity-80"
-                        : "text-zinc-400 dark:text-zinc-500"
+                      active ? "opacity-80" : "text-[var(--text-faint)]"
                     }`}
                   >
                     {count}
@@ -505,20 +498,20 @@ export function VaultPanel({
 
           {/* Search Input */}
           <div className="relative min-w-[200px] flex-1">
-            <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-zinc-400 dark:text-zinc-500" />
+            <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-faint)]" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="搜索标题、用户名、网址或备注..."
-              className="h-8 w-full rounded-lg border border-zinc-200/90 bg-white pr-8 pl-8 text-xs text-zinc-900 placeholder-zinc-400 focus:border-zinc-400 focus:outline-none dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder-zinc-500 dark:focus:border-zinc-600"
+              className="h-8 w-full rounded-lg border border-transparent bg-[var(--surface-subtle)] pr-8 pl-8 text-xs text-[var(--text-primary)] placeholder-[var(--text-faint)] transition-all duration-150 focus:border-[var(--accent)] focus:bg-[var(--surface-elevated)] focus:shadow-[0_0_0_2.5px_var(--accent-soft)] focus:outline-none"
             />
             {searchQuery && (
               <button
                 type="button"
                 onClick={() => setSearchQuery("")}
                 title="清空搜索"
-                className="absolute top-1/2 right-2 inline-flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded text-zinc-400 hover:bg-zinc-200/70 hover:text-zinc-700 dark:hover:bg-zinc-800 dark:hover:text-zinc-200"
+                className="absolute top-1/2 right-2 inline-flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded text-[var(--text-muted)] hover:bg-[var(--surface-subtle-hover)] hover:text-[var(--text-primary)]"
               >
                 <X className="h-3 w-3" />
               </button>
@@ -528,23 +521,22 @@ export function VaultPanel({
       </div>
 
       {/* Main Content Area */}
-      <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+      <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
         {accounts.length === 0 ? (
           <div className="flex h-full flex-col items-center justify-center px-6 py-10 text-center">
-            <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-zinc-200/80 bg-zinc-50 text-zinc-600 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300">
+            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[var(--surface-subtle)] text-[var(--text-muted)]">
               <BookLock className="h-5 w-5" />
             </div>
-            <h2 className="mt-4 text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+            <h2 className="mt-4 text-sm font-semibold text-[var(--text-primary)]">
               请先添加邮箱账号
             </h2>
-            <p className="mt-1.5 max-w-sm text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">
-              账密与记事本按邮箱账号归档，并用本地 DPAPI 加密存储，支持随
-              .mdock 与二维码加密迁移到其他设备。
+            <p className="mt-1.5 max-w-sm text-xs leading-relaxed text-[var(--text-muted)]">
+              账密与记事本按邮箱账号归档，可随加密配置同步到其他设备。
             </p>
             <button
               type="button"
               onClick={onAddAccount}
-              className="mt-4 inline-flex h-9 items-center gap-1.5 rounded-lg bg-zinc-900 px-4 text-xs font-medium text-white transition-colors hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200"
+              className="btn-accent mt-4 inline-flex h-8.5 items-center gap-1.5 rounded-lg px-4 text-xs font-medium"
             >
               <Plus className="h-3.5 w-3.5" />
               <span>添加第一个邮箱</span>
@@ -552,53 +544,53 @@ export function VaultPanel({
           </div>
         ) : error ? (
           <div className="flex flex-col items-center justify-center py-14 text-center">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-red-200/80 bg-red-50 text-red-600 dark:border-red-500/25 dark:bg-red-500/10 dark:text-red-400">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-red-500/10 text-red-600 dark:text-red-400">
               <AlertCircle className="h-5 w-5" />
             </div>
-            <p className="mt-3 text-sm font-medium text-zinc-900 dark:text-zinc-100">
-              加载加密条目失败
+            <p className="mt-3 text-sm font-medium text-[var(--text-primary)]">
+              加载条目失败
             </p>
-            <p className="mt-1 max-w-md text-xs text-zinc-500 dark:text-zinc-400">
+            <p className="mt-1 max-w-md text-xs text-[var(--text-muted)]">
               {error}
             </p>
             <button
               type="button"
               onClick={() => void loadEntries()}
-              className="mt-4 inline-flex h-8 items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3 text-xs font-medium text-zinc-700 hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
+              className="btn-surface mt-4 inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-medium"
             >
               <RefreshCw className="h-3.5 w-3.5" />
               <span>重试</span>
             </button>
           </div>
         ) : loading && entries.length === 0 ? (
-          <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
+          <div className="grid grid-cols-1 gap-3.5 xl:grid-cols-2">
             {[0, 1, 2, 3].map((idx) => (
               <div
                 key={idx}
-                className="space-y-3 rounded-xl border border-zinc-200/75 bg-zinc-50/40 p-4 dark:border-zinc-800/75 dark:bg-zinc-900/40"
+                className="space-y-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] p-4"
               >
-                <div className="h-4 w-40 animate-pulse rounded bg-zinc-200/80 dark:bg-zinc-800" />
-                <div className="h-3 w-2/3 animate-pulse rounded bg-zinc-200/60 dark:bg-zinc-800/70" />
-                <div className="h-8 w-full animate-pulse rounded bg-zinc-100 dark:bg-zinc-800/50" />
+                <div className="h-4 w-40 animate-pulse rounded bg-[var(--surface-subtle)]" />
+                <div className="h-3 w-2/3 animate-pulse rounded bg-[var(--surface-subtle)]" />
+                <div className="h-8 w-full animate-pulse rounded bg-[var(--surface-subtle)] opacity-70" />
               </div>
             ))}
           </div>
         ) : filteredEntries.length === 0 ? (
           <div className="flex h-full flex-col items-center justify-center px-6 py-10 text-center">
-            <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-zinc-200/80 bg-zinc-50 text-zinc-500 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400">
+            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[var(--surface-subtle)] text-[var(--text-muted)]">
               {kindFilter === "note" ? (
                 <FileText className="h-5 w-5" />
               ) : (
                 <KeyRound className="h-5 w-5" />
               )}
             </div>
-            <p className="mt-3 text-sm font-medium text-zinc-800 dark:text-zinc-200">
-              {hasActiveFilter ? "没有匹配的加密条目" : "暂无账密或记事条目"}
+            <p className="mt-3 text-sm font-medium text-[var(--text-primary)]">
+              {hasActiveFilter ? "没有匹配的条目" : "暂无账密或记事条目"}
             </p>
-            <p className="mt-1 max-w-sm text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">
+            <p className="mt-1 max-w-sm text-xs leading-relaxed text-[var(--text-muted)]">
               {hasActiveFilter
                 ? "尝试更换关键词，或清除当前邮箱与类型筛选。"
-                : "可为每个邮箱保存关联站点的账号密码、恢复码或私密备注，全部通过本机 DPAPI 加密存储。"}
+                : "为每个邮箱集中保存关联站点的登录密码、恢复码或私密备注。"}
             </p>
             <div className="mt-4 flex items-center gap-2">
               {hasActiveFilter && (
@@ -610,7 +602,7 @@ export function VaultPanel({
                     setKindFilter("all");
                     onSelectAccountId(null);
                   }}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3 text-xs font-medium text-zinc-700 hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
+                  className="btn-surface inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-medium"
                 >
                   <X className="h-3.5 w-3.5" />
                   <span>清除筛选</span>
@@ -619,7 +611,7 @@ export function VaultPanel({
               <button
                 type="button"
                 onClick={() => openCreateModal()}
-                className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-zinc-900 px-3 text-xs font-medium text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200"
+                className="btn-accent inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-medium"
               >
                 <Plus className="h-3.5 w-3.5" />
                 <span>新建条目</span>
@@ -627,7 +619,7 @@ export function VaultPanel({
             </div>
           </div>
         ) : (
-          <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
+          <div className="grid grid-cols-1 gap-3.5 xl:grid-cols-2">
             {filteredEntries.map((entry) => {
               const isRevealed = revealedIds.has(entry.id);
               const isConfirmingDelete = confirmDeleteId === entry.id;
@@ -635,111 +627,112 @@ export function VaultPanel({
               const isCredential = entry.entryKind === "credential";
               const userCopyKey = `${entry.id}:user`;
               const passCopyKey = `${entry.id}:pass`;
+              const hasFields =
+                Boolean(entry.username) ||
+                Boolean(entry.password) ||
+                Boolean(entry.url) ||
+                Boolean(entry.note.trim());
 
               return (
                 <article
                   key={entry.id}
-                  className="flex flex-col justify-between rounded-xl border border-zinc-200/85 bg-white p-4 shadow-2xs transition-colors hover:border-zinc-300 dark:border-zinc-800/85 dark:bg-zinc-900/55 dark:hover:border-zinc-700"
+                  className="group flex flex-col overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] transition-colors duration-150 hover:border-[var(--border-subtle)]"
                 >
-                  <div>
-                    {/* Card Header */}
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-1.5">
+                  {/* Card Header */}
+                  <div className="flex items-start justify-between gap-2 px-4 pt-3.5 pb-3">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-[var(--text-muted)]">
+                        <span className="inline-flex items-center gap-1 font-medium text-[var(--accent-soft-fg)]">
+                          {isCredential ? (
+                            <KeyRound className="h-3 w-3 shrink-0" />
+                          ) : (
+                            <FileText className="h-3 w-3 shrink-0" />
+                          )}
+                          <span>{isCredential ? "账号密码" : "记事本"}</span>
+                        </span>
+
+                        <span className="text-[var(--text-faint)]">·</span>
+
+                        <button
+                          type="button"
+                          onClick={() => onSelectAccountId(entry.accountId)}
+                          title={`仅查看 ${entry.accountLabel} (${entry.accountEmail})`}
+                          className="inline-flex max-w-[160px] items-center gap-1.5 transition-colors hover:text-[var(--text-primary)]"
+                        >
                           <span
-                            className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-medium ${
-                              isCredential
-                                ? "border-blue-200/80 bg-blue-50/90 text-blue-700 dark:border-blue-500/25 dark:bg-blue-500/10 dark:text-blue-300"
-                                : "border-amber-200/80 bg-amber-50/90 text-amber-700 dark:border-amber-500/25 dark:bg-amber-500/10 dark:text-amber-300"
-                            }`}
-                          >
-                            {isCredential ? (
-                              <KeyRound className="h-2.5 w-2.5 shrink-0" />
-                            ) : (
-                              <FileText className="h-2.5 w-2.5 shrink-0" />
-                            )}
-                            <span>{isCredential ? "账号密码" : "记事本"}</span>
-                          </span>
+                            className="h-1.5 w-1.5 shrink-0 rounded-full"
+                            style={{ backgroundColor: entry.accountColor }}
+                          />
+                          <span className="truncate">{entry.accountLabel}</span>
+                        </button>
 
-                          <button
-                            type="button"
-                            onClick={() => onSelectAccountId(entry.accountId)}
-                            title={`仅查看 ${entry.accountLabel} (${entry.accountEmail})`}
-                            className="inline-flex max-w-[155px] items-center gap-1.5 rounded-md border border-zinc-200/80 bg-zinc-50 px-1.5 py-0.5 text-[10px] font-medium text-zinc-600 transition-colors hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-400 dark:hover:bg-zinc-800"
-                          >
-                            <span
-                              className="h-1.5 w-1.5 shrink-0 rounded-full"
-                              style={{ backgroundColor: entry.accountColor }}
-                            />
-                            <span className="truncate">
-                              {entry.accountLabel}
-                            </span>
-                          </button>
+                        <span className="text-[var(--text-faint)]">·</span>
 
-                          <span className="font-mono text-[10.5px] tabular-nums text-zinc-400 dark:text-zinc-500">
-                            {formatRelativeTime(entry.updatedAt)}
-                          </span>
-                        </div>
-
-                        <h2 className="mt-2 truncate text-[14px] font-semibold text-zinc-950 select-text dark:text-zinc-50">
-                          {entry.title}
-                        </h2>
+                        <span className="font-mono text-[10.5px] tabular-nums text-[var(--text-faint)]">
+                          {formatRelativeTime(entry.updatedAt)}
+                        </span>
                       </div>
 
-                      {/* Edit / Delete Actions */}
-                      <div className="flex shrink-0 items-center gap-1">
-                        {isConfirmingDelete ? (
-                          <div className="flex items-center gap-1">
-                            <button
-                              type="button"
-                              onClick={() => void handleDeleteEntry(entry)}
-                              disabled={isDeleting}
-                              className="inline-flex h-7 items-center gap-1 rounded-md bg-red-600 px-2 text-[11px] font-medium text-white transition-colors hover:bg-red-700 disabled:opacity-50"
-                            >
-                              {isDeleting && (
-                                <Loader2 className="h-3 w-3 animate-spin" />
-                              )}
-                              <span>确认删除</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setConfirmDeleteId(null)}
-                              disabled={isDeleting}
-                              className="inline-flex h-7 items-center rounded-md border border-zinc-200 bg-white px-2 text-[11px] font-medium text-zinc-600 hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800"
-                            >
-                              取消
-                            </button>
-                          </div>
-                        ) : (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() => openEditModal(entry)}
-                              title="编辑条目"
-                              className="inline-flex h-7 w-7 items-center justify-center rounded-md text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
-                            >
-                              <Pencil className="h-3.5 w-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setConfirmDeleteId(entry.id)}
-                              title="删除条目"
-                              className="inline-flex h-7 w-7 items-center justify-center rounded-md text-zinc-500 transition-colors hover:bg-red-50 hover:text-red-600 dark:text-zinc-400 dark:hover:bg-red-500/15 dark:hover:text-red-400"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
-                          </>
-                        )}
-                      </div>
+                      <h2 className="mt-1.5 truncate text-[14px] font-semibold text-[var(--text-primary)] select-text">
+                        {entry.title}
+                      </h2>
                     </div>
 
-                    {/* Structured Credential Fields */}
-                    <div className="mt-3 space-y-2">
+                    {/* Edit / Delete Actions */}
+                    <div className="flex shrink-0 items-center gap-0.5">
+                      {isConfirmingDelete ? (
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => void handleDeleteEntry(entry)}
+                            disabled={isDeleting}
+                            className="inline-flex h-7 items-center gap-1 rounded-md bg-red-600 px-2 text-[11px] font-medium text-white transition-colors hover:bg-red-700 disabled:opacity-50"
+                          >
+                            {isDeleting && (
+                              <Loader2 className="h-3 w-3 animate-spin" />
+                            )}
+                            <span>确认删除</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteId(null)}
+                            disabled={isDeleting}
+                            className="btn-surface inline-flex h-7 items-center rounded-md px-2 text-[11px] font-medium"
+                          >
+                            取消
+                          </button>
+                        </div>
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => openEditModal(entry)}
+                            title="编辑条目"
+                            className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteId(entry.id)}
+                            title="删除条目"
+                            className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-muted)] transition-colors hover:bg-red-500/10 hover:text-red-600 dark:hover:text-red-400"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Flat Hairline-Divided Credential Rows (Zero Box-in-Box Nesting) */}
+                  {hasFields && (
+                    <div className="divide-y divide-[var(--border-hairline)] border-t border-[var(--border-hairline)] bg-[var(--surface-subtle)]/45">
                       {entry.username && (
-                        <div className="flex items-center justify-between gap-2 rounded-lg border border-zinc-200/75 bg-zinc-50/75 px-2.5 py-1.5 dark:border-zinc-800/80 dark:bg-zinc-950/60">
-                          <div className="flex min-w-0 items-center gap-2 text-xs">
-                            <User className="h-3.5 w-3.5 shrink-0 text-zinc-400 dark:text-zinc-500" />
-                            <span className="truncate font-mono text-zinc-800 select-text dark:text-zinc-200">
+                        <div className="flex items-center justify-between gap-2 px-4 py-2">
+                          <div className="flex min-w-0 items-center gap-2.5 text-xs">
+                            <User className="h-3.5 w-3.5 shrink-0 text-[var(--text-faint)]" />
+                            <span className="truncate font-mono text-[var(--text-primary)] select-text">
                               {entry.username}
                             </span>
                           </div>
@@ -752,7 +745,7 @@ export function VaultPanel({
                                 entry.username!
                               )
                             }
-                            className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md border border-zinc-200/80 bg-white px-2 text-[11px] font-medium text-zinc-600 transition-colors hover:bg-zinc-100 hover:text-zinc-900 dark:border-zinc-700/80 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800"
+                            className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-2 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-subtle-hover)] hover:text-[var(--text-primary)]"
                           >
                             {copiedKey === userCopyKey ? (
                               <>
@@ -770,19 +763,19 @@ export function VaultPanel({
                       )}
 
                       {entry.password && (
-                        <div className="flex items-center justify-between gap-2 rounded-lg border border-zinc-200/75 bg-zinc-50/75 px-2.5 py-1.5 dark:border-zinc-800/80 dark:bg-zinc-950/60">
-                          <div className="flex min-w-0 items-center gap-2 text-xs">
-                            <KeyRound className="h-3.5 w-3.5 shrink-0 text-zinc-400 dark:text-zinc-500" />
-                            <span className="truncate font-mono text-zinc-800 select-text dark:text-zinc-200">
+                        <div className="flex items-center justify-between gap-2 px-4 py-2">
+                          <div className="flex min-w-0 items-center gap-2.5 text-xs">
+                            <KeyRound className="h-3.5 w-3.5 shrink-0 text-[var(--text-faint)]" />
+                            <span className="truncate font-mono text-[var(--text-primary)] select-text">
                               {isRevealed ? entry.password : "••••••••••••"}
                             </span>
                           </div>
-                          <div className="flex shrink-0 items-center gap-1">
+                          <div className="flex shrink-0 items-center gap-0.5">
                             <button
                               type="button"
                               onClick={() => toggleRevealPassword(entry.id)}
                               title={isRevealed ? "隐藏密码" : "显示密码"}
-                              className="inline-flex h-6 w-6 items-center justify-center rounded-md text-zinc-500 transition-colors hover:bg-zinc-200/70 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+                              className="inline-flex h-6 w-6 items-center justify-center rounded-md text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-subtle-hover)] hover:text-[var(--text-primary)]"
                             >
                               {isRevealed ? (
                                 <EyeOff className="h-3.5 w-3.5" />
@@ -799,7 +792,7 @@ export function VaultPanel({
                                   entry.password!
                                 )
                               }
-                              className="inline-flex h-6 items-center gap-1 rounded-md border border-zinc-200/80 bg-white px-2 text-[11px] font-medium text-zinc-600 transition-colors hover:bg-zinc-100 hover:text-zinc-900 dark:border-zinc-700/80 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800"
+                              className="inline-flex h-6 items-center gap-1 rounded-md px-2 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-subtle-hover)] hover:text-[var(--text-primary)]"
                             >
                               {copiedKey === passCopyKey ? (
                                 <>
@@ -818,12 +811,12 @@ export function VaultPanel({
                       )}
 
                       {entry.url && (
-                        <div className="flex items-center justify-between gap-2 rounded-lg border border-zinc-200/75 bg-zinc-50/75 px-2.5 py-1.5 dark:border-zinc-800/80 dark:bg-zinc-950/60">
-                          <div className="flex min-w-0 items-center gap-2 text-xs">
-                            <Globe className="h-3.5 w-3.5 shrink-0 text-zinc-400 dark:text-zinc-500" />
+                        <div className="flex items-center justify-between gap-2 px-4 py-2">
+                          <div className="flex min-w-0 items-center gap-2.5 text-xs">
+                            <Globe className="h-3.5 w-3.5 shrink-0 text-[var(--text-faint)]" />
                             <span
                               title={entry.url}
-                              className="truncate font-mono text-[11.5px] text-blue-700 select-text dark:text-blue-300"
+                              className="truncate font-mono text-[11.5px] text-[var(--accent-soft-fg)] select-text"
                             >
                               {entry.url}
                             </span>
@@ -831,7 +824,7 @@ export function VaultPanel({
                           <button
                             type="button"
                             onClick={() => void onOpenExternalUrl(entry.url!)}
-                            className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md border border-zinc-200/80 bg-white px-2 text-[11px] font-medium text-zinc-600 transition-colors hover:bg-zinc-100 hover:text-zinc-900 dark:border-zinc-700/80 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800"
+                            className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-2 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-subtle-hover)] hover:text-[var(--text-primary)]"
                           >
                             <ExternalLink className="h-3 w-3" />
                             <span>打开</span>
@@ -840,14 +833,14 @@ export function VaultPanel({
                       )}
 
                       {entry.note.trim() && (
-                        <div className="rounded-lg border border-zinc-200/65 bg-zinc-50/45 px-3 py-2 text-xs leading-relaxed text-zinc-700 dark:border-zinc-800/70 dark:bg-zinc-950/40 dark:text-zinc-300">
+                        <div className="px-4 py-2.5 text-xs leading-relaxed text-[var(--text-secondary)]">
                           <p className="max-h-32 overflow-y-auto whitespace-pre-wrap break-words select-text">
                             {entry.note}
                           </p>
                         </div>
                       )}
                     </div>
-                  </div>
+                  )}
                 </article>
               );
             })}
@@ -858,19 +851,19 @@ export function VaultPanel({
       {/* Create / Edit Entry Modal */}
       {editorOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-[2px]"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-[2px]"
           onClick={() => {
             if (!saving) setEditorOpen(false);
           }}
         >
           <div
-            className="flex max-h-[88vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-zinc-200/90 bg-white shadow-2xl dark:border-zinc-800 dark:bg-zinc-900"
+            className="flex max-h-[88vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between border-b border-zinc-200/80 px-5 py-3.5 dark:border-zinc-800">
+            <div className="flex items-center justify-between border-b border-[var(--border-hairline)] px-5 py-3.5">
               <div className="flex items-center gap-2">
-                <BookLock className="h-4 w-4 text-zinc-700 dark:text-zinc-200" />
-                <h2 className="text-sm font-semibold text-zinc-950 dark:text-zinc-50">
+                <BookLock className="h-4 w-4 text-[var(--accent-soft-fg)]" />
+                <h2 className="text-sm font-semibold text-[var(--text-primary)]">
                   {editingEntry ? "编辑加密条目" : "新建加密条目"}
                 </h2>
               </div>
@@ -878,7 +871,7 @@ export function VaultPanel({
                 type="button"
                 onClick={() => setEditorOpen(false)}
                 disabled={saving}
-                className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 dark:hover:bg-zinc-800 dark:hover:text-zinc-200"
+                className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -890,19 +883,19 @@ export function VaultPanel({
             >
               {/* Owning Account */}
               <div>
-                <label className="mb-1 block text-xs font-medium text-zinc-700 dark:text-zinc-300">
+                <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
                   关联邮箱
                 </label>
                 {editingEntry ? (
-                  <div className="flex h-9 items-center gap-2 rounded-lg border border-zinc-200/80 bg-zinc-50 px-3 text-xs text-zinc-700 dark:border-zinc-800 dark:bg-zinc-950/60 dark:text-zinc-300">
+                  <div className="flex h-9 items-center gap-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-subtle)] px-3 text-xs text-[var(--text-secondary)]">
                     <span
                       className="h-2 w-2 rounded-full"
                       style={{ backgroundColor: editingEntry.accountColor }}
                     />
-                    <span className="font-medium">
+                    <span className="font-medium text-[var(--text-primary)]">
                       {editingEntry.accountLabel}
                     </span>
-                    <span className="truncate font-mono text-[11px] text-zinc-400">
+                    <span className="truncate font-mono text-[11px] text-[var(--text-muted)]">
                       {editingEntry.accountEmail}
                     </span>
                   </div>
@@ -915,7 +908,7 @@ export function VaultPanel({
                         accountId: e.target.value,
                       }))
                     }
-                    className="h-9 w-full rounded-lg border border-zinc-200/90 bg-white px-3 text-xs text-zinc-900 focus:border-zinc-500 focus:outline-none dark:border-zinc-700/80 dark:bg-zinc-950 dark:text-zinc-100"
+                    className="input-surface h-9 w-full rounded-lg px-3 text-xs"
                   >
                     {accounts.map((acc) => (
                       <option key={acc.id} value={acc.id}>
@@ -928,19 +921,19 @@ export function VaultPanel({
 
               {/* Entry Kind Toggle */}
               <div>
-                <label className="mb-1 block text-xs font-medium text-zinc-700 dark:text-zinc-300">
+                <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
                   条目类型
                 </label>
-                <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-zinc-100 p-1 dark:bg-zinc-950">
+                <div className="grid grid-cols-2 gap-1 rounded-xl bg-[var(--surface-subtle)] p-1">
                   <button
                     type="button"
                     onClick={() =>
                       setForm((prev) => ({ ...prev, entryKind: "credential" }))
                     }
-                    className={`flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-medium transition-colors ${
+                    className={`flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-medium transition-colors duration-150 ${
                       form.entryKind === "credential"
-                        ? "bg-white text-zinc-950 shadow-2xs dark:bg-zinc-800 dark:text-zinc-50"
-                        : "text-zinc-500 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-200"
+                        ? "bg-[var(--surface-elevated)] text-[var(--text-primary)] shadow-2xs"
+                        : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                     }`}
                   >
                     <KeyRound className="h-3.5 w-3.5" />
@@ -951,10 +944,10 @@ export function VaultPanel({
                     onClick={() =>
                       setForm((prev) => ({ ...prev, entryKind: "note" }))
                     }
-                    className={`flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-medium transition-colors ${
+                    className={`flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-medium transition-colors duration-150 ${
                       form.entryKind === "note"
-                        ? "bg-white text-zinc-950 shadow-2xs dark:bg-zinc-800 dark:text-zinc-50"
-                        : "text-zinc-500 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-200"
+                        ? "bg-[var(--surface-elevated)] text-[var(--text-primary)] shadow-2xs"
+                        : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                     }`}
                   >
                     <FileText className="h-3.5 w-3.5" />
@@ -965,7 +958,7 @@ export function VaultPanel({
 
               {/* Title */}
               <div>
-                <label className="mb-1 block text-xs font-medium text-zinc-700 dark:text-zinc-300">
+                <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
                   标题 <span className="text-red-500">*</span>
                 </label>
                 <input
@@ -981,7 +974,7 @@ export function VaultPanel({
                       ? "例如：GitHub / OpenAI / Apple ID"
                       : "例如：2FA 恢复码 / 服务器信息"
                   }
-                  className="h-9 w-full rounded-lg border border-zinc-200/90 bg-white px-3 text-xs text-zinc-900 placeholder-zinc-400 focus:border-zinc-500 focus:outline-none dark:border-zinc-700/80 dark:bg-zinc-950 dark:text-zinc-100"
+                  className="input-surface h-9 w-full rounded-lg px-3 text-xs"
                 />
               </div>
 
@@ -989,7 +982,7 @@ export function VaultPanel({
               {form.entryKind === "credential" && (
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div>
-                    <label className="mb-1 flex h-5 items-center text-xs font-medium text-zinc-700 dark:text-zinc-300">
+                    <label className="mb-1 flex h-5 items-center text-xs font-medium text-[var(--text-secondary)]">
                       用户名 / 登录账号
                     </label>
                     <input
@@ -1002,12 +995,12 @@ export function VaultPanel({
                         }))
                       }
                       placeholder="邮箱或用户名"
-                      className="h-9 w-full rounded-lg border border-zinc-200/90 bg-white px-3 font-mono text-xs text-zinc-900 placeholder-zinc-400 focus:border-zinc-500 focus:outline-none dark:border-zinc-700/80 dark:bg-zinc-950 dark:text-zinc-100"
+                      className="input-surface h-9 w-full rounded-lg px-3 font-mono text-xs"
                     />
                   </div>
                   <div>
                     <div className="mb-1 flex h-5 items-center justify-between gap-2">
-                      <label className="text-xs font-medium text-zinc-700 dark:text-zinc-300">
+                      <label className="text-xs font-medium text-[var(--text-secondary)]">
                         密码 / 密钥
                       </label>
                       <button
@@ -1020,7 +1013,7 @@ export function VaultPanel({
                           setShowFormPassword(true);
                         }}
                         title="生成 16 位随机强密码"
-                        className="inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-zinc-600 transition-colors hover:bg-zinc-100 hover:text-zinc-950 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+                        className="inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-[var(--accent-soft-fg)] transition-colors hover:bg-[var(--accent-soft)]"
                       >
                         <Sparkles className="h-3 w-3" />
                         <span>生成强密码</span>
@@ -1037,13 +1030,13 @@ export function VaultPanel({
                           }))
                         }
                         placeholder="输入密码（可选）"
-                        className="h-9 w-full rounded-lg border border-zinc-200/90 bg-white pr-9 pl-3 font-mono text-xs text-zinc-900 placeholder-zinc-400 focus:border-zinc-500 focus:outline-none dark:border-zinc-700/80 dark:bg-zinc-950 dark:text-zinc-100"
+                        className="input-surface h-9 w-full rounded-lg pr-9 pl-3 font-mono text-xs"
                       />
                       <button
                         type="button"
                         onClick={() => setShowFormPassword((prev) => !prev)}
                         title={showFormPassword ? "隐藏密码" : "显示密码"}
-                        className="absolute right-2.5 text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200"
+                        className="absolute right-2.5 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                       >
                         {showFormPassword ? (
                           <EyeOff className="h-3.5 w-3.5" />
@@ -1058,7 +1051,7 @@ export function VaultPanel({
 
               {/* HTTPS URL */}
               <div>
-                <label className="mb-1 block text-xs font-medium text-zinc-700 dark:text-zinc-300">
+                <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
                   网站链接（仅支持 https://，可选）
                 </label>
                 <input
@@ -1068,13 +1061,13 @@ export function VaultPanel({
                     setForm((prev) => ({ ...prev, url: e.target.value }))
                   }
                   placeholder="https://example.com/login"
-                  className="h-9 w-full rounded-lg border border-zinc-200/90 bg-white px-3 font-mono text-xs text-zinc-900 placeholder-zinc-400 focus:border-zinc-500 focus:outline-none dark:border-zinc-700/80 dark:bg-zinc-950 dark:text-zinc-100"
+                  className="input-surface h-9 w-full rounded-lg px-3 font-mono text-xs"
                 />
               </div>
 
               {/* Note */}
               <div>
-                <label className="mb-1 block text-xs font-medium text-zinc-700 dark:text-zinc-300">
+                <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
                   {form.entryKind === "note" ? "正文 / 备注内容" : "备注"}
                 </label>
                 <textarea
@@ -1088,30 +1081,30 @@ export function VaultPanel({
                       ? "记录安全问题答案、备用恢复码、许可证密钥等..."
                       : "补充说明、安全提示或绑定手机号..."
                   }
-                  className="w-full resize-y rounded-lg border border-zinc-200/90 bg-white p-2.5 text-xs leading-relaxed text-zinc-900 placeholder-zinc-400 focus:border-zinc-500 focus:outline-none dark:border-zinc-700/80 dark:bg-zinc-950 dark:text-zinc-100"
+                  className="input-surface w-full resize-y rounded-lg p-2.5 text-xs leading-relaxed"
                 />
               </div>
 
               {formError && (
-                <div className="flex items-start gap-2 rounded-xl border border-red-200/90 bg-red-50/80 px-3 py-2 text-xs text-red-800 dark:border-red-500/25 dark:bg-red-500/10 dark:text-red-300">
+                <div className="flex items-start gap-2 rounded-xl border border-red-500/25 bg-red-500/[0.08] px-3 py-2 text-xs text-red-700 dark:text-red-300">
                   <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                   <span>{formError}</span>
                 </div>
               )}
 
-              <div className="flex items-center justify-end gap-2 border-t border-zinc-200/75 pt-3.5 dark:border-zinc-800">
+              <div className="flex items-center justify-end gap-2 border-t border-[var(--border-hairline)] pt-3.5">
                 <button
                   type="button"
                   onClick={() => setEditorOpen(false)}
                   disabled={saving}
-                  className="inline-flex h-8.5 items-center rounded-lg border border-zinc-200 bg-white px-3.5 text-xs font-medium text-zinc-700 hover:bg-zinc-100 disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800"
+                  className="inline-flex h-8.5 items-center rounded-lg px-3 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] disabled:opacity-50"
                 >
                   取消
                 </button>
                 <button
                   type="submit"
                   disabled={saving}
-                  className="inline-flex h-8.5 items-center gap-1.5 rounded-lg bg-zinc-900 px-4 text-xs font-medium text-white shadow-2xs transition-colors hover:bg-zinc-800 disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200"
+                  className="btn-accent inline-flex h-8.5 items-center gap-1.5 rounded-lg px-4 text-xs font-medium disabled:opacity-50"
                 >
                   {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                   <span>{editingEntry ? "保存更改" : "加密保存"}</span>

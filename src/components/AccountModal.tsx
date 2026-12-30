@@ -405,7 +405,7 @@ export function AccountModal({
 
   return (
     <div
-      className="fixed inset-0 z-40 flex items-center justify-center bg-zinc-950/45 p-4 backdrop-blur-[2px]"
+      className="fixed inset-0 z-40 flex items-center justify-center bg-black/45 p-4 backdrop-blur-[2px]"
       onMouseDown={(e) => {
         if (
           e.target === e.currentTarget &&
@@ -417,24 +417,24 @@ export function AccountModal({
         }
       }}
     >
-      <div className="flex max-h-[90vh] w-full max-w-[560px] flex-col overflow-hidden rounded-2xl border border-zinc-200/90 bg-white shadow-2xl dark:border-zinc-800 dark:bg-zinc-900">
+      <div className="flex max-h-[90vh] w-full max-w-[560px] flex-col overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] shadow-2xl">
         {/* Modal Header */}
-        <div className="flex shrink-0 items-center justify-between border-b border-zinc-200/80 px-5 py-4 dark:border-zinc-800">
+        <div className="flex shrink-0 items-center justify-between border-b border-[var(--border-hairline)] px-5 py-4">
           <div>
-            <h2 className="text-[15px] font-semibold text-zinc-900 dark:text-zinc-100">
+            <h2 className="text-[15px] font-semibold text-[var(--text-primary)]">
               {isEditing ? "编辑邮箱账号" : "添加邮箱账号"}
             </h2>
-            <p className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">
+            <p className="mt-0.5 text-xs text-[var(--text-muted)]">
               {isEditing
                 ? `${PROVIDER_META[provider].name} · ${editingAccount.email}`
-                : "凭据仅通过 Windows DPAPI 加密存储在本地 SQLite"}
+                : "连接 IMAP 邮箱，凭据仅加密保存在本机"}
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
             disabled={saving || deleting || oauthAuthorizing}
-            className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-zinc-700 disabled:opacity-40 dark:hover:bg-zinc-800 dark:hover:text-zinc-200"
+            className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] disabled:opacity-40"
           >
             <X className="h-4 w-4" />
           </button>
@@ -449,7 +449,7 @@ export function AccountModal({
           {/* Provider Preset Selector (Create Mode Only) */}
           {!isEditing && (
             <div>
-              <label className="mb-1.5 block text-xs font-medium text-zinc-700 dark:text-zinc-300">
+              <label className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
                 选择邮箱服务商
               </label>
               <div className="grid grid-cols-5 gap-1.5">
@@ -460,10 +460,10 @@ export function AccountModal({
                       key={tab.id}
                       type="button"
                       onClick={() => handleSelectPresetGroup(tab.id)}
-                      className={`flex flex-col items-center justify-center rounded-xl border px-2 py-2.5 text-center transition-colors ${
+                      className={`flex flex-col items-center justify-center rounded-xl border px-2 py-2.5 text-center transition-colors duration-150 ${
                         selected
-                          ? "border-zinc-900 bg-zinc-900 text-white dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-950"
-                          : "border-zinc-200/90 bg-zinc-50/70 text-zinc-700 hover:border-zinc-300 hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-950/60 dark:text-zinc-300 dark:hover:border-zinc-700 dark:hover:bg-zinc-800/80"
+                          ? "border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-soft-fg)]"
+                          : "border-[var(--border-hairline)] bg-[var(--surface-subtle)]/55 text-[var(--text-secondary)] hover:border-[var(--border-subtle)] hover:bg-[var(--surface-subtle)]"
                       }`}
                     >
                       <span className="text-xs font-semibold leading-tight">
@@ -471,9 +471,7 @@ export function AccountModal({
                       </span>
                       <span
                         className={`mt-0.5 text-[10px] leading-tight ${
-                          selected
-                            ? "text-zinc-300 dark:text-zinc-600"
-                            : "text-zinc-400 dark:text-zinc-500"
+                          selected ? "opacity-80" : "text-[var(--text-muted)]"
                         }`}
                       >
                         {tab.sub}
@@ -487,14 +485,14 @@ export function AccountModal({
 
           {/* 163 / 126 Sub-selector */}
           {!isEditing && activeGroup === "netease" && (
-            <div className="flex items-center gap-2 rounded-lg border border-zinc-200/80 bg-zinc-50/70 p-1.5 dark:border-zinc-800 dark:bg-zinc-950/50">
+            <div className="flex items-center gap-1 rounded-xl bg-[var(--surface-subtle)] p-1">
               <button
                 type="button"
                 onClick={() => applyPresetDefaults("163", false)}
-                className={`flex-1 rounded-md py-1.5 text-xs font-medium transition-colors ${
+                className={`flex-1 rounded-lg py-1.5 text-xs font-medium transition-colors duration-150 ${
                   provider === "163"
-                    ? "bg-white text-zinc-900 shadow-2xs dark:bg-zinc-800 dark:text-zinc-100"
-                    : "text-zinc-500 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-200"
+                    ? "bg-[var(--surface-elevated)] text-[var(--text-primary)] shadow-2xs"
+                    : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                 }`}
               >
                 163 邮箱 (imap.163.com:993)
@@ -502,10 +500,10 @@ export function AccountModal({
               <button
                 type="button"
                 onClick={() => applyPresetDefaults("126", false)}
-                className={`flex-1 rounded-md py-1.5 text-xs font-medium transition-colors ${
+                className={`flex-1 rounded-lg py-1.5 text-xs font-medium transition-colors duration-150 ${
                   provider === "126"
-                    ? "bg-white text-zinc-900 shadow-2xs dark:bg-zinc-800 dark:text-zinc-100"
-                    : "text-zinc-500 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-200"
+                    ? "bg-[var(--surface-elevated)] text-[var(--text-primary)] shadow-2xs"
+                    : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                 }`}
               >
                 126 邮箱 (imap.126.com:993)
@@ -515,8 +513,8 @@ export function AccountModal({
 
           {/* Provider Inline Setup Guide */}
           {provider === "gmail" && (
-            <div className="flex gap-2.5 rounded-xl border border-blue-200/70 bg-blue-50/60 px-3.5 py-2.5 text-xs leading-relaxed text-blue-900 dark:border-blue-500/20 dark:bg-blue-500/10 dark:text-blue-200">
-              <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-blue-600 dark:text-blue-400" />
+            <div className="flex gap-2.5 rounded-xl border border-[var(--accent-border)] bg-[var(--accent-soft)] px-3.5 py-2.5 text-xs leading-relaxed text-[var(--text-primary)]">
+              <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--accent-soft-fg)]" />
               <div>
                 Gmail 需开启两步验证，并在{" "}
                 <span className="font-medium">
@@ -530,8 +528,8 @@ export function AccountModal({
           )}
 
           {provider === "qq" && (
-            <div className="flex gap-2.5 rounded-xl border border-blue-200/70 bg-blue-50/60 px-3.5 py-2.5 text-xs leading-relaxed text-blue-900 dark:border-blue-500/20 dark:bg-blue-500/10 dark:text-blue-200">
-              <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-blue-600 dark:text-blue-400" />
+            <div className="flex gap-2.5 rounded-xl border border-[var(--accent-border)] bg-[var(--accent-soft)] px-3.5 py-2.5 text-xs leading-relaxed text-[var(--text-primary)]">
+              <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--accent-soft-fg)]" />
               <div>
                 登录网页版 QQ 邮箱 →{" "}
                 <span className="font-medium">
@@ -544,37 +542,38 @@ export function AccountModal({
           )}
 
           {(provider === "163" || provider === "126") && (
-            <div className="flex gap-2.5 rounded-xl border border-emerald-200/70 bg-emerald-50/60 px-3.5 py-2.5 text-xs leading-relaxed text-emerald-900 dark:border-emerald-500/20 dark:bg-emerald-500/10 dark:text-emerald-200">
+            <div className="flex gap-2.5 rounded-xl border border-emerald-500/20 bg-emerald-500/[0.07] px-3.5 py-2.5 text-xs leading-relaxed text-emerald-900 dark:text-emerald-200">
               <Shield className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
               <div>
                 请在网页版网易邮箱开启{" "}
                 <span className="font-medium">IMAP/SMTP 服务</span>{" "}
                 并填入生成的客户端授权密码。MailDock 会自动发送 RFC 2971{" "}
                 <code className="font-mono text-[11px]">IMAP ID</code>{" "}
-                标识，避免网易返回 <code className="font-mono text-[11px]">Unsafe Login</code>。
+                标识，避免网易返回{" "}
+                <code className="font-mono text-[11px]">Unsafe Login</code>。
               </div>
             </div>
           )}
 
           {provider === "outlook" && (
-            <div className="space-y-3 rounded-xl border border-indigo-200/75 bg-indigo-50/50 p-3.5 dark:border-indigo-500/25 dark:bg-indigo-500/10">
+            <div className="space-y-3 rounded-xl border border-[var(--accent-border)] bg-[var(--accent-soft)] p-3.5">
               <div className="flex items-start justify-between gap-2">
-                <div className="text-xs leading-relaxed text-indigo-950 dark:text-indigo-200">
+                <div className="text-xs leading-relaxed text-[var(--text-primary)]">
                   <div className="font-semibold">
                     Outlook / Hotmail OAuth 2.0 PKCE 授权
                   </div>
-                  <p className="mt-0.5 text-[11px] opacity-85">
+                  <p className="mt-0.5 text-[11px] text-[var(--text-secondary)]">
                     直连{" "}
                     <code className="font-mono">
                       outlook.office365.com:993
                     </code>
-                    ，无需明文密码，令牌由本机 DPAPI 加密刷新。
+                    ，无需明文密码，令牌由本机加密刷新。
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={() => setShowAzureGuide((prev) => !prev)}
-                  className="inline-flex shrink-0 items-center gap-1 rounded-md border border-indigo-200 bg-white px-2 py-1 text-[11px] font-medium text-indigo-700 hover:bg-indigo-50 dark:border-indigo-500/30 dark:bg-zinc-900 dark:text-indigo-300 dark:hover:bg-zinc-800"
+                  className="btn-surface inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium"
                 >
                   <span>Azure 配置指南</span>
                   {showAzureGuide ? (
@@ -586,8 +585,8 @@ export function AccountModal({
               </div>
 
               {showAzureGuide && (
-                <div className="space-y-1.5 rounded-lg border border-indigo-200/70 bg-white/85 p-3 text-[11px] leading-relaxed text-zinc-700 dark:border-indigo-500/20 dark:bg-zinc-950/75 dark:text-zinc-300">
-                  <p className="font-medium text-zinc-900 dark:text-zinc-100">
+                <div className="space-y-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-elevated)] p-3 text-[11px] leading-relaxed text-[var(--text-secondary)]">
+                  <p className="font-medium text-[var(--text-primary)]">
                     在 Microsoft Entra / Azure 应用注册（免费）：
                   </p>
                   <ol className="list-decimal space-y-1 pl-4">
@@ -597,11 +596,11 @@ export function AccountModal({
                     <li>
                       在 <span className="font-medium">Authentication</span>{" "}
                       添加平台{" "}
-                      <code className="rounded bg-zinc-100 px-1 py-0.5 font-mono text-[10px] dark:bg-zinc-800">
+                      <code className="rounded bg-[var(--surface-subtle)] px-1 py-0.5 font-mono text-[10px]">
                         Mobile and desktop applications
                       </code>
                       ，重定向 URI 填写{" "}
-                      <code className="rounded bg-zinc-100 px-1 py-0.5 font-mono text-[10px] dark:bg-zinc-800">
+                      <code className="rounded bg-[var(--surface-subtle)] px-1 py-0.5 font-mono text-[10px]">
                         http://localhost
                       </code>{" "}
                       并开启公开客户端流。
@@ -609,11 +608,11 @@ export function AccountModal({
                     <li>
                       在 <span className="font-medium">API permissions</span>{" "}
                       添加委托权限{" "}
-                      <code className="rounded bg-zinc-100 px-1 py-0.5 font-mono text-[10px] dark:bg-zinc-800">
+                      <code className="rounded bg-[var(--surface-subtle)] px-1 py-0.5 font-mono text-[10px]">
                         IMAP.AccessAsUser.All
                       </code>{" "}
                       与{" "}
-                      <code className="rounded bg-zinc-100 px-1 py-0.5 font-mono text-[10px] dark:bg-zinc-800">
+                      <code className="rounded bg-[var(--surface-subtle)] px-1 py-0.5 font-mono text-[10px]">
                         offline_access
                       </code>
                       。
@@ -625,7 +624,7 @@ export function AccountModal({
 
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
                 <div className="sm:col-span-2">
-                  <label className="mb-1 block text-[11px] font-medium text-zinc-700 dark:text-zinc-300">
+                  <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
                     Azure Client ID
                   </label>
                   <input
@@ -633,11 +632,11 @@ export function AccountModal({
                     value={oauthClientId}
                     onChange={(e) => setOauthClientId(e.target.value)}
                     placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
-                    className="h-8.5 w-full rounded-lg border border-zinc-200 bg-white px-2.5 font-mono text-xs text-zinc-900 placeholder-zinc-400 focus:border-indigo-500 focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
+                    className="input-surface h-8.5 w-full rounded-lg px-2.5 font-mono text-xs"
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-[11px] font-medium text-zinc-700 dark:text-zinc-300">
+                  <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
                     账号类型 (Tenant)
                   </label>
                   <select
@@ -647,7 +646,7 @@ export function AccountModal({
                         e.target.value === "common" ? "common" : "consumers"
                       )
                     }
-                    className="h-8.5 w-full rounded-lg border border-zinc-200 bg-white px-2 text-xs text-zinc-900 focus:border-indigo-500 focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
+                    className="input-surface h-8.5 w-full rounded-lg px-2 text-xs"
                   >
                     <option value="consumers">个人账号 (consumers)</option>
                     <option value="common">通用 (common)</option>
@@ -660,7 +659,7 @@ export function AccountModal({
                   type="button"
                   onClick={() => void handleOutlookOAuth()}
                   disabled={oauthAuthorizing}
-                  className="inline-flex h-8.5 items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 text-xs font-medium text-white shadow-2xs transition-colors hover:bg-indigo-700 disabled:opacity-60 dark:bg-indigo-500 dark:hover:bg-indigo-400"
+                  className="btn-accent inline-flex h-8.5 items-center gap-1.5 rounded-lg px-3.5 text-xs font-medium disabled:opacity-60"
                 >
                   {oauthAuthorizing ? (
                     <>
@@ -680,9 +679,9 @@ export function AccountModal({
                 </button>
 
                 {(oauthSessionId || editingAccount?.oauthConnected) && (
-                  <span className="inline-flex items-center gap-1 rounded-md bg-emerald-100 px-2 py-1 text-[11px] font-medium text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300">
+                  <span className="inline-flex items-center gap-1 rounded-md bg-emerald-500/12 px-2 py-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
                     <CheckCircle2 className="h-3.5 w-3.5" />
-                    <span>{oauthSessionId ? "已授权 ✓（新会话）" : "已授权 ✓"}</span>
+                    <span>{oauthSessionId ? "已授权（新会话）" : "已授权"}</span>
                   </span>
                 )}
               </div>
@@ -692,7 +691,7 @@ export function AccountModal({
           {/* Nickname & Color Row */}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
-              <label className="mb-1 block text-xs font-medium text-zinc-700 dark:text-zinc-300">
+              <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
                 邮箱备注 / 别名
               </label>
               <input
@@ -700,15 +699,15 @@ export function AccountModal({
                 value={label}
                 onChange={(e) => setLabel(e.target.value)}
                 placeholder="例如：主力 Gmail、开发号"
-                className="h-9 w-full rounded-lg border border-zinc-200/90 bg-white px-3 text-xs text-zinc-900 placeholder-zinc-400 focus:border-zinc-500 focus:outline-none dark:border-zinc-700/80 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder-zinc-500 dark:focus:border-zinc-500"
+                className="input-surface h-9 w-full rounded-lg px-3 text-xs"
               />
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-medium text-zinc-700 dark:text-zinc-300">
+              <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
                 标识色标
               </label>
-              <div className="flex h-9 items-center gap-2 rounded-lg border border-zinc-200/90 bg-zinc-50/50 px-2.5 dark:border-zinc-700/80 dark:bg-zinc-950/60">
+              <div className="flex h-9 items-center gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-subtle)]/55 px-2.5">
                 {ACCOUNT_COLORS.map((swatch) => {
                   const isPicked =
                     color.toLowerCase() === swatch.toLowerCase();
@@ -720,7 +719,7 @@ export function AccountModal({
                       title={swatch}
                       className={`flex h-5 w-5 items-center justify-center rounded-full transition-transform ${
                         isPicked
-                          ? "scale-110 ring-2 ring-zinc-900 ring-offset-2 ring-offset-white dark:ring-zinc-100 dark:ring-offset-zinc-950"
+                          ? "scale-110 ring-2 ring-[var(--accent)] ring-offset-2 ring-offset-[var(--surface-elevated)]"
                           : "hover:scale-110"
                       }`}
                       style={{ backgroundColor: swatch }}
@@ -737,7 +736,7 @@ export function AccountModal({
 
           {/* Email Address */}
           <div>
-            <label className="mb-1 block text-xs font-medium text-zinc-700 dark:text-zinc-300">
+            <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
               邮箱地址
             </label>
             <input
@@ -758,7 +757,7 @@ export function AccountModal({
                           ? "name@outlook.com"
                           : "user@example.com"
               }
-              className="h-9 w-full rounded-lg border border-zinc-200/90 bg-white px-3 text-xs text-zinc-900 placeholder-zinc-400 focus:border-zinc-500 focus:outline-none disabled:cursor-not-allowed disabled:bg-zinc-100 disabled:text-zinc-500 dark:border-zinc-700/80 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder-zinc-500 dark:disabled:bg-zinc-900 dark:disabled:text-zinc-500"
+              className="input-surface h-9 w-full rounded-lg px-3 text-xs disabled:cursor-not-allowed disabled:bg-[var(--surface-subtle)] disabled:text-[var(--text-muted)]"
             />
           </div>
 
@@ -766,7 +765,7 @@ export function AccountModal({
           {authType === "password" && (
             <div>
               <div className="mb-1 flex items-center justify-between">
-                <label className="text-xs font-medium text-zinc-700 dark:text-zinc-300">
+                <label className="text-xs font-medium text-[var(--text-secondary)]">
                   {provider === "gmail"
                     ? "Google 应用专用密码"
                     : provider === "qq" ||
@@ -776,7 +775,7 @@ export function AccountModal({
                       : "邮箱密码 / 授权码"}
                 </label>
                 {provider === "gmail" && (
-                  <span className="text-[11px] text-zinc-400 dark:text-zinc-500">
+                  <span className="text-[11px] text-[var(--text-faint)]">
                     自动去除空格
                   </span>
                 )}
@@ -798,12 +797,12 @@ export function AccountModal({
                         ? "xxxx xxxx xxxx xxxx"
                         : "请输入 16 位授权码或密码"
                   }
-                  className="h-9 w-full rounded-lg border border-zinc-200/90 bg-white pr-9 pl-3 font-mono text-xs text-zinc-900 placeholder-zinc-400 focus:border-zinc-500 focus:outline-none dark:border-zinc-700/80 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder-zinc-500"
+                  className="input-surface h-9 w-full rounded-lg pr-9 pl-3 font-mono text-xs"
                 />
                 <button
                   type="button"
                   onClick={() => setShowPassword((prev) => !prev)}
-                  className="absolute right-2.5 text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200"
+                  className="absolute right-2.5 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                   title={showPassword ? "隐藏" : "显示"}
                 >
                   {showPassword ? (
@@ -818,9 +817,9 @@ export function AccountModal({
 
           {/* Custom IMAP Server Settings */}
           {provider === "custom" && (
-            <div className="grid grid-cols-12 gap-2.5 rounded-xl border border-zinc-200/80 bg-zinc-50/60 p-3 dark:border-zinc-800 dark:bg-zinc-950/50">
+            <div className="grid grid-cols-12 gap-2.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-subtle)]/45 p-3">
               <div className="col-span-6">
-                <label className="mb-1 block text-[11px] font-medium text-zinc-700 dark:text-zinc-300">
+                <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
                   IMAP 服务器
                 </label>
                 <input
@@ -828,12 +827,12 @@ export function AccountModal({
                   value={imapHost}
                   onChange={(e) => setImapHost(e.target.value)}
                   placeholder="imap.example.com"
-                  className="h-8.5 w-full rounded-lg border border-zinc-200 bg-white px-2.5 font-mono text-xs text-zinc-900 focus:border-zinc-500 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
+                  className="input-surface h-8.5 w-full rounded-lg px-2.5 font-mono text-xs"
                 />
               </div>
 
               <div className="col-span-2">
-                <label className="mb-1 block text-[11px] font-medium text-zinc-700 dark:text-zinc-300">
+                <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
                   端口
                 </label>
                 <input
@@ -842,25 +841,25 @@ export function AccountModal({
                   max={65535}
                   value={imapPort}
                   onChange={(e) => setImapPort(e.target.value)}
-                  className="h-8.5 w-full rounded-lg border border-zinc-200 bg-white px-2 font-mono text-xs text-zinc-900 focus:border-zinc-500 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
+                  className="input-surface h-8.5 w-full rounded-lg px-2 font-mono text-xs"
                 />
               </div>
 
               <div className="col-span-4">
-                <label className="mb-1 block text-[11px] font-medium text-zinc-700 dark:text-zinc-300">
+                <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
                   加密方式
                 </label>
-                <div className="flex h-8.5 rounded-lg border border-zinc-200 bg-white p-0.5 dark:border-zinc-700 dark:bg-zinc-900">
+                <div className="flex h-8.5 rounded-lg bg-[var(--surface-subtle)] p-0.5">
                   <button
                     type="button"
                     onClick={() => {
                       setUseTls(true);
                       if (imapPort === "143") setImapPort("993");
                     }}
-                    className={`flex-1 rounded-md text-[11px] font-medium transition-colors ${
+                    className={`flex-1 rounded-md text-[11px] font-medium transition-colors duration-150 ${
                       useTls
-                        ? "bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-950"
-                        : "text-zinc-500 hover:text-zinc-800 dark:text-zinc-400"
+                        ? "bg-[var(--accent)] text-[var(--accent-fg)]"
+                        : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                     }`}
                   >
                     TLS
@@ -871,10 +870,10 @@ export function AccountModal({
                       setUseTls(false);
                       if (imapPort === "993") setImapPort("143");
                     }}
-                    className={`flex-1 rounded-md text-[11px] font-medium transition-colors ${
+                    className={`flex-1 rounded-md text-[11px] font-medium transition-colors duration-150 ${
                       !useTls
-                        ? "bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-950"
-                        : "text-zinc-500 hover:text-zinc-800 dark:text-zinc-400"
+                        ? "bg-[var(--accent)] text-[var(--accent-fg)]"
+                        : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                     }`}
                   >
                     STARTTLS
@@ -885,13 +884,13 @@ export function AccountModal({
           )}
 
           {/* Per-Account Proxy Toggle & Enabled Toggle */}
-          <div className="space-y-2.5 rounded-xl border border-zinc-200/80 bg-zinc-50/50 px-3.5 py-3 dark:border-zinc-800 dark:bg-zinc-950/40">
+          <div className="space-y-2.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-subtle)]/45 px-3.5 py-3">
             <label className="flex cursor-pointer items-center justify-between gap-3">
               <div>
-                <div className="text-xs font-medium text-zinc-800 dark:text-zinc-200">
+                <div className="text-xs font-medium text-[var(--text-primary)]">
                   此账号走全局代理
                 </div>
-                <div className="mt-0.5 text-[11px] text-zinc-500 dark:text-zinc-400">
+                <div className="mt-0.5 text-[11px] text-[var(--text-muted)]">
                   {settings.proxyEnabled
                     ? `当前代理：${settings.proxyProtocol.toUpperCase()} ${settings.proxyHost}:${settings.proxyPort}`
                     : "全局代理未开启；可在「设置 → 网络代理」中启用"}
@@ -902,26 +901,28 @@ export function AccountModal({
                 role="switch"
                 aria-checked={useProxy}
                 onClick={() => setUseProxy((prev) => !prev)}
-                className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+                className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors duration-150 ${
                   useProxy
-                    ? "bg-zinc-900 dark:bg-zinc-100"
-                    : "bg-zinc-300 dark:bg-zinc-700"
+                    ? "bg-[var(--accent)]"
+                    : "bg-[var(--border-strong)]"
                 }`}
               >
                 <span
-                  className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-xs transition-transform dark:bg-zinc-950 ${
-                    useProxy ? "translate-x-4.5" : "translate-x-1"
+                  className={`inline-block h-3.5 w-3.5 transform rounded-full shadow-xs transition-transform duration-150 ${
+                    useProxy
+                      ? "translate-x-4.5 bg-[var(--accent-fg)]"
+                      : "translate-x-1 bg-white"
                   }`}
                 />
               </button>
             </label>
 
-            <label className="flex cursor-pointer items-center justify-between gap-3 border-t border-zinc-200/70 pt-2.5 dark:border-zinc-800/70">
+            <label className="flex cursor-pointer items-center justify-between gap-3 border-t border-[var(--border-hairline)] pt-2.5">
               <div>
-                <div className="text-xs font-medium text-zinc-800 dark:text-zinc-200">
+                <div className="text-xs font-medium text-[var(--text-primary)]">
                   接收此邮箱的验证码通知
                 </div>
-                <div className="mt-0.5 text-[11px] text-zinc-500 dark:text-zinc-400">
+                <div className="mt-0.5 text-[11px] text-[var(--text-muted)]">
                   收到新验证码时弹出桌面提醒，并在开启协同推送时转发到手机端
                 </div>
               </div>
@@ -930,27 +931,29 @@ export function AccountModal({
                 role="switch"
                 aria-checked={notifyEnabled}
                 onClick={() => setNotifyEnabled((prev) => !prev)}
-                className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+                className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors duration-150 ${
                   notifyEnabled
-                    ? "bg-emerald-600 dark:bg-emerald-500"
-                    : "bg-zinc-300 dark:bg-zinc-700"
+                    ? "bg-[var(--accent)]"
+                    : "bg-[var(--border-strong)]"
                 }`}
               >
                 <span
-                  className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-xs transition-transform ${
-                    notifyEnabled ? "translate-x-4.5" : "translate-x-1"
+                  className={`inline-block h-3.5 w-3.5 transform rounded-full shadow-xs transition-transform duration-150 ${
+                    notifyEnabled
+                      ? "translate-x-4.5 bg-[var(--accent-fg)]"
+                      : "translate-x-1 bg-white"
                   }`}
                 />
               </button>
             </label>
 
             {isEditing && (
-              <label className="flex cursor-pointer items-center justify-between gap-3 border-t border-zinc-200/70 pt-2.5 dark:border-zinc-800/70">
+              <label className="flex cursor-pointer items-center justify-between gap-3 border-t border-[var(--border-hairline)] pt-2.5">
                 <div>
-                  <div className="text-xs font-medium text-zinc-800 dark:text-zinc-200">
+                  <div className="text-xs font-medium text-[var(--text-primary)]">
                     启用自动同步
                   </div>
-                  <div className="mt-0.5 text-[11px] text-zinc-500 dark:text-zinc-400">
+                  <div className="mt-0.5 text-[11px] text-[var(--text-muted)]">
                     暂停后保留本地缓存邮件，但不再后台拉取
                   </div>
                 </div>
@@ -959,15 +962,17 @@ export function AccountModal({
                   role="switch"
                   aria-checked={enabled}
                   onClick={() => setEnabled((prev) => !prev)}
-                  className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+                  className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors duration-150 ${
                     enabled
-                      ? "bg-zinc-900 dark:bg-zinc-100"
-                      : "bg-zinc-300 dark:bg-zinc-700"
+                      ? "bg-[var(--accent)]"
+                      : "bg-[var(--border-strong)]"
                   }`}
                 >
                   <span
-                    className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-xs transition-transform dark:bg-zinc-950 ${
-                      enabled ? "translate-x-4.5" : "translate-x-1"
+                    className={`inline-block h-3.5 w-3.5 transform rounded-full shadow-xs transition-transform duration-150 ${
+                      enabled
+                        ? "translate-x-4.5 bg-[var(--accent-fg)]"
+                        : "translate-x-1 bg-white"
                     }`}
                   />
                 </button>
@@ -980,8 +985,8 @@ export function AccountModal({
             <div
               className={`flex items-start gap-2.5 rounded-xl border px-3.5 py-2.5 text-xs ${
                 testResult.ok
-                  ? "border-emerald-200/90 bg-emerald-50/80 text-emerald-900 dark:border-emerald-500/25 dark:bg-emerald-500/10 dark:text-emerald-200"
-                  : "border-red-200/90 bg-red-50/80 text-red-900 dark:border-red-500/25 dark:bg-red-500/10 dark:text-red-200"
+                  ? "border-emerald-500/25 bg-emerald-500/[0.08] text-emerald-900 dark:text-emerald-200"
+                  : "border-red-500/25 bg-red-500/[0.08] text-red-700 dark:text-red-300"
               }`}
             >
               {testResult.ok ? (
@@ -1012,7 +1017,7 @@ export function AccountModal({
 
           {/* Inline Form Validation / API Error */}
           {formError && (
-            <div className="flex items-start gap-2 rounded-xl border border-red-200/90 bg-red-50/80 px-3.5 py-2.5 text-xs text-red-800 dark:border-red-500/25 dark:bg-red-500/10 dark:text-red-300">
+            <div className="flex items-start gap-2 rounded-xl border border-red-500/25 bg-red-500/[0.08] px-3.5 py-2.5 text-xs text-red-700 dark:text-red-300">
               <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
               <span className="break-words">{formError}</span>
             </div>
@@ -1020,13 +1025,13 @@ export function AccountModal({
         </form>
 
         {/* Modal Footer */}
-        <div className="flex shrink-0 items-center justify-between gap-2 border-t border-zinc-200/80 bg-zinc-50/70 px-5 py-3.5 dark:border-zinc-800 dark:bg-zinc-950/60">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-t border-[var(--border-hairline)] bg-[var(--surface-rail)]/65 px-5 py-3.5">
           <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={() => void handleTestConnection()}
               disabled={testing || saving || deleting || oauthAuthorizing}
-              className="inline-flex h-8.5 items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3 text-xs font-medium text-zinc-700 transition-colors hover:bg-zinc-100 disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
+              className="btn-surface inline-flex h-8.5 items-center gap-1.5 rounded-lg px-3 text-xs font-medium disabled:opacity-50"
             >
               {testing ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -1041,7 +1046,7 @@ export function AccountModal({
                 type="button"
                 onClick={() => setConfirmDelete(true)}
                 disabled={saving || deleting}
-                className="inline-flex h-8.5 items-center gap-1 rounded-lg px-2.5 text-xs font-medium text-red-600 transition-colors hover:bg-red-50 disabled:opacity-50 dark:text-red-400 dark:hover:bg-red-500/10"
+                className="inline-flex h-8.5 items-center gap-1 rounded-lg px-2.5 text-xs font-medium text-red-600 transition-colors hover:bg-red-500/10 disabled:opacity-50 dark:text-red-400"
               >
                 <Trash2 className="h-3.5 w-3.5" />
                 <span>删除</span>
@@ -1049,7 +1054,7 @@ export function AccountModal({
             )}
 
             {isEditing && confirmDelete && (
-              <div className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2 py-1 dark:border-red-500/30 dark:bg-red-500/10">
+              <div className="inline-flex items-center gap-1 rounded-lg border border-red-500/30 bg-red-500/10 px-2 py-1">
                 <button
                   type="button"
                   onClick={() => void handleDelete()}
@@ -1063,7 +1068,7 @@ export function AccountModal({
                   type="button"
                   onClick={() => setConfirmDelete(false)}
                   disabled={deleting}
-                  className="rounded px-1.5 py-0.5 text-[11px] text-zinc-600 hover:bg-zinc-200/70 dark:text-zinc-300 dark:hover:bg-zinc-800"
+                  className="rounded px-1.5 py-0.5 text-[11px] text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]"
                 >
                   取消
                 </button>
@@ -1076,7 +1081,7 @@ export function AccountModal({
               type="button"
               onClick={onClose}
               disabled={saving || deleting || oauthAuthorizing}
-              className="inline-flex h-8.5 items-center rounded-lg px-3 text-xs font-medium text-zinc-600 transition-colors hover:bg-zinc-200/60 hover:text-zinc-900 disabled:opacity-50 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+              className="inline-flex h-8.5 items-center rounded-lg px-3 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] disabled:opacity-50"
             >
               取消
             </button>
@@ -1084,7 +1089,7 @@ export function AccountModal({
               type="submit"
               form="account-modal-form"
               disabled={saving || deleting || oauthAuthorizing}
-              className="inline-flex h-8.5 items-center gap-1.5 rounded-lg bg-zinc-900 px-4 text-xs font-medium text-white shadow-2xs transition-colors hover:bg-zinc-800 disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200"
+              className="btn-accent inline-flex h-8.5 items-center gap-1.5 rounded-lg px-4 text-xs font-medium disabled:opacity-50"
             >
               {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
               <span>{isEditing ? "保存修改" : "添加邮箱"}</span>

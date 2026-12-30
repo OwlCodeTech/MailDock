@@ -224,28 +224,28 @@ export const MessageList = forwardRef<HTMLInputElement, MessageListProps>(
     return (
       <section
         style={{ width }}
-        className="flex h-full shrink-0 flex-col border-r border-zinc-200/80 bg-white dark:border-zinc-800/80 dark:bg-zinc-900/60"
+        className="flex h-full shrink-0 flex-col border-r border-[var(--border-hairline)] bg-[var(--surface-list)]"
       >
         {/* Pane Header */}
-        <div className="flex h-13 shrink-0 items-center justify-between gap-2 border-b border-zinc-200/70 px-4 dark:border-zinc-800/70">
+        <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-hairline)] px-4">
           <div className="flex min-w-0 items-center gap-2">
             {selectedAccount && (
               <span
-                className="h-2.5 w-2.5 shrink-0 rounded-full"
+                className="h-2 w-2 shrink-0 rounded-full"
                 style={{ backgroundColor: selectedAccount.color }}
               />
             )}
             {selectedGroupMeta && (
               <span
-                className={`inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-md px-1 font-mono text-[9.5px] leading-none font-bold ${selectedGroupMeta.glyphClass}`}
+                className={`inline-flex h-4.5 min-w-4.5 shrink-0 items-center justify-center rounded px-1 font-mono text-[9px] leading-none font-bold ${selectedGroupMeta.glyphClass}`}
               >
                 {selectedGroupMeta.glyph}
               </span>
             )}
-            <h2 className="truncate text-[14px] font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
+            <h2 className="truncate text-[13.5px] font-semibold tracking-tight text-[var(--text-primary)]">
               {scopeTitle}
             </h2>
-            <span className="shrink-0 rounded-md bg-zinc-100 px-1.5 py-0.5 font-mono text-[11px] font-medium tabular-nums text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400">
+            <span className="shrink-0 font-mono text-[11px] tabular-nums text-[var(--text-faint)]">
               {messages.length}
             </span>
           </div>
@@ -255,36 +255,36 @@ export const MessageList = forwardRef<HTMLInputElement, MessageListProps>(
             onClick={onMarkAllRead}
             disabled={!hasUnreadInList || accounts.length === 0}
             title="将当前视图的邮件全部标记为已读"
-            className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-xs font-medium text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-zinc-900 disabled:cursor-not-allowed disabled:opacity-40 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+            className="focus-accent inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-xs font-medium text-[var(--text-muted)] transition-colors duration-150 hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-35"
           >
             <CheckCheck className="h-3.5 w-3.5" />
             <span>全部已读</span>
           </button>
         </div>
 
-        {/* Search & Subtle Category Filter Strip */}
-        <div className="shrink-0 space-y-2 border-b border-zinc-200/70 px-3 py-2.5 dark:border-zinc-800/70">
+        {/* Search & Streamlined Category Filter Strip */}
+        <div className="shrink-0 space-y-2 border-b border-[var(--border-hairline)] px-3 py-2.5">
           <div className="relative flex items-center">
-            <Search className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-zinc-400 dark:text-zinc-500" />
+            <Search className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-[var(--text-faint)]" />
             <input
               ref={searchInputRef}
               type="text"
               value={searchQuery}
               onChange={(e) => onSearchChange(e.target.value)}
               placeholder="搜索发件人、主题、正文或验证码..."
-              className="h-8 w-full rounded-lg border border-zinc-200/90 bg-zinc-50/80 pr-14 pl-8 text-xs text-zinc-900 placeholder-zinc-400 transition-colors focus:border-zinc-400 focus:bg-white focus:outline-none dark:border-zinc-800 dark:bg-zinc-950/70 dark:text-zinc-100 dark:placeholder-zinc-500 dark:focus:border-zinc-600 dark:focus:bg-zinc-950"
+              className="h-8 w-full rounded-lg border border-transparent bg-[var(--surface-subtle)] pr-14 pl-8 text-xs text-[var(--text-primary)] placeholder-[var(--text-faint)] transition-all duration-150 focus:border-[var(--accent)] focus:bg-[var(--surface-elevated)] focus:shadow-[0_0_0_2.5px_var(--accent-soft)] focus:outline-none"
             />
             {searchQuery ? (
               <button
                 type="button"
                 onClick={() => onSearchChange("")}
                 title="清空搜索"
-                className="absolute right-2 inline-flex h-5 w-5 items-center justify-center rounded text-zinc-400 hover:bg-zinc-200/70 hover:text-zinc-700 dark:hover:bg-zinc-800 dark:hover:text-zinc-200"
+                className="absolute right-2 inline-flex h-5 w-5 items-center justify-center rounded text-[var(--text-muted)] hover:bg-[var(--surface-subtle-hover)] hover:text-[var(--text-primary)]"
               >
                 <X className="h-3 w-3" />
               </button>
             ) : (
-              <kbd className="pointer-events-none absolute right-2 rounded border border-zinc-200/90 bg-white px-1.5 py-0.5 font-mono text-[10px] text-zinc-400 dark:border-zinc-700/80 dark:bg-zinc-900 dark:text-zinc-500">
+              <kbd className="pointer-events-none absolute right-2 rounded border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-faint)]">
                 Ctrl K
               </kbd>
             )}
@@ -305,10 +305,10 @@ export const MessageList = forwardRef<HTMLInputElement, MessageListProps>(
                     role="tab"
                     aria-selected={active}
                     onClick={() => onSelectCategory(tab.id)}
-                    className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-medium transition-colors ${
+                    className={`shrink-0 rounded-md px-2 py-0.5 text-[11px] font-medium transition-colors duration-150 ${
                       active
-                        ? "bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-950"
-                        : "text-zinc-500 hover:bg-zinc-100 hover:text-zinc-800 dark:text-zinc-400 dark:hover:bg-zinc-800/80 dark:hover:text-zinc-200"
+                        ? "bg-[var(--accent)] text-[var(--accent-fg)]"
+                        : "text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
                     }`}
                   >
                     {tab.label}
@@ -318,7 +318,7 @@ export const MessageList = forwardRef<HTMLInputElement, MessageListProps>(
             </div>
 
             {selectedAccount?.email && (
-              <span className="hidden truncate font-mono text-[10px] text-zinc-400 sm:inline dark:text-zinc-500">
+              <span className="hidden truncate font-mono text-[10px] text-[var(--text-faint)] sm:inline">
                 {selectedAccount.email}
               </span>
             )}
@@ -327,7 +327,7 @@ export const MessageList = forwardRef<HTMLInputElement, MessageListProps>(
 
         {/* Sync Error Diagnostic Banner */}
         {firstFailure && (
-          <div className="shrink-0 border-b border-red-200/80 bg-red-50/85 px-3 py-2 dark:border-red-500/20 dark:bg-red-500/10">
+          <div className="shrink-0 border-b border-red-500/20 bg-red-500/[0.06] px-3.5 py-2.5 dark:bg-red-500/10">
             <div className="flex items-start gap-2">
               <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-red-600 dark:text-red-400" />
               <div className="min-w-0 flex-1">
@@ -336,7 +336,7 @@ export const MessageList = forwardRef<HTMLInputElement, MessageListProps>(
                     {firstFailure.account.label} 同步失败
                   </span>
                   {failingAccounts.length > 1 && (
-                    <span className="rounded-full bg-red-200/80 px-1.5 py-0.25 text-[10px] font-medium text-red-800 dark:bg-red-500/25 dark:text-red-200">
+                    <span className="text-[10.5px] font-medium text-red-700/80 dark:text-red-300/80">
                       +{failingAccounts.length - 1} 个其他报错
                     </span>
                   )}
@@ -347,12 +347,12 @@ export const MessageList = forwardRef<HTMLInputElement, MessageListProps>(
                 >
                   {firstFailure.error}
                 </p>
-                <div className="mt-1.5 flex items-center gap-1.5">
+                <div className="mt-1.5 flex items-center gap-2">
                   <button
                     type="button"
                     onClick={() => onRetryAccount(firstFailure.account.id)}
                     disabled={isRetryingFirst || !firstFailure.account.enabled}
-                    className="inline-flex h-6 items-center gap-1 rounded-md border border-red-300/80 bg-white px-2 text-[11px] font-medium text-red-700 transition-colors hover:bg-red-50 disabled:opacity-50 dark:border-red-500/35 dark:bg-red-950/40 dark:text-red-200 dark:hover:bg-red-950/70"
+                    className="inline-flex h-6 items-center gap-1 rounded-md border border-red-500/30 bg-[var(--surface-elevated)] px-2 text-[11px] font-medium text-red-700 transition-colors hover:bg-red-50 disabled:opacity-50 dark:text-red-200 dark:hover:bg-red-950/60"
                   >
                     <RefreshCw
                       className={`h-3 w-3 ${isRetryingFirst ? "animate-spin" : ""}`}
@@ -362,7 +362,7 @@ export const MessageList = forwardRef<HTMLInputElement, MessageListProps>(
                   <button
                     type="button"
                     onClick={() => onEditAccount(firstFailure.account)}
-                    className="inline-flex h-6 items-center gap-1 rounded-md px-2 text-[11px] font-medium text-red-700/90 transition-colors hover:bg-red-100/80 dark:text-red-300 dark:hover:bg-red-500/20"
+                    className="inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-[11px] font-medium text-red-700/90 transition-colors hover:bg-red-500/10 dark:text-red-300"
                   >
                     <Settings2 className="h-3 w-3" />
                     <span>修改配置</span>
@@ -381,29 +381,28 @@ export const MessageList = forwardRef<HTMLInputElement, MessageListProps>(
           {accounts.length === 0 ? (
             /* Zero Accounts Onboarding Empty State */
             <div className="flex h-full flex-col items-center justify-center px-6 py-8 text-center">
-              <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-zinc-200/80 bg-zinc-50 text-zinc-700 shadow-2xs dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-200">
+              <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[var(--surface-subtle)] text-[var(--text-secondary)]">
                 <Inbox className="h-5 w-5" />
               </div>
-              <h3 className="mt-4 text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+              <h3 className="mt-4 text-sm font-semibold text-[var(--text-primary)]">
                 开始聚合你的邮箱
               </h3>
-              <p className="mt-1.5 text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">
-                所有凭据仅使用 Windows DPAPI 加密存储在本地，直连官方 IMAP
-                服务器，自动提取登录验证码。
+              <p className="mt-1.5 max-w-[240px] text-xs leading-relaxed text-[var(--text-muted)]">
+                添加常用邮箱账号，在一个窗口中统一收信并自动识别验证码。
               </p>
 
               <button
                 type="button"
                 onClick={() => onAddAccountWithPreset()}
-                className="mt-5 inline-flex h-9 items-center gap-1.5 rounded-lg bg-zinc-900 px-4 text-xs font-medium text-white shadow-xs transition-colors hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200"
+                className="btn-accent mt-5 inline-flex h-8.5 items-center gap-1.5 rounded-lg px-4 text-xs font-medium"
               >
                 <Plus className="h-3.5 w-3.5" />
                 <span>添加第一个邮箱</span>
               </button>
 
-              <div className="mt-6 w-full border-t border-zinc-200/70 pt-5 dark:border-zinc-800/70">
-                <p className="mb-2.5 text-[11px] font-medium text-zinc-400 dark:text-zinc-500">
-                  快速选择邮箱服务商
+              <div className="mt-6 w-full border-t border-[var(--border-hairline)] pt-4">
+                <p className="mb-2.5 text-[11px] text-[var(--text-faint)]">
+                  常用服务商
                 </p>
                 <div className="flex flex-wrap justify-center gap-1.5">
                   {QUICK_PROVIDERS.map((p) => (
@@ -411,7 +410,7 @@ export const MessageList = forwardRef<HTMLInputElement, MessageListProps>(
                       key={p.id}
                       type="button"
                       onClick={() => onAddAccountWithPreset(p.id)}
-                      className="inline-flex items-center gap-1.5 rounded-md border border-zinc-200/90 bg-zinc-50/70 px-2.5 py-1 text-[11px] font-medium text-zinc-700 transition-colors hover:border-zinc-300 hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:border-zinc-700 dark:hover:bg-zinc-800"
+                      className="btn-surface inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[11px] font-medium"
                     >
                       <span
                         className="h-1.5 w-1.5 rounded-full"
@@ -425,15 +424,15 @@ export const MessageList = forwardRef<HTMLInputElement, MessageListProps>(
             </div>
           ) : isLoading && messages.length === 0 ? (
             /* Subtle loading skeletons */
-            <div className="divide-y divide-zinc-100 dark:divide-zinc-800/60">
+            <div className="divide-y divide-[var(--border-hairline)]">
               {[0, 1, 2, 3, 4].map((idx) => (
                 <div key={idx} className="space-y-2 px-4 py-3.5">
                   <div className="flex items-center justify-between">
-                    <div className="h-3 w-28 animate-pulse rounded bg-zinc-200/70 dark:bg-zinc-800" />
-                    <div className="h-3 w-12 animate-pulse rounded bg-zinc-200/60 dark:bg-zinc-800/80" />
+                    <div className="h-3 w-28 animate-pulse rounded bg-[var(--surface-subtle)]" />
+                    <div className="h-3 w-12 animate-pulse rounded bg-[var(--surface-subtle)]" />
                   </div>
-                  <div className="h-3.5 w-3/4 animate-pulse rounded bg-zinc-200/80 dark:bg-zinc-800" />
-                  <div className="h-3 w-full animate-pulse rounded bg-zinc-100 dark:bg-zinc-800/50" />
+                  <div className="h-3.5 w-3/4 animate-pulse rounded bg-[var(--surface-subtle)]" />
+                  <div className="h-3 w-full animate-pulse rounded bg-[var(--surface-subtle)] opacity-70" />
                 </div>
               ))}
             </div>
@@ -441,40 +440,40 @@ export const MessageList = forwardRef<HTMLInputElement, MessageListProps>(
             /* Zero Matching Messages Empty State */
             <div className="flex h-full flex-col items-center justify-center px-6 py-8 text-center">
               <div
-                className={`flex h-11 w-11 items-center justify-center rounded-xl border ${
+                className={`flex h-10 w-10 items-center justify-center rounded-xl ${
                   !hasActiveFilter && quickView === "starred"
-                    ? "border-amber-200/80 bg-amber-50/80 text-amber-500 dark:border-amber-500/25 dark:bg-amber-500/10 dark:text-amber-400"
+                    ? "bg-amber-500/10 text-amber-500 dark:text-amber-400"
                     : !hasActiveFilter && quickView === "unread"
-                      ? "border-emerald-200/80 bg-emerald-50/80 text-emerald-600 dark:border-emerald-500/25 dark:bg-emerald-500/10 dark:text-emerald-400"
-                      : "border-zinc-200/80 bg-zinc-50 text-zinc-400 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-500"
+                      ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+                      : "bg-[var(--surface-subtle)] text-[var(--text-muted)]"
                 }`}
               >
                 {hasActiveFilter && activeCategory === "otp" ? (
-                  <KeyRound className="h-5 w-5" />
+                  <KeyRound className="h-4.5 w-4.5" />
                 ) : !hasActiveFilter && quickView === "starred" ? (
-                  <Star className="h-5 w-5" />
+                  <Star className="h-4.5 w-4.5" />
                 ) : !hasActiveFilter && quickView === "unread" ? (
-                  <CheckCircle2 className="h-5 w-5" />
+                  <CheckCircle2 className="h-4.5 w-4.5" />
                 ) : (
-                  <Inbox className="h-5 w-5" />
+                  <Inbox className="h-4.5 w-4.5" />
                 )}
               </div>
-              <p className="mt-3 text-sm font-medium text-zinc-800 dark:text-zinc-200">
+              <p className="mt-3 text-sm font-medium text-[var(--text-primary)]">
                 {hasActiveFilter
                   ? "没有匹配的邮件"
                   : quickView === "starred"
                     ? "暂无星标邮件"
                     : quickView === "unread"
-                      ? "太棒了，所有邮件均已阅读 ✓"
+                      ? "所有邮件均已阅读"
                       : `${folderLabel}暂时为空`}
               </p>
-              <p className="mt-1 max-w-[260px] text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">
+              <p className="mt-1 max-w-[250px] text-xs leading-relaxed text-[var(--text-muted)]">
                 {hasActiveFilter
                   ? "尝试更换关键词或清除筛选条件"
                   : quickView === "starred"
                     ? "给重要邮件加星标（如激活码、账单、恢复码），本地将永久保留且不会被自动清理。"
                     : quickView === "unread"
-                      ? "当前范围下没有未读邮件，点击下方可检查新邮件"
+                      ? "当前范围下没有未读邮件"
                       : "点击下方按钮立即拉取最新邮件"}
               </p>
               <div className="mt-4 flex items-center gap-2">
@@ -482,7 +481,7 @@ export const MessageList = forwardRef<HTMLInputElement, MessageListProps>(
                   <button
                     type="button"
                     onClick={onClearFilters}
-                    className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3 text-xs font-medium text-zinc-700 transition-colors hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
+                    className="btn-surface inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-medium"
                   >
                     <X className="h-3.5 w-3.5" />
                     <span>清除筛选</span>
@@ -493,7 +492,7 @@ export const MessageList = forwardRef<HTMLInputElement, MessageListProps>(
                     type="button"
                     onClick={onRefresh}
                     disabled={isSyncing}
-                    className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-zinc-900 px-3 text-xs font-medium text-white transition-colors hover:bg-zinc-800 disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200"
+                    className="btn-accent inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-medium disabled:opacity-50"
                   >
                     <RefreshCw
                       className={`h-3.5 w-3.5 ${isSyncing ? "animate-spin" : ""}`}
@@ -504,7 +503,7 @@ export const MessageList = forwardRef<HTMLInputElement, MessageListProps>(
               </div>
             </div>
           ) : (
-            <div className="divide-y divide-zinc-200/60 dark:divide-zinc-800/60">
+            <div className="divide-y divide-[var(--border-hairline)]">
               {messages.map((msg) => {
                 const isSelected = msg.id === selectedMessageId;
                 const isUnread = !msg.isReadLocal;
@@ -528,17 +527,17 @@ export const MessageList = forwardRef<HTMLInputElement, MessageListProps>(
                         onSelectMessage(msg);
                       }
                     }}
-                    className={`group relative cursor-pointer px-3.5 py-3 text-left transition-colors ${
+                    className={`group relative cursor-pointer px-4 py-3 text-left transition-colors duration-120 ${
                       isSelected
-                        ? "bg-blue-50/75 dark:bg-blue-500/10"
-                        : "hover:bg-zinc-50/95 dark:hover:bg-zinc-800/45"
+                        ? "bg-[var(--accent-soft)]"
+                        : "hover:bg-[var(--surface-hover)]"
                     }`}
                   >
-                    {/* Active Selected Indicator or Unread Security Left Accent */}
+                    {/* Active Selected Bar or Unread Security Left Accent */}
                     {isSelected ? (
-                      <span className="absolute inset-y-1.5 left-0 w-[3px] rounded-r-full bg-blue-600 dark:bg-blue-400" />
+                      <span className="absolute inset-y-2 left-0 w-[2.5px] rounded-r-full bg-[var(--accent)]" />
                     ) : isSecurityUnread ? (
-                      <span className="absolute inset-y-2 left-0 w-[2.5px] rounded-r-full bg-amber-400/85 dark:bg-amber-400/75" />
+                      <span className="absolute inset-y-2.5 left-0 w-[2px] rounded-r-full bg-amber-500/80" />
                     ) : null}
 
                     {/* Row 1: Unread dot + Sender + Star + Timestamp */}
@@ -546,15 +545,15 @@ export const MessageList = forwardRef<HTMLInputElement, MessageListProps>(
                       <div className="flex min-w-0 items-center gap-1.5">
                         {isUnread && (
                           <span
-                            className="h-1.5 w-1.5 shrink-0 rounded-full bg-blue-600 dark:bg-blue-400"
+                            className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--accent)]"
                             aria-label="未读"
                           />
                         )}
                         <span
                           className={`truncate text-[13px] leading-snug ${
                             isUnread
-                              ? "font-semibold text-zinc-950 dark:text-zinc-50"
-                              : "font-medium text-zinc-700 dark:text-zinc-300"
+                              ? "font-semibold text-[var(--text-primary)]"
+                              : "font-medium text-[var(--text-secondary)]"
                           }`}
                         >
                           {senderLabel}
@@ -575,10 +574,10 @@ export const MessageList = forwardRef<HTMLInputElement, MessageListProps>(
                               ? "取消星标（取消免清理保护）"
                               : "加星标（本地永久保留，免自动清理）"
                           }
-                          className={`inline-flex h-5 w-5 items-center justify-center rounded transition-all ${
+                          className={`inline-flex h-5 w-5 items-center justify-center rounded transition-all duration-120 ${
                             msg.isStarred
                               ? "text-amber-500 opacity-100 hover:bg-amber-500/10 dark:text-amber-400"
-                              : "text-zinc-400 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:bg-zinc-200/70 hover:text-amber-500 dark:text-zinc-500 dark:hover:bg-zinc-800 dark:hover:text-amber-400"
+                              : "text-[var(--text-faint)] opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:bg-[var(--surface-subtle-hover)] hover:text-amber-500"
                           }`}
                         >
                           <Star
@@ -589,7 +588,7 @@ export const MessageList = forwardRef<HTMLInputElement, MessageListProps>(
                             }`}
                           />
                         </button>
-                        <span className="font-mono text-[11px] tabular-nums text-zinc-400 dark:text-zinc-500">
+                        <span className="font-mono text-[11px] tabular-nums text-[var(--text-faint)]">
                           {formatRelativeTime(msg.dateTs)}
                         </span>
                       </div>
@@ -599,8 +598,8 @@ export const MessageList = forwardRef<HTMLInputElement, MessageListProps>(
                     <div
                       className={`mt-1 truncate text-[13px] leading-snug ${
                         isUnread
-                          ? "font-medium text-zinc-900 dark:text-zinc-100"
-                          : "text-zinc-600 dark:text-zinc-400"
+                          ? "font-medium text-[var(--text-primary)]"
+                          : "text-[var(--text-secondary)]"
                       }`}
                     >
                       {msg.subject.trim() || "(无主题)"}
@@ -608,15 +607,15 @@ export const MessageList = forwardRef<HTMLInputElement, MessageListProps>(
 
                     {/* Row 3: Snippet */}
                     {msg.snippet.trim() && (
-                      <p className="mt-1 truncate text-xs leading-relaxed text-zinc-500 dark:text-zinc-500">
+                      <p className="mt-0.5 truncate text-xs leading-relaxed text-[var(--text-muted)]">
                         {msg.snippet}
                       </p>
                     )}
 
-                    {/* Row 4: Account Badge + Smart Category Cues + Freshness-Aware OTP Pill */}
+                    {/* Row 4: Quiet Account & Subtle Micro-Indicators + Calm OTP Chip */}
                     <div className="mt-2 flex flex-wrap items-center justify-between gap-1.5">
-                      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                        <span className="inline-flex max-w-[125px] items-center gap-1.5 rounded-md border border-zinc-200/75 bg-zinc-50/90 px-1.5 py-0.5 text-[10px] font-medium text-zinc-600 dark:border-zinc-800 dark:bg-zinc-900/90 dark:text-zinc-400">
+                      <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 text-[10.5px] text-[var(--text-muted)]">
+                        <span className="inline-flex max-w-[125px] items-center gap-1.5">
                           <span
                             className="h-1.5 w-1.5 shrink-0 rounded-full"
                             style={{ backgroundColor: msg.accountColor }}
@@ -625,36 +624,36 @@ export const MessageList = forwardRef<HTMLInputElement, MessageListProps>(
                         </span>
 
                         {quickView !== "folder" && msg.folder !== "inbox" && (
-                          <span className="inline-flex items-center rounded-md border border-zinc-200/70 bg-zinc-100/75 px-1.5 py-0.5 text-[10px] font-medium text-zinc-500 dark:border-zinc-800 dark:bg-zinc-800/80 dark:text-zinc-400">
+                          <span className="text-[var(--text-faint)]">
                             {FOLDER_META[msg.folder].shortLabel}
                           </span>
                         )}
 
                         {msg.category === "security" && (
-                          <span className="inline-flex items-center gap-1 rounded-md border border-amber-200/80 bg-amber-50/90 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:border-amber-500/25 dark:bg-amber-500/10 dark:text-amber-300">
-                            <ShieldAlert className="h-2.5 w-2.5 shrink-0" />
-                            <span>安全提醒</span>
+                          <span className="inline-flex items-center gap-1 text-amber-700/90 dark:text-amber-400/90">
+                            <ShieldAlert className="h-3 w-3 shrink-0" />
+                            <span>安全</span>
                           </span>
                         )}
 
                         {msg.category === "billing" && (
-                          <span className="inline-flex items-center gap-1 rounded-md border border-violet-200/80 bg-violet-50/90 px-1.5 py-0.5 text-[10px] font-medium text-violet-700 dark:border-violet-500/25 dark:bg-violet-500/10 dark:text-violet-300">
-                            <Receipt className="h-2.5 w-2.5 shrink-0" />
+                          <span className="inline-flex items-center gap-1 text-[var(--text-muted)]">
+                            <Receipt className="h-3 w-3 shrink-0" />
                             <span>账单</span>
                           </span>
                         )}
 
                         {msg.category === "order" && (
-                          <span className="inline-flex items-center gap-1 rounded-md border border-sky-200/80 bg-sky-50/90 px-1.5 py-0.5 text-[10px] font-medium text-sky-700 dark:border-sky-500/25 dark:bg-sky-500/10 dark:text-sky-300">
-                            <Package className="h-2.5 w-2.5 shrink-0" />
-                            <span>物流/订单</span>
+                          <span className="inline-flex items-center gap-1 text-[var(--text-muted)]">
+                            <Package className="h-3 w-3 shrink-0" />
+                            <span>订单</span>
                           </span>
                         )}
 
                         {msg.hasActionLink && !msg.otpCode && (
-                          <span className="inline-flex items-center gap-1 rounded-md border border-blue-200/80 bg-blue-50/90 px-1.5 py-0.5 text-[10px] font-medium text-blue-700 dark:border-blue-500/25 dark:bg-blue-500/10 dark:text-blue-300">
-                            <Link2 className="h-2.5 w-2.5 shrink-0" />
-                            <span>验证链接</span>
+                          <span className="inline-flex items-center gap-1 text-[var(--accent-soft-fg)]">
+                            <Link2 className="h-3 w-3 shrink-0" />
+                            <span>链接</span>
                           </span>
                         )}
                       </div>
@@ -662,26 +661,22 @@ export const MessageList = forwardRef<HTMLInputElement, MessageListProps>(
                       {msg.otpCode && (
                         <div
                           onClick={(e) => e.stopPropagation()}
-                          className={`inline-flex items-center gap-1.5 rounded-md border py-0.5 pr-1 pl-2 shadow-2xs transition-colors ${
+                          className={`inline-flex items-center gap-1.5 rounded-md border py-0.5 pr-1 pl-2 transition-colors duration-150 ${
                             freshOtp
-                              ? "border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-500/40 dark:bg-emerald-500/15 dark:text-emerald-200"
-                              : "border-zinc-200 bg-zinc-100/80 text-zinc-600 dark:border-zinc-700/80 dark:bg-zinc-800/80 dark:text-zinc-400"
+                              ? "border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-soft-fg)]"
+                              : "border-[var(--border-hairline)] bg-[var(--surface-subtle)] text-[var(--text-muted)]"
                           }`}
                         >
                           {freshOtp && (
-                            <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
-                              <span className="relative flex h-1.5 w-1.5">
-                                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
-                                <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                              </span>
-                              <span>新</span>
+                            <span className="text-[10px] font-semibold tracking-tight opacity-85">
+                              新
                             </span>
                           )}
                           <span
                             className={`font-mono text-[12px] tracking-wider tabular-nums ${
                               freshOtp
-                                ? "font-semibold text-emerald-800 dark:text-emerald-200"
-                                : "font-medium text-zinc-600 dark:text-zinc-400"
+                                ? "font-semibold text-[var(--accent-soft-fg)]"
+                                : "font-medium text-[var(--text-secondary)]"
                             }`}
                           >
                             {formatOtpDisplay(msg.otpCode)}
@@ -691,12 +686,12 @@ export const MessageList = forwardRef<HTMLInputElement, MessageListProps>(
                             onClick={(e) =>
                               void handleCardCopy(e, msg.id, msg.otpCode!)
                             }
-                            className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium transition-colors ${
+                            className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium transition-colors duration-120 ${
                               isCopied
-                                ? "bg-emerald-600 text-white dark:bg-emerald-500 dark:text-zinc-950"
+                                ? "bg-[var(--accent)] text-[var(--accent-fg)]"
                                 : freshOtp
-                                  ? "bg-emerald-600/12 text-emerald-800 hover:bg-emerald-600 hover:text-white dark:bg-emerald-400/15 dark:text-emerald-200 dark:hover:bg-emerald-400 dark:hover:text-zinc-950"
-                                  : "bg-zinc-200/75 text-zinc-600 hover:bg-zinc-300/80 hover:text-zinc-900 dark:bg-zinc-700/70 dark:text-zinc-300 dark:hover:bg-zinc-600 dark:hover:text-zinc-100"
+                                  ? "bg-[var(--accent)]/12 text-[var(--accent-soft-fg)] hover:bg-[var(--accent)] hover:text-[var(--accent-fg)]"
+                                  : "text-[var(--text-secondary)] hover:bg-[var(--surface-subtle-hover)] hover:text-[var(--text-primary)]"
                             }`}
                           >
                             {isCopied ? (
@@ -719,13 +714,13 @@ export const MessageList = forwardRef<HTMLInputElement, MessageListProps>(
               })}
 
               {/* Pagination Footer */}
-              <div className="flex items-center justify-center px-4 py-3">
+              <div className="flex items-center justify-center px-4 py-3.5">
                 {hasMore ? (
                   <button
                     type="button"
                     onClick={onLoadMore}
                     disabled={isLoadingMore}
-                    className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-zinc-200/90 bg-zinc-50/80 px-4 text-xs font-medium text-zinc-700 transition-colors hover:bg-zinc-100 disabled:opacity-55 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
+                    className="btn-surface inline-flex h-8 items-center gap-1.5 rounded-lg px-4 text-xs font-medium disabled:opacity-55"
                   >
                     {isLoadingMore && (
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -733,8 +728,8 @@ export const MessageList = forwardRef<HTMLInputElement, MessageListProps>(
                     <span>{isLoadingMore ? "正在加载更多..." : "加载更多"}</span>
                   </button>
                 ) : (
-                  <span className="text-[11px] text-zinc-400 dark:text-zinc-500">
-                    已显示全部 {messages.length} 封邮件
+                  <span className="text-[11px] text-[var(--text-faint)]">
+                    共 {messages.length} 封邮件
                   </span>
                 )}
               </div>

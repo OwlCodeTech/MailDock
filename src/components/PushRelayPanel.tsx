@@ -158,8 +158,8 @@ export function PushRelayPanel({
 
   return (
     <div className="space-y-4">
-      {/* Privacy Callout */}
-      <div className="flex items-start gap-2.5 rounded-xl border border-emerald-200/80 bg-emerald-50/70 px-3.5 py-2.5 text-xs leading-relaxed text-emerald-900 dark:border-emerald-500/20 dark:bg-emerald-500/10 dark:text-emerald-200">
+      {/* Concise Privacy Note */}
+      <div className="flex items-start gap-2.5 rounded-xl border border-emerald-500/20 bg-emerald-500/[0.07] px-3.5 py-2.5 text-xs leading-relaxed text-emerald-900 dark:text-emerald-200">
         <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
         <span>
           邮箱密码与授权码永不上传云端；协同推送仅发送经 E2EE
@@ -168,13 +168,13 @@ export function PushRelayPanel({
       </div>
 
       {/* Master Enable Toggle */}
-      <div className="flex items-center justify-between gap-3 rounded-xl border border-zinc-200/80 bg-zinc-50/60 px-3.5 py-3 dark:border-zinc-800 dark:bg-zinc-950/40">
+      <div className="flex items-center justify-between gap-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-subtle)]/55 px-3.5 py-3">
         <div>
-          <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-900 dark:text-zinc-100">
-            <BellRing className="h-3.5 w-3.5 text-zinc-600 dark:text-zinc-400" />
+          <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]">
+            <BellRing className="h-3.5 w-3.5 text-[var(--text-muted)]" />
             <span>启用桌面端协同推送</span>
           </div>
-          <div className="mt-0.5 text-[11px] text-zinc-500 dark:text-zinc-400">
+          <div className="mt-0.5 text-[11px] text-[var(--text-muted)]">
             桌面端捕获到新验证码后，立即通过自建中继或 ntfy 推送至手机端
           </div>
         </div>
@@ -183,15 +183,17 @@ export function PushRelayPanel({
           role="switch"
           aria-checked={pushRelayEnabled}
           onClick={handleToggleEnabled}
-          className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+          className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors duration-150 ${
             pushRelayEnabled
-              ? "bg-emerald-600 dark:bg-emerald-500"
-              : "bg-zinc-300 dark:bg-zinc-700"
+              ? "bg-[var(--accent)]"
+              : "bg-[var(--border-strong)]"
           }`}
         >
           <span
-            className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-xs transition-transform ${
-              pushRelayEnabled ? "translate-x-4.5" : "translate-x-1"
+            className={`inline-block h-3.5 w-3.5 transform rounded-full shadow-xs transition-transform duration-150 ${
+              pushRelayEnabled
+                ? "translate-x-4.5 bg-[var(--accent-fg)]"
+                : "translate-x-1 bg-white"
             }`}
           />
         </button>
@@ -199,7 +201,7 @@ export function PushRelayPanel({
 
       {/* Mode Selector */}
       <div>
-        <label className="mb-1.5 block text-xs font-medium text-zinc-700 dark:text-zinc-300">
+        <label className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
           推送通道模式
         </label>
         <div className="grid grid-cols-2 gap-2">
@@ -215,18 +217,16 @@ export function PushRelayPanel({
                     setPushRelayEnabled(false);
                   }
                 }}
-                className={`flex flex-col items-start rounded-xl border px-3 py-2 text-left transition-colors ${
+                className={`flex flex-col items-start rounded-xl border px-3 py-2 text-left transition-colors duration-150 ${
                   active
-                    ? "border-zinc-900 bg-zinc-900 text-white dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-950"
-                    : "border-zinc-200/90 bg-white text-zinc-700 hover:bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-300 dark:hover:bg-zinc-800/80"
+                    ? "border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-soft-fg)]"
+                    : "border-[var(--border-hairline)] bg-[var(--surface-elevated)] text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)]"
                 }`}
               >
                 <span className="text-xs font-semibold">{item.label}</span>
                 <span
                   className={`mt-0.5 text-[10.5px] ${
-                    active
-                      ? "text-zinc-300 dark:text-zinc-600"
-                      : "text-zinc-400 dark:text-zinc-500"
+                    active ? "opacity-80" : "text-[var(--text-muted)]"
                   }`}
                 >
                   {item.desc}
@@ -239,9 +239,9 @@ export function PushRelayPanel({
 
       {/* Endpoint & Auth Fields */}
       {pushRelayMode !== "disabled" && (
-        <div className="space-y-3 rounded-xl border border-zinc-200/75 bg-zinc-50/50 p-3.5 dark:border-zinc-800 dark:bg-zinc-950/40">
+        <div className="space-y-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-subtle)]/45 p-3.5">
           <div>
-            <label className="mb-1 block text-xs font-medium text-zinc-700 dark:text-zinc-300">
+            <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
               {pushRelayMode === "ntfy"
                 ? "ntfy Topic 推送地址 (HTTPS)"
                 : "中继服务地址 (HTTPS)"}
@@ -251,13 +251,13 @@ export function PushRelayPanel({
               value={pushRelayUrl}
               onChange={(e) => setPushRelayUrl(e.target.value)}
               placeholder={urlPlaceholder}
-              className="h-8.5 w-full rounded-lg border border-zinc-200 bg-white px-3 font-mono text-xs text-zinc-900 placeholder-zinc-400 focus:border-zinc-500 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
+              className="input-surface h-8.5 w-full rounded-lg px-3 font-mono text-xs"
             />
           </div>
 
           <div>
             <div className="mb-1 flex items-center justify-between gap-2">
-              <label className="text-xs font-medium text-zinc-700 dark:text-zinc-300">
+              <label className="text-xs font-medium text-[var(--text-secondary)]">
                 Bearer Token（鉴权令牌）
               </label>
               {settings.pushRelayHasToken && (
@@ -296,13 +296,13 @@ export function PushRelayPanel({
                       ? "留空保持原令牌，或输入新令牌覆盖"
                       : "可选，对应 Worker RELAY_TOKEN 或 ntfy Access Token"
                 }
-                className="h-8.5 w-full rounded-lg border border-zinc-200 bg-white pr-9 pl-3 font-mono text-xs text-zinc-900 placeholder-zinc-400 focus:border-zinc-500 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
+                className="input-surface h-8.5 w-full rounded-lg pr-9 pl-3 font-mono text-xs disabled:cursor-not-allowed disabled:opacity-50"
               />
               <button
                 type="button"
                 disabled={clearPushRelayToken}
                 onClick={() => setShowRelayToken((prev) => !prev)}
-                className="absolute right-2.5 text-zinc-400 hover:text-zinc-700 disabled:opacity-40 dark:hover:text-zinc-200"
+                className="absolute right-2.5 text-[var(--text-muted)] hover:text-[var(--text-primary)] disabled:opacity-40"
                 title={showRelayToken ? "隐藏" : "显示"}
               >
                 {showRelayToken ? (
@@ -316,7 +316,7 @@ export function PushRelayPanel({
 
           {showDeviceTokenField && (
             <div>
-              <label className="mb-1 block text-xs font-medium text-zinc-700 dark:text-zinc-300">
+              <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
                 {pushRelayMode === "fcmRelay"
                   ? "目标手机设备 FCM Token"
                   : "目标设备 Token / Topic（可选）"}
@@ -330,7 +330,7 @@ export function PushRelayPanel({
                     ? "从 MailDock Android 设置页复制设备 FCM Registration Token"
                     : "可选，用于自定义中继路由到指定手机设备"
                 }
-                className="h-8.5 w-full rounded-lg border border-zinc-200 bg-white px-3 font-mono text-xs text-zinc-900 placeholder-zinc-400 focus:border-zinc-500 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
+                className="input-surface h-8.5 w-full rounded-lg px-3 font-mono text-xs"
               />
             </div>
           )}
@@ -338,19 +338,19 @@ export function PushRelayPanel({
       )}
 
       {/* E2EE Pairing Key Card */}
-      <div className="space-y-3 rounded-xl border border-zinc-200/80 bg-zinc-50/60 p-3.5 dark:border-zinc-800 dark:bg-zinc-950/40">
+      <div className="space-y-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-subtle)]/45 p-3.5">
         <div className="flex items-center justify-between gap-3">
           <div>
-            <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-900 dark:text-zinc-100">
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]">
               <Lock className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
               <span>端到端加密配对密钥 (AES-256-GCM)</span>
               {(settings.pushE2eeHasKey || revealedKey) && (
-                <span className="rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300">
+                <span className="rounded-md bg-emerald-500/12 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300">
                   已生成
                 </span>
               )}
             </div>
-            <div className="mt-0.5 text-[11px] text-zinc-500 dark:text-zinc-400">
+            <div className="mt-0.5 text-[11px] text-[var(--text-muted)]">
               推送中继与 FCM 仅传输密文信封，仅配对的手机端可解密验证码
             </div>
           </div>
@@ -359,15 +359,17 @@ export function PushRelayPanel({
             role="switch"
             aria-checked={pushE2eeEnabled}
             onClick={() => setPushE2eeEnabled((prev) => !prev)}
-            className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+            className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors duration-150 ${
               pushE2eeEnabled
-                ? "bg-emerald-600 dark:bg-emerald-500"
-                : "bg-zinc-300 dark:bg-zinc-700"
+                ? "bg-[var(--accent)]"
+                : "bg-[var(--border-strong)]"
             }`}
           >
             <span
-              className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-xs transition-transform ${
-                pushE2eeEnabled ? "translate-x-4.5" : "translate-x-1"
+              className={`inline-block h-3.5 w-3.5 transform rounded-full shadow-xs transition-transform duration-150 ${
+                pushE2eeEnabled
+                  ? "translate-x-4.5 bg-[var(--accent-fg)]"
+                  : "translate-x-1 bg-white"
               }`}
             />
           </button>
@@ -378,7 +380,7 @@ export function PushRelayPanel({
             type="button"
             onClick={() => void handleRevealAndCopyKey()}
             disabled={keyLoading}
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-2.5 text-xs font-medium text-zinc-700 transition-colors hover:bg-zinc-100 disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
+            className="btn-surface inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium disabled:opacity-50"
           >
             {keyLoading ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -393,13 +395,13 @@ export function PushRelayPanel({
               type="button"
               onClick={() => setConfirmRegenerate(true)}
               disabled={keyLoading}
-              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-2.5 text-xs font-medium text-zinc-600 transition-colors hover:border-amber-300 hover:bg-amber-50 hover:text-amber-800 disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:border-amber-500/40 dark:hover:bg-amber-500/10 dark:hover:text-amber-300"
+              className="btn-surface inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium hover:border-amber-500/40 hover:bg-amber-500/10 hover:text-amber-700 disabled:opacity-50 dark:hover:text-amber-300"
             >
               <RefreshCw className="h-3.5 w-3.5" />
               <span>重新生成密钥</span>
             </button>
           ) : (
-            <div className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300/80 bg-amber-50/90 px-2 py-1 text-[11px] dark:border-amber-500/35 dark:bg-amber-500/10">
+            <div className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/35 bg-amber-500/10 px-2 py-1 text-[11px]">
               <span className="text-amber-900 dark:text-amber-200">
                 重置后需重新扫码配对手机
               </span>
@@ -415,7 +417,7 @@ export function PushRelayPanel({
                 type="button"
                 onClick={() => setConfirmRegenerate(false)}
                 disabled={keyLoading}
-                className="rounded px-1.5 py-0.5 text-zinc-600 hover:bg-zinc-200/70 dark:text-zinc-300 dark:hover:bg-zinc-800"
+                className="rounded px-1.5 py-0.5 text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]"
               >
                 取消
               </button>
@@ -424,14 +426,14 @@ export function PushRelayPanel({
         </div>
 
         {revealedKey && (
-          <div className="flex items-center gap-2 rounded-lg border border-zinc-200 bg-white px-2.5 py-2 dark:border-zinc-700 dark:bg-zinc-900">
-            <code className="min-w-0 flex-1 truncate font-mono text-[11px] text-zinc-800 select-all dark:text-zinc-200">
+          <div className="flex items-center gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-2.5 py-2">
+            <code className="min-w-0 flex-1 truncate font-mono text-[11px] text-[var(--text-primary)] select-all">
               {revealedKey}
             </code>
             <button
               type="button"
               onClick={() => void handleCopyRevealedKey()}
-              className="inline-flex shrink-0 items-center gap-1 rounded-md bg-zinc-100 px-2 py-1 text-[11px] font-medium text-zinc-700 hover:bg-zinc-200 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700"
+              className="inline-flex shrink-0 items-center gap-1 rounded-md bg-[var(--surface-subtle)] px-2 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-subtle-hover)] hover:text-[var(--text-primary)]"
             >
               {keyCopied ? (
                 <>
@@ -448,7 +450,7 @@ export function PushRelayPanel({
             <button
               type="button"
               onClick={() => setRevealedKey(null)}
-              className="rounded-md px-1.5 py-1 text-[11px] text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 dark:hover:bg-zinc-800 dark:hover:text-zinc-200"
+              className="rounded-md px-1.5 py-1 text-[11px] text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
             >
               隐藏
             </button>
@@ -462,14 +464,14 @@ export function PushRelayPanel({
           </div>
         )}
 
-        <div className="flex items-center justify-between gap-2 border-t border-zinc-200/70 pt-2.5 text-[11px] text-zinc-500 dark:border-zinc-800/70 dark:text-zinc-400">
+        <div className="flex items-center justify-between gap-2 border-t border-[var(--border-hairline)] pt-2.5 text-[11px] text-[var(--text-muted)]">
           <span>
             在「多端同步」导出二维码时勾选「包含推送配对」，手机扫码即可自动同步此密钥。
           </span>
           <button
             type="button"
             onClick={onOpenTransferTab}
-            className="inline-flex shrink-0 items-center gap-1 font-medium text-zinc-800 underline-offset-2 hover:underline dark:text-zinc-200"
+            className="inline-flex shrink-0 items-center gap-1 font-medium text-[var(--accent-soft-fg)] underline-offset-2 hover:underline"
           >
             <QrCode className="h-3 w-3" />
             <span>去扫码同步</span>
@@ -480,14 +482,14 @@ export function PushRelayPanel({
       {/* Save & Send Test Push Action */}
       <div className="space-y-2.5 pt-0.5">
         <div className="flex items-center justify-between gap-3">
-          <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+          <p className="text-[11px] text-[var(--text-muted)]">
             测试推送将先保存当前配置，再发送一条加密测试验证码（000000）。
           </p>
           <button
             type="button"
             onClick={() => void onSaveAndTest()}
             disabled={testingPush}
-            className="inline-flex h-8.5 shrink-0 items-center gap-1.5 rounded-lg border border-zinc-300 bg-white px-3 text-xs font-medium text-zinc-800 shadow-2xs transition-colors hover:bg-zinc-100 disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:bg-zinc-800"
+            className="btn-surface inline-flex h-8.5 shrink-0 items-center gap-1.5 rounded-lg px-3 text-xs font-medium disabled:opacity-50"
           >
             {testingPush ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -502,8 +504,8 @@ export function PushRelayPanel({
           <div
             className={`flex items-start gap-2 rounded-xl border px-3.5 py-2.5 text-xs ${
               testFeedback.ok
-                ? "border-emerald-200/90 bg-emerald-50/80 text-emerald-900 dark:border-emerald-500/25 dark:bg-emerald-500/10 dark:text-emerald-200"
-                : "border-red-200/90 bg-red-50/80 text-red-800 dark:border-red-500/25 dark:bg-red-500/10 dark:text-red-300"
+                ? "border-emerald-500/25 bg-emerald-500/[0.08] text-emerald-900 dark:text-emerald-200"
+                : "border-red-500/25 bg-red-500/[0.08] text-red-700 dark:text-red-300"
             }`}
           >
             {testFeedback.ok ? (

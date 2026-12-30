@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   AlertCircle,
   BookLock,
@@ -11,6 +11,7 @@ import {
   Mail,
   Monitor,
   Moon,
+  Palette,
   PanelLeftClose,
   PanelLeftOpen,
   Paperclip,
@@ -19,7 +20,6 @@ import {
   RefreshCw,
   Send,
   Settings,
-  Shield,
   ShieldAlert,
   Smartphone,
   Star,
@@ -27,6 +27,8 @@ import {
   Trash2,
 } from "lucide-react";
 import { FOLDER_META, PROVIDER_GROUPS } from "../lib/format";
+import { getAccentDisplayLabel } from "../lib/theme";
+import { ThemePalettePicker } from "./ThemePalettePicker";
 import type {
   AccountSummary,
   AppSettingsView,
@@ -45,6 +47,7 @@ import type {
 interface SidebarProps {
   width: number;
   collapsed: boolean;
+  isDarkTheme: boolean;
   accounts: AccountSummary[];
   settings: AppSettingsView;
   workspaceMode: WorkspaceMode;
@@ -68,6 +71,8 @@ interface SidebarProps {
   onEditAccount: (account: AccountSummary) => void;
   onOpenSettings: (section?: SettingsSection) => void;
   onCycleTheme: () => void;
+  onPreviewAccent: (accent: string) => void;
+  onChangeAccent: (accent: string) => void;
 }
 
 const COLLAPSED_GROUPS_KEY = "maildock:collapsed-provider-groups";
@@ -133,6 +138,7 @@ function formatBadgeCount(count: number): string {
 export function Sidebar({
   width,
   collapsed,
+  isDarkTheme,
   accounts,
   settings,
   workspaceMode,
@@ -156,12 +162,16 @@ export function Sidebar({
   onEditAccount,
   onOpenSettings,
   onCycleTheme,
+  onPreviewAccent,
+  onChangeAccent,
 }: SidebarProps) {
   const [collapsedGroups, setCollapsedGroups] =
     useState<Record<string, boolean>>(readCollapsedGroups);
   const [moreExpanded, setMoreExpanded] = useState<boolean>(
     readMoreFoldersExpanded
   );
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const paletteRef = useRef<HTMLDivElement>(null);
 
   const isViewingMoreFolder =
     quickView === "folder" && activeFolder !== "inbox";
@@ -190,6 +200,30 @@ export function Sidebar({
       setMoreExpanded(true);
     }
   }, [isViewingMoreFolder]);
+
+  // Dismiss floating theme palette popover on outside click or Escape
+  useEffect(() => {
+    if (!paletteOpen) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      if (
+        paletteRef.current &&
+        !paletteRef.current.contains(e.target as Node)
+      ) {
+        setPaletteOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setPaletteOpen(false);
+      }
+    };
+    window.addEventListener("mousedown", handlePointerDown);
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      window.removeEventListener("mousedown", handlePointerDown);
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [paletteOpen]);
 
   const toggleGroup = (groupId: ProviderGroupId) => {
     setCollapsedGroups((prev) => ({
@@ -248,37 +282,41 @@ export function Sidebar({
       <aside
         style={{ width: 56 }}
         aria-label="折叠侧边栏"
-        className="flex h-full shrink-0 flex-col items-center border-r border-zinc-200/80 bg-zinc-50/95 select-none dark:border-zinc-800/80 dark:bg-zinc-950"
+        className="flex h-full shrink-0 flex-col items-center border-r border-[var(--border-hairline)] bg-[var(--surface-rail)] select-none"
       >
         {/* Top: Expand Sidebar Button */}
-        <div className="flex h-13 w-full shrink-0 items-center justify-center border-b border-zinc-200/70 dark:border-zinc-800/70">
+        <div className="flex h-12 w-full shrink-0 items-center justify-center border-b border-[var(--border-hairline)]">
           <button
             type="button"
             onClick={onToggleCollapse}
             title="展开侧栏 (Ctrl+B)"
             aria-label="展开侧栏"
-            className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-zinc-600 transition-colors hover:bg-zinc-200/70 hover:text-zinc-950 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+            className="focus-accent inline-flex h-8 w-8 items-center justify-center rounded-lg text-[var(--text-muted)] transition-colors duration-150 hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
           >
             <PanelLeftOpen className="h-4 w-4" />
           </button>
         </div>
 
         {/* Refresh + Quick View Icons */}
-        <div className="flex w-full shrink-0 flex-col items-center gap-1.5 border-b border-zinc-200/60 py-2.5 dark:border-zinc-800/60">
+        <div className="flex w-full shrink-0 flex-col items-center gap-1 border-b border-[var(--border-hairline)] py-2.5">
           <button
             type="button"
             onClick={onRefreshAll}
             disabled={accounts.length === 0 || anyAccountSyncing}
             title="立即刷新全部邮箱 (Ctrl+R)"
             aria-label="立即刷新全部邮箱"
-            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-zinc-200/80 bg-white text-zinc-600 shadow-2xs transition-colors hover:bg-zinc-100 hover:text-zinc-900 disabled:cursor-not-allowed disabled:opacity-45 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+            className="focus-accent inline-flex h-8 w-8 items-center justify-center rounded-lg text-[var(--text-secondary)] transition-colors duration-150 hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-40"
           >
             <RefreshCw
-              className={`h-3.5 w-3.5 ${anyAccountSyncing ? "animate-spin text-blue-600 dark:text-blue-400" : ""}`}
+              className={`h-3.5 w-3.5 ${
+                anyAccountSyncing
+                  ? "animate-spin text-[var(--accent-soft-fg)]"
+                  : ""
+              }`}
             />
           </button>
 
-          <div className="my-0.5 h-px w-6 bg-zinc-200/80 dark:bg-zinc-800/80" />
+          <div className="my-1 h-px w-5 bg-[var(--border-hairline)]" />
 
           {/* Inbox */}
           <button
@@ -290,19 +328,19 @@ export function Sidebar({
                 : "收件箱"
             }
             aria-label="收件箱"
-            className={`relative inline-flex h-9 w-9 items-center justify-center rounded-lg transition-colors ${
+            className={`focus-accent relative inline-flex h-9 w-9 items-center justify-center rounded-lg transition-colors duration-150 ${
               isInboxActive
-                ? "bg-zinc-200/90 text-zinc-950 dark:bg-zinc-800 dark:text-zinc-50"
-                : "text-zinc-500 hover:bg-zinc-200/50 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-900 dark:hover:text-zinc-100"
+                ? "bg-[var(--accent-soft)] text-[var(--accent-soft-fg)]"
+                : "text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
             }`}
           >
             {syncingFolder === "inbox" ? (
-              <Loader2 className="h-4 w-4 animate-spin text-blue-600 dark:text-blue-400" />
+              <Loader2 className="h-4 w-4 animate-spin text-[var(--accent-soft-fg)]" />
             ) : (
               <Inbox className="h-4 w-4" />
             )}
             {folderCounts.inboxUnread > 0 && (
-              <span className="absolute top-0.5 right-0.5 inline-flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-zinc-900 px-1 font-mono text-[8.5px] leading-none font-semibold tabular-nums text-white dark:bg-zinc-100 dark:text-zinc-950">
+              <span className="absolute top-0.5 right-0.5 inline-flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-[var(--accent)] px-1 font-mono text-[8.5px] leading-none font-semibold tabular-nums text-[var(--accent-fg)]">
                 {folderCounts.inboxUnread > 99
                   ? "99"
                   : folderCounts.inboxUnread}
@@ -320,18 +358,16 @@ export function Sidebar({
                 : "所有未读"
             }
             aria-label="所有未读"
-            className={`relative inline-flex h-9 w-9 items-center justify-center rounded-lg transition-colors ${
+            className={`focus-accent relative inline-flex h-9 w-9 items-center justify-center rounded-lg transition-colors duration-150 ${
               isUnreadActive
-                ? "bg-blue-500/15 text-blue-700 dark:bg-blue-500/20 dark:text-blue-300"
-                : "text-zinc-500 hover:bg-zinc-200/50 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-900 dark:hover:text-zinc-100"
+                ? "bg-[var(--accent-soft)] text-[var(--accent-soft-fg)]"
+                : "text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
             }`}
           >
             <Mail className="h-4 w-4" />
             {folderCounts.allUnread > 0 && (
-              <span className="absolute top-0.5 right-0.5 inline-flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-blue-600 px-1 font-mono text-[8.5px] leading-none font-semibold tabular-nums text-white dark:bg-blue-500">
-                {folderCounts.allUnread > 99
-                  ? "99"
-                  : folderCounts.allUnread}
+              <span className="absolute top-0.5 right-0.5 inline-flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-[var(--accent)] px-1 font-mono text-[8.5px] leading-none font-semibold tabular-nums text-[var(--accent-fg)]">
+                {folderCounts.allUnread > 99 ? "99" : folderCounts.allUnread}
               </span>
             )}
           </button>
@@ -346,10 +382,10 @@ export function Sidebar({
                 : "已加星标"
             }
             aria-label="已加星标"
-            className={`relative inline-flex h-9 w-9 items-center justify-center rounded-lg transition-colors ${
+            className={`focus-accent relative inline-flex h-9 w-9 items-center justify-center rounded-lg transition-colors duration-150 ${
               isStarredActive
-                ? "bg-amber-500/15 text-amber-600 dark:bg-amber-500/20 dark:text-amber-400"
-                : "text-zinc-500 hover:bg-zinc-200/50 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-900 dark:hover:text-zinc-100"
+                ? "bg-[var(--accent-soft)] text-[var(--accent-soft-fg)]"
+                : "text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
             }`}
           >
             <Star
@@ -361,14 +397,12 @@ export function Sidebar({
             />
             {folderCounts.starred > 0 && (
               <span className="absolute top-0.5 right-0.5 inline-flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-amber-500 px-1 font-mono text-[8.5px] leading-none font-semibold tabular-nums text-white dark:bg-amber-400 dark:text-zinc-950">
-                {folderCounts.starred > 99
-                  ? "99"
-                  : folderCounts.starred}
+                {folderCounts.starred > 99 ? "99" : folderCounts.starred}
               </span>
             )}
           </button>
 
-          <div className="my-0.5 h-px w-6 bg-zinc-200/80 dark:bg-zinc-800/80" />
+          <div className="my-1 h-px w-5 bg-[var(--border-hairline)]" />
 
           {/* Vault */}
           <button
@@ -376,19 +410,19 @@ export function Sidebar({
             onClick={() => onOpenVault()}
             title={
               totalVaultEntries > 0
-                ? `账密 / 记事本（${totalVaultEntries} 条加密记录）`
+                ? `账密 / 记事本（${totalVaultEntries} 条记录）`
                 : "账密 / 记事本"
             }
             aria-label="账密 / 记事本"
-            className={`relative inline-flex h-9 w-9 items-center justify-center rounded-lg transition-colors ${
+            className={`focus-accent relative inline-flex h-9 w-9 items-center justify-center rounded-lg transition-colors duration-150 ${
               isVaultActive
-                ? "bg-zinc-200/90 text-zinc-950 dark:bg-zinc-800 dark:text-zinc-50"
-                : "text-zinc-500 hover:bg-zinc-200/50 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-900 dark:hover:text-zinc-100"
+                ? "bg-[var(--accent-soft)] text-[var(--accent-soft-fg)]"
+                : "text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
             }`}
           >
             <BookLock className="h-4 w-4" />
             {totalVaultEntries > 0 && (
-              <span className="absolute top-0.5 right-0.5 inline-flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-zinc-700 px-1 font-mono text-[8.5px] leading-none font-semibold tabular-nums text-white dark:bg-zinc-200 dark:text-zinc-950">
+              <span className="absolute top-0.5 right-0.5 inline-flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-[var(--surface-subtle-hover)] px-1 font-mono text-[8.5px] leading-none font-semibold tabular-nums text-[var(--text-primary)]">
                 {totalVaultEntries > 99 ? "99" : totalVaultEntries}
               </span>
             )}
@@ -400,10 +434,10 @@ export function Sidebar({
             onClick={() => onOpenFiles()}
             title="文件 / 附件"
             aria-label="文件 / 附件"
-            className={`relative inline-flex h-9 w-9 items-center justify-center rounded-lg transition-colors ${
+            className={`focus-accent relative inline-flex h-9 w-9 items-center justify-center rounded-lg transition-colors duration-150 ${
               isFilesActive
-                ? "bg-zinc-200/90 text-zinc-950 dark:bg-zinc-800 dark:text-zinc-50"
-                : "text-zinc-500 hover:bg-zinc-200/50 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-900 dark:hover:text-zinc-100"
+                ? "bg-[var(--accent-soft)] text-[var(--accent-soft-fg)]"
+                : "text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
             }`}
           >
             <Paperclip className="h-4 w-4" />
@@ -445,14 +479,14 @@ export function Sidebar({
                 }}
                 title={tooltipParts.join(" · ")}
                 aria-label={account.label}
-                className={`relative inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-colors ${
+                className={`focus-accent relative inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-colors duration-150 ${
                   isHighlighted
-                    ? "bg-zinc-200/90 ring-1 ring-zinc-400/70 dark:bg-zinc-800 dark:ring-zinc-600"
-                    : "hover:bg-zinc-200/55 dark:hover:bg-zinc-900"
+                    ? "bg-[var(--accent-soft)] ring-1 ring-[var(--accent-border)]"
+                    : "hover:bg-[var(--surface-hover)]"
                 } ${!account.enabled ? "opacity-50" : ""}`}
               >
                 <span
-                  className={`h-3 w-3 rounded-full ring-2 ring-white dark:ring-zinc-950 ${
+                  className={`h-2.5 w-2.5 rounded-full ring-2 ring-[var(--surface-rail)] ${
                     isSyncing ? "animate-pulse" : ""
                   }`}
                   style={{ backgroundColor: account.color }}
@@ -460,7 +494,7 @@ export function Sidebar({
                 {errorMessage ? (
                   <span className="absolute top-1 right-1 h-1.5 w-1.5 rounded-full bg-red-500" />
                 ) : account.unreadCount > 0 ? (
-                  <span className="absolute top-1 right-1 h-1.5 w-1.5 rounded-full bg-blue-600 dark:bg-blue-400" />
+                  <span className="absolute top-1 right-1 h-1.5 w-1.5 rounded-full bg-[var(--accent)]" />
                 ) : null}
               </button>
             );
@@ -471,14 +505,29 @@ export function Sidebar({
             onClick={() => onAddAccount()}
             title="添加邮箱"
             aria-label="添加邮箱"
-            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-dashed border-zinc-300 text-zinc-500 transition-colors hover:border-zinc-400 hover:bg-zinc-200/60 hover:text-zinc-900 dark:border-zinc-700 dark:text-zinc-400 dark:hover:border-zinc-600 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+            className="focus-accent inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-dashed border-[var(--border-subtle)] text-[var(--text-muted)] transition-colors duration-150 hover:border-[var(--border-strong)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
           >
             <Plus className="h-3.5 w-3.5" />
           </button>
         </div>
 
-        {/* Bottom Rail Controls: Proxy Dot, Sync to Phone, Theme, Settings */}
-        <div className="flex w-full shrink-0 flex-col items-center gap-1.5 border-t border-zinc-200/80 py-2.5 dark:border-zinc-800/80">
+        {/* Bottom Rail Controls: Proxy Dot, Sync to Phone, Theme, Accent Palette, Settings */}
+        <div
+          ref={paletteRef}
+          className="relative flex w-full shrink-0 flex-col items-center gap-1 border-t border-[var(--border-hairline)] py-2.5"
+        >
+          {paletteOpen && (
+            <div className="absolute bottom-2 left-full z-40 ml-2 w-[264px] rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-3.5 shadow-xl">
+              <ThemePalettePicker
+                value={settings.accentColor}
+                isDark={isDarkTheme}
+                variant="popover"
+                onPreview={onPreviewAccent}
+                onChange={onChangeAccent}
+              />
+            </div>
+          )}
+
           <button
             type="button"
             onClick={() => onOpenSettings("proxy")}
@@ -488,13 +537,13 @@ export function Sidebar({
                 : "直连模式 · 点击配置网络代理"
             }
             aria-label="网络代理状态"
-            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-zinc-200/80 bg-white transition-colors hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-900 dark:hover:bg-zinc-800"
+            className="focus-accent inline-flex h-8 w-8 items-center justify-center rounded-lg transition-colors duration-150 hover:bg-[var(--surface-hover)]"
           >
             <span
               className={`h-2 w-2 rounded-full ${
                 settings.proxyEnabled
-                  ? "bg-emerald-500 shadow-[0_0_0_3px_rgba(16,185,129,0.2)]"
-                  : "bg-zinc-400 dark:bg-zinc-600"
+                  ? "bg-emerald-500 ring-2 ring-emerald-500/20"
+                  : "bg-[var(--text-faint)]"
               }`}
             />
           </button>
@@ -508,11 +557,11 @@ export function Sidebar({
                 : "通过二维码或 .mdock 文件加密同步到手机端"
             }
             aria-label="同步到手机"
-            className="relative inline-flex h-8 w-8 items-center justify-center rounded-lg border border-zinc-200/80 bg-white text-zinc-600 transition-colors hover:bg-zinc-100 hover:text-zinc-900 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+            className="focus-accent relative inline-flex h-8 w-8 items-center justify-center rounded-lg text-[var(--text-muted)] transition-colors duration-150 hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
           >
             <Smartphone className="h-3.5 w-3.5" />
             {settings.pushRelayEnabled && (
-              <span className="absolute top-1 right-1 h-1.5 w-1.5 rounded-full bg-emerald-500" />
+              <span className="absolute top-1.5 right-1.5 h-1.5 w-1.5 rounded-full bg-emerald-500" />
             )}
           </button>
 
@@ -520,10 +569,28 @@ export function Sidebar({
             type="button"
             onClick={onCycleTheme}
             title={THEME_LABELS[settings.theme]}
-            aria-label="切换主题"
-            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-zinc-200/80 bg-white text-zinc-600 transition-colors hover:bg-zinc-100 hover:text-zinc-900 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+            aria-label="切换明暗主题"
+            className="focus-accent inline-flex h-8 w-8 items-center justify-center rounded-lg text-[var(--text-muted)] transition-colors duration-150 hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
           >
             <ThemeIcon className="h-3.5 w-3.5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setPaletteOpen((prev) => !prev)}
+            title={`主题色：${getAccentDisplayLabel(settings.accentColor)}`}
+            aria-label="选择主题色"
+            aria-expanded={paletteOpen}
+            className={`focus-accent inline-flex h-8 w-8 items-center justify-center rounded-lg transition-colors duration-150 ${
+              paletteOpen
+                ? "bg-[var(--accent-soft)] text-[var(--accent-soft-fg)]"
+                : "text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+            }`}
+          >
+            <span
+              className="h-3.5 w-3.5 rounded-full ring-1 ring-black/15 dark:ring-white/20"
+              style={{ backgroundColor: "var(--accent)" }}
+            />
           </button>
 
           <button
@@ -531,7 +598,7 @@ export function Sidebar({
             onClick={() => onOpenSettings("sync")}
             title="设置"
             aria-label="设置"
-            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-zinc-200/80 bg-white text-zinc-600 transition-colors hover:bg-zinc-100 hover:text-zinc-900 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+            className="focus-accent inline-flex h-8 w-8 items-center justify-center rounded-lg text-[var(--text-muted)] transition-colors duration-150 hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
           >
             <Settings className="h-3.5 w-3.5" />
           </button>
@@ -543,16 +610,16 @@ export function Sidebar({
   return (
     <aside
       style={{ width }}
-      className="flex h-full shrink-0 flex-col border-r border-zinc-200/80 bg-zinc-50/90 select-none dark:border-zinc-800/80 dark:bg-zinc-950"
+      className="flex h-full shrink-0 flex-col border-r border-[var(--border-hairline)] bg-[var(--surface-rail)] select-none"
     >
       {/* Top Brand Header */}
-      <div className="flex h-13 shrink-0 items-center justify-between gap-2 border-b border-zinc-200/70 px-3 dark:border-zinc-800/70">
+      <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-hairline)] px-3">
         <div className="flex min-w-0 items-center gap-2">
-          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-zinc-900 text-white shadow-xs dark:bg-zinc-100 dark:text-zinc-950">
+          <div className="flex h-6.5 w-6.5 shrink-0 items-center justify-center rounded-lg bg-[var(--accent)] text-[var(--accent-fg)] transition-colors duration-150">
             <svg
               viewBox="0 0 24 24"
               fill="none"
-              className="h-4 w-4"
+              className="h-3.5 w-3.5"
               aria-hidden="true"
             >
               <rect
@@ -574,21 +641,25 @@ export function Sidebar({
               <circle cx="17.5" cy="15.5" r="1.5" fill="currentColor" />
             </svg>
           </div>
-          <span className="truncate text-[14px] font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
+          <span className="truncate text-[13.5px] font-semibold tracking-tight text-[var(--text-primary)]">
             MailDock
           </span>
         </div>
 
-        <div className="flex shrink-0 items-center gap-1">
+        <div className="flex shrink-0 items-center gap-0.5">
           <button
             type="button"
             onClick={onRefreshAll}
             disabled={accounts.length === 0 || anyAccountSyncing}
             title="立即刷新全部邮箱 (Ctrl+R)"
-            className="inline-flex h-7 items-center gap-1 rounded-md border border-zinc-200/80 bg-white px-2 text-xs font-medium text-zinc-600 shadow-2xs transition-colors hover:bg-zinc-100 hover:text-zinc-900 disabled:cursor-not-allowed disabled:opacity-45 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+            className="focus-accent inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs font-medium text-[var(--text-secondary)] transition-colors duration-150 hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-40"
           >
             <RefreshCw
-              className={`h-3.5 w-3.5 ${anyAccountSyncing ? "animate-spin text-blue-600 dark:text-blue-400" : ""}`}
+              className={`h-3.5 w-3.5 ${
+                anyAccountSyncing
+                  ? "animate-spin text-[var(--accent-soft-fg)]"
+                  : ""
+              }`}
             />
             <span>刷新</span>
           </button>
@@ -598,7 +669,7 @@ export function Sidebar({
             onClick={onToggleCollapse}
             title="折叠侧栏 (Ctrl+B)"
             aria-label="折叠侧栏"
-            className="inline-flex h-7 w-7 items-center justify-center rounded-md text-zinc-500 transition-colors hover:bg-zinc-200/70 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+            className="focus-accent inline-flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-muted)] transition-colors duration-150 hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
           >
             <PanelLeftClose className="h-3.5 w-3.5" />
           </button>
@@ -606,29 +677,23 @@ export function Sidebar({
       </div>
 
       {/* Tier 1: Quick Views + Collapsible More Folders */}
-      <div className="border-b border-zinc-200/60 px-2.5 pt-2.5 pb-2 dark:border-zinc-800/60">
-        <div className="mb-1.5 flex items-center justify-between px-1.5">
-          <span className="text-[11px] font-semibold tracking-wider text-zinc-400 uppercase dark:text-zinc-500">
-            快捷视图
-          </span>
-        </div>
-
+      <div className="border-b border-[var(--border-hairline)] px-2 pt-2.5 pb-2">
         <nav aria-label="快捷视图" className="space-y-0.5">
           {/* Inbox */}
           <button
             type="button"
             onClick={() => onSelectFolder("inbox")}
-            className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[13px] font-medium transition-colors ${
+            className={`focus-accent flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[13px] transition-colors duration-150 ${
               isInboxActive
-                ? "bg-zinc-200/85 text-zinc-950 dark:bg-zinc-800/90 dark:text-zinc-50"
-                : "text-zinc-600 hover:bg-zinc-200/45 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-900 dark:hover:text-zinc-100"
+                ? "bg-[var(--accent-soft)] font-medium text-[var(--accent-soft-fg)]"
+                : "text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
             }`}
           >
             <span className="flex min-w-0 items-center gap-2.5">
               {syncingFolder === "inbox" ? (
-                <Loader2 className="h-4 w-4 shrink-0 animate-spin text-blue-600 dark:text-blue-400" />
+                <Loader2 className="h-4 w-4 shrink-0 animate-spin text-[var(--accent-soft-fg)]" />
               ) : (
-                <Inbox className="h-4 w-4 shrink-0" />
+                <Inbox className="h-4 w-4 shrink-0 opacity-85" />
               )}
               <span className="truncate">收件箱</span>
             </span>
@@ -636,8 +701,8 @@ export function Sidebar({
               <span
                 className={`ml-2 inline-flex min-w-5 items-center justify-center rounded-full px-1.5 py-0.5 font-mono text-[10.5px] leading-none font-medium tabular-nums ${
                   isInboxActive
-                    ? "bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-950"
-                    : "bg-zinc-200/90 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300"
+                    ? "bg-[var(--accent)] text-[var(--accent-fg)]"
+                    : "bg-[var(--surface-subtle-hover)] text-[var(--text-secondary)]"
                 }`}
               >
                 {formatBadgeCount(folderCounts.inboxUnread)}
@@ -649,26 +714,22 @@ export function Sidebar({
           <button
             type="button"
             onClick={() => onSelectQuickView("unread")}
-            className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[13px] font-medium transition-colors ${
+            className={`focus-accent flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[13px] transition-colors duration-150 ${
               isUnreadActive
-                ? "bg-zinc-200/85 text-zinc-950 dark:bg-zinc-800/90 dark:text-zinc-50"
-                : "text-zinc-600 hover:bg-zinc-200/45 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-900 dark:hover:text-zinc-100"
+                ? "bg-[var(--accent-soft)] font-medium text-[var(--accent-soft-fg)]"
+                : "text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
             }`}
           >
             <span className="flex min-w-0 items-center gap-2.5">
-              <Mail
-                className={`h-4 w-4 shrink-0 ${
-                  isUnreadActive ? "text-blue-600 dark:text-blue-400" : ""
-                }`}
-              />
+              <Mail className="h-4 w-4 shrink-0 opacity-85" />
               <span className="truncate">所有未读</span>
             </span>
             {folderCounts.allUnread > 0 && (
               <span
                 className={`ml-2 inline-flex min-w-5 items-center justify-center rounded-full px-1.5 py-0.5 font-mono text-[10.5px] leading-none font-semibold tabular-nums ${
                   isUnreadActive
-                    ? "bg-blue-600 text-white dark:bg-blue-500 dark:text-white"
-                    : "bg-blue-500/12 text-blue-700 dark:bg-blue-500/20 dark:text-blue-300"
+                    ? "bg-[var(--accent)] text-[var(--accent-fg)]"
+                    : "bg-[var(--accent-soft)] text-[var(--accent-soft-fg)]"
                 }`}
               >
                 {formatBadgeCount(folderCounts.allUnread)}
@@ -680,10 +741,10 @@ export function Sidebar({
           <button
             type="button"
             onClick={() => onSelectQuickView("starred")}
-            className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[13px] font-medium transition-colors ${
+            className={`focus-accent flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[13px] transition-colors duration-150 ${
               isStarredActive
-                ? "bg-zinc-200/85 text-zinc-950 dark:bg-zinc-800/90 dark:text-zinc-50"
-                : "text-zinc-600 hover:bg-zinc-200/45 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-900 dark:hover:text-zinc-100"
+                ? "bg-[var(--accent-soft)] font-medium text-[var(--accent-soft-fg)]"
+                : "text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
             }`}
           >
             <span className="flex min-w-0 items-center gap-2.5">
@@ -691,32 +752,26 @@ export function Sidebar({
                 className={`h-4 w-4 shrink-0 ${
                   isStarredActive
                     ? "fill-amber-400 text-amber-500 dark:fill-amber-400 dark:text-amber-400"
-                    : ""
+                    : "opacity-85"
                 }`}
               />
               <span className="truncate">已加星标</span>
             </span>
             {folderCounts.starred > 0 && (
-              <span
-                className={`ml-2 inline-flex min-w-5 items-center justify-center rounded-full px-1.5 py-0.5 font-mono text-[10.5px] leading-none font-medium tabular-nums ${
-                  isStarredActive
-                    ? "bg-amber-500/20 text-amber-800 dark:bg-amber-500/25 dark:text-amber-300"
-                    : "bg-zinc-200/90 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300"
-                }`}
-              >
+              <span className="ml-2 inline-flex min-w-5 items-center justify-center rounded-full px-1.5 py-0.5 font-mono text-[10.5px] leading-none tabular-nums text-[var(--text-muted)]">
                 {formatBadgeCount(folderCounts.starred)}
               </span>
             )}
           </button>
         </nav>
 
-        {/* Collapsible More Folders (Gmail style, default collapsed) */}
-        <div className="mt-1">
+        {/* Collapsible More Folders */}
+        <div className="mt-0.5">
           <button
             type="button"
             onClick={() => setMoreExpanded((prev) => !prev)}
             aria-expanded={moreExpanded}
-            className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[12px] font-medium text-zinc-500 transition-colors hover:bg-zinc-200/45 hover:text-zinc-800 dark:text-zinc-400 dark:hover:bg-zinc-900 dark:hover:text-zinc-200"
+            className="focus-accent flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[12px] font-medium text-[var(--text-muted)] transition-colors duration-150 hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
           >
             <span className="flex items-center gap-2">
               {moreExpanded ? (
@@ -724,11 +779,11 @@ export function Sidebar({
               ) : (
                 <ChevronRight className="h-3.5 w-3.5 shrink-0" />
               )}
-              <span>{moreExpanded ? "收起" : "更多"}</span>
+              <span>{moreExpanded ? "收起" : "更多文件夹"}</span>
             </span>
 
             {!moreExpanded && isViewingMoreFolder && (
-              <span className="rounded-full bg-zinc-200/90 px-1.5 py-0.5 text-[10px] font-medium text-zinc-700 dark:bg-zinc-800 dark:text-zinc-200">
+              <span className="rounded-md bg-[var(--accent-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--accent-soft-fg)]">
                 {FOLDER_META[activeFolder].shortLabel}
               </span>
             )}
@@ -750,25 +805,17 @@ export function Sidebar({
                     key={id}
                     type="button"
                     onClick={() => onSelectFolder(id)}
-                    className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[12.5px] font-medium transition-colors ${
+                    className={`focus-accent flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[12.5px] transition-colors duration-150 ${
                       isActive
-                        ? "bg-zinc-200/85 text-zinc-950 dark:bg-zinc-800/90 dark:text-zinc-50"
-                        : "text-zinc-600 hover:bg-zinc-200/45 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-900 dark:hover:text-zinc-100"
+                        ? "bg-[var(--accent-soft)] font-medium text-[var(--accent-soft-fg)]"
+                        : "text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
                     }`}
                   >
                     <span className="flex min-w-0 items-center gap-2">
                       {isSyncingThis ? (
-                        <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-blue-600 dark:text-blue-400" />
+                        <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--accent-soft-fg)]" />
                       ) : (
-                        <Icon
-                          className={`h-3.5 w-3.5 shrink-0 ${
-                            isActive
-                              ? id === "junk"
-                                ? "text-amber-600 dark:text-amber-400"
-                                : "text-zinc-900 dark:text-zinc-100"
-                              : "opacity-75"
-                          }`}
-                        />
+                        <Icon className="h-3.5 w-3.5 shrink-0 opacity-80" />
                       )}
                       <span className="truncate">{label}</span>
                     </span>
@@ -777,10 +824,8 @@ export function Sidebar({
                       <span
                         className={`ml-2 shrink-0 rounded-full px-1.5 py-0.5 font-mono text-[10px] leading-none tabular-nums ${
                           isJunkUnread
-                            ? "bg-amber-500/15 font-semibold text-amber-700 dark:bg-amber-500/20 dark:text-amber-300"
-                            : isActive
-                              ? "bg-zinc-900/12 font-semibold text-zinc-800 dark:bg-zinc-100/15 dark:text-zinc-100"
-                              : "bg-zinc-200/80 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-400"
+                            ? "bg-amber-500/15 font-medium text-amber-700 dark:text-amber-300"
+                            : "text-[var(--text-muted)]"
                         }`}
                       >
                         {formatBadgeCount(badge)}
@@ -794,28 +839,22 @@ export function Sidebar({
         </div>
 
         {/* Dedicated Local Hubs: Vault & Files/Attachments */}
-        <div className="mt-2 space-y-0.5 border-t border-zinc-200/60 pt-2 dark:border-zinc-800/60">
+        <div className="mt-2 space-y-0.5 border-t border-[var(--border-hairline)] pt-2">
           <button
             type="button"
             onClick={() => onOpenVault()}
-            className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[13px] font-medium transition-colors ${
+            className={`focus-accent flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[13px] transition-colors duration-150 ${
               isVaultActive
-                ? "bg-zinc-200/85 text-zinc-950 dark:bg-zinc-800/90 dark:text-zinc-50"
-                : "text-zinc-600 hover:bg-zinc-200/45 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-900 dark:hover:text-zinc-100"
+                ? "bg-[var(--accent-soft)] font-medium text-[var(--accent-soft-fg)]"
+                : "text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
             }`}
           >
             <span className="flex min-w-0 items-center gap-2.5">
-              <BookLock className="h-4 w-4 shrink-0" />
+              <BookLock className="h-4 w-4 shrink-0 opacity-85" />
               <span className="truncate">账密 / 记事本</span>
             </span>
             {totalVaultEntries > 0 && (
-              <span
-                className={`ml-2 inline-flex min-w-5 items-center justify-center rounded-full px-1.5 py-0.5 font-mono text-[10.5px] leading-none font-medium tabular-nums ${
-                  isVaultActive
-                    ? "bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-950"
-                    : "bg-zinc-200/90 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300"
-                }`}
-              >
+              <span className="ml-2 font-mono text-[10.5px] leading-none tabular-nums text-[var(--text-muted)]">
                 {formatBadgeCount(totalVaultEntries)}
               </span>
             )}
@@ -824,14 +863,14 @@ export function Sidebar({
           <button
             type="button"
             onClick={() => onOpenFiles()}
-            className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[13px] font-medium transition-colors ${
+            className={`focus-accent flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[13px] transition-colors duration-150 ${
               isFilesActive
-                ? "bg-zinc-200/85 text-zinc-950 dark:bg-zinc-800/90 dark:text-zinc-50"
-                : "text-zinc-600 hover:bg-zinc-200/45 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-900 dark:hover:text-zinc-100"
+                ? "bg-[var(--accent-soft)] font-medium text-[var(--accent-soft-fg)]"
+                : "text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
             }`}
           >
             <span className="flex min-w-0 items-center gap-2.5">
-              <Paperclip className="h-4 w-4 shrink-0" />
+              <Paperclip className="h-4 w-4 shrink-0 opacity-85" />
               <span className="truncate">文件 / 附件</span>
             </span>
           </button>
@@ -839,13 +878,13 @@ export function Sidebar({
       </div>
 
       {/* Tier 2 & Tier 3: Collapsible Layered Provider Tree */}
-      <div className="flex min-h-0 flex-1 flex-col px-2.5 pt-2.5">
-        <div className="mb-1.5 flex items-center justify-between gap-1 px-1.5">
+      <div className="flex min-h-0 flex-1 flex-col px-2 pt-2.5">
+        <div className="mb-1.5 flex items-center justify-between gap-1 px-2">
           <div className="flex min-w-0 items-center gap-1.5">
-            <span className="truncate text-[11px] font-semibold tracking-wider text-zinc-400 uppercase dark:text-zinc-500">
-              邮箱列表
+            <span className="truncate text-[11px] font-medium tracking-wide text-[var(--text-muted)]">
+              邮箱
             </span>
-            <span className="shrink-0 rounded bg-zinc-200/70 px-1.5 py-0.25 font-mono text-[10px] font-medium tabular-nums text-zinc-500 dark:bg-zinc-800/80 dark:text-zinc-400">
+            <span className="font-mono text-[10.5px] tabular-nums text-[var(--text-faint)]">
               {accounts.length}
             </span>
           </div>
@@ -856,37 +895,38 @@ export function Sidebar({
                 type="button"
                 onClick={() => onSelectScope({ kind: "all" })}
                 title="清除账号筛选，查看全部邮箱"
-                className="inline-flex h-5.5 items-center rounded-full border border-blue-200/85 bg-blue-50/90 px-2 text-[10.5px] font-medium text-blue-700 transition-colors hover:bg-blue-100 dark:border-blue-500/30 dark:bg-blue-500/15 dark:text-blue-300 dark:hover:bg-blue-500/25"
+                className="inline-flex h-5.5 items-center rounded-md bg-[var(--accent-soft)] px-1.5 text-[10.5px] font-medium text-[var(--accent-soft-fg)] transition-colors duration-150 hover:bg-[var(--accent-soft-hover)]"
               >
-                全部邮箱
+                全部
               </button>
             )}
             <button
               type="button"
               onClick={() => onAddAccount()}
               title="添加邮箱"
-              className="inline-flex h-6 w-6 items-center justify-center rounded-md text-zinc-500 transition-colors hover:bg-zinc-200/70 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+              aria-label="添加邮箱"
+              className="focus-accent inline-flex h-6 w-6 items-center justify-center rounded-md text-[var(--text-muted)] transition-colors duration-150 hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
             >
               <Plus className="h-3.5 w-3.5" />
             </button>
           </div>
         </div>
 
-        <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto pr-0.5 pb-2">
+        <div className="min-h-0 flex-1 space-y-1 overflow-y-auto pr-0.5 pb-2">
           {accounts.length === 0 ? (
             <button
               type="button"
               onClick={() => onAddAccount()}
-              className="mt-1 flex w-full flex-col items-center justify-center rounded-xl border border-dashed border-zinc-300/90 px-3 py-5 text-center transition-colors hover:border-zinc-400 hover:bg-zinc-100/70 dark:border-zinc-800 dark:hover:border-zinc-700 dark:hover:bg-zinc-900/60"
+              className="mt-1 flex w-full flex-col items-center justify-center rounded-xl border border-dashed border-[var(--border-subtle)] px-3 py-5 text-center transition-colors duration-150 hover:border-[var(--accent-border)] hover:bg-[var(--surface-hover)]"
             >
-              <div className="flex h-8 w-8 items-center justify-center rounded-full bg-zinc-200/70 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">
+              <div className="flex h-8 w-8 items-center justify-center rounded-full bg-[var(--surface-subtle)] text-[var(--text-secondary)]">
                 <Plus className="h-4 w-4" />
               </div>
-              <span className="mt-2 text-xs font-medium text-zinc-700 dark:text-zinc-300">
+              <span className="mt-2 text-xs font-medium text-[var(--text-primary)]">
                 添加第一个邮箱
               </span>
-              <span className="mt-0.5 text-[11px] text-zinc-400 dark:text-zinc-500">
-                支持 Gmail / QQ / 163 / Outlook
+              <span className="mt-0.5 text-[11px] text-[var(--text-muted)]">
+                Gmail · QQ · 163 · Outlook
               </span>
             </button>
           ) : (
@@ -930,10 +970,10 @@ export function Sidebar({
                         });
                       }
                     }}
-                    className={`group flex w-full cursor-pointer items-center gap-1.5 rounded-lg px-1.5 py-1.5 text-left transition-colors ${
+                    className={`group flex w-full cursor-pointer items-center gap-1.5 rounded-lg px-1.5 py-1.5 text-left transition-colors duration-150 ${
                       isGroupActive
-                        ? "bg-zinc-200/85 text-zinc-950 dark:bg-zinc-800/90 dark:text-zinc-50"
-                        : "text-zinc-700 hover:bg-zinc-200/45 dark:text-zinc-300 dark:hover:bg-zinc-900"
+                        ? "bg-[var(--accent-soft)] text-[var(--accent-soft-fg)]"
+                        : "text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
                     }`}
                   >
                     <button
@@ -943,7 +983,7 @@ export function Sidebar({
                         toggleGroup(group.id);
                       }}
                       title={isCollapsed ? "展开分组" : "折叠分组"}
-                      className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-zinc-400 transition-colors hover:bg-zinc-300/60 hover:text-zinc-700 dark:text-zinc-500 dark:hover:bg-zinc-700/70 dark:hover:text-zinc-200"
+                      className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-[var(--text-faint)] transition-colors hover:bg-[var(--surface-subtle-hover)] hover:text-[var(--text-primary)]"
                     >
                       {isCollapsed ? (
                         <ChevronRight className="h-3.5 w-3.5" />
@@ -952,18 +992,17 @@ export function Sidebar({
                       )}
                     </button>
 
-                    {/* Subtle Brand Monogram Glyph */}
                     <span
-                      className={`inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-md px-1 font-mono text-[9.5px] leading-none font-bold tracking-tight ${group.glyphClass}`}
+                      className={`inline-flex h-4.5 min-w-4.5 shrink-0 items-center justify-center rounded px-1 font-mono text-[9px] leading-none font-bold tracking-tight ${group.glyphClass}`}
                     >
                       {group.glyph}
                     </span>
 
-                    <span className="min-w-0 flex-1 truncate text-[12.5px] font-semibold">
+                    <span className="min-w-0 flex-1 truncate text-[12.5px] font-medium">
                       {group.label}
                     </span>
 
-                    <span className="shrink-0 rounded bg-zinc-200/70 px-1 py-0.25 font-mono text-[10px] leading-none font-medium tabular-nums text-zinc-500 group-hover:hidden dark:bg-zinc-800/90 dark:text-zinc-400">
+                    <span className="shrink-0 font-mono text-[10px] tabular-nums text-[var(--text-faint)] group-hover:hidden">
                       {items.length}
                     </span>
 
@@ -971,7 +1010,7 @@ export function Sidebar({
                     <div className="flex shrink-0 items-center gap-0.5">
                       {groupSyncing && (
                         <Loader2
-                          className="h-3.5 w-3.5 animate-spin text-blue-600 dark:text-blue-400"
+                          className="h-3.5 w-3.5 animate-spin text-[var(--accent-soft-fg)]"
                           aria-label="正在同步分组"
                         />
                       )}
@@ -995,7 +1034,7 @@ export function Sidebar({
                           }}
                           disabled={groupSyncing || !groupHasEnabled}
                           title={`同步全部 ${group.label}`}
-                          className="inline-flex h-5.5 w-5.5 items-center justify-center rounded-md text-zinc-500 transition-colors hover:bg-zinc-300/60 hover:text-zinc-900 disabled:opacity-40 dark:text-zinc-400 dark:hover:bg-zinc-700/70 dark:hover:text-zinc-100"
+                          className="inline-flex h-5.5 w-5.5 items-center justify-center rounded-md text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-subtle-hover)] hover:text-[var(--text-primary)] disabled:opacity-40"
                         >
                           <RefreshCw className="h-3 w-3" />
                         </button>
@@ -1006,14 +1045,14 @@ export function Sidebar({
                             onAddAccount(group.defaultPreset);
                           }}
                           title={`添加 ${group.label} 账号`}
-                          className="inline-flex h-5.5 w-5.5 items-center justify-center rounded-md text-zinc-500 transition-colors hover:bg-zinc-300/60 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-700/70 dark:hover:text-zinc-100"
+                          className="inline-flex h-5.5 w-5.5 items-center justify-center rounded-md text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-subtle-hover)] hover:text-[var(--text-primary)]"
                         >
                           <Plus className="h-3 w-3" />
                         </button>
                       </div>
 
                       {groupUnread > 0 && (
-                        <span className="ml-0.5 inline-flex min-w-4.5 items-center justify-center rounded-full bg-zinc-200 px-1.5 py-0.5 font-mono text-[10.5px] leading-none font-medium tabular-nums text-zinc-700 group-hover:hidden dark:bg-zinc-800 dark:text-zinc-200">
+                        <span className="ml-0.5 inline-flex min-w-4.5 items-center justify-center rounded-full bg-[var(--surface-subtle-hover)] px-1.5 py-0.5 font-mono text-[10px] leading-none font-medium tabular-nums text-[var(--text-secondary)] group-hover:hidden">
                           {formatBadgeCount(groupUnread)}
                         </span>
                       )}
@@ -1022,7 +1061,7 @@ export function Sidebar({
 
                   {/* Tier 3: Indented Account Rows */}
                   {!isCollapsed && (
-                    <div className="mt-0.5 ml-3.5 space-y-0.5 border-l border-zinc-200/80 pl-2.5 dark:border-zinc-800/80">
+                    <div className="mt-0.5 ml-3.5 space-y-0.5 border-l border-[var(--border-hairline)] pl-2">
                       {items.map((account) => {
                         const isActive =
                           viewScope.kind === "account" &&
@@ -1054,41 +1093,47 @@ export function Sidebar({
                                 });
                               }
                             }}
-                            className={`group relative flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-left transition-colors ${
+                            className={`group relative flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-left transition-colors duration-150 ${
                               isActive
-                                ? "bg-zinc-200/85 text-zinc-950 dark:bg-zinc-800/90 dark:text-zinc-50"
-                                : "text-zinc-700 hover:bg-zinc-200/45 dark:text-zinc-300 dark:hover:bg-zinc-900"
-                            } ${!account.enabled ? "opacity-60" : ""}`}
+                                ? "bg-[var(--accent-soft)] text-[var(--accent-soft-fg)]"
+                                : "text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+                            } ${!account.enabled ? "opacity-55" : ""}`}
                           >
-                            {/* Color dot */}
+                            {/* Account Color Dot */}
                             <span
-                              className="h-2 w-2 shrink-0 rounded-full ring-2 ring-white dark:ring-zinc-950"
+                              className="h-2 w-2 shrink-0 rounded-full"
                               style={{ backgroundColor: account.color }}
                             />
 
                             {/* Name & Email */}
                             <div className="min-w-0 flex-1">
-                              <div className="flex items-center gap-1">
-                                <span className="truncate text-[12.5px] font-medium leading-tight">
+                              <div className="flex items-center gap-1.5">
+                                <span
+                                  className={`truncate text-[12.5px] leading-tight ${
+                                    isActive
+                                      ? "font-semibold"
+                                      : "font-medium text-[var(--text-primary)]"
+                                  }`}
+                                >
                                   {account.label}
                                 </span>
                                 {group.id === "netease" && (
-                                  <span className="shrink-0 rounded bg-zinc-200/75 px-1 py-0.25 font-mono text-[9px] font-medium text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400">
+                                  <span className="shrink-0 font-mono text-[9.5px] text-[var(--text-faint)]">
                                     {account.provider}
                                   </span>
                                 )}
                                 {account.useProxy && (
-                                  <span className="shrink-0 rounded bg-zinc-200/85 px-1 py-0.25 text-[9px] font-medium text-zinc-600 dark:bg-zinc-800 dark:text-zinc-400">
+                                  <span className="shrink-0 text-[9.5px] text-[var(--text-muted)]">
                                     代理
                                   </span>
                                 )}
                                 {!account.enabled && (
-                                  <span className="shrink-0 rounded bg-zinc-200/80 px-1 py-0.25 text-[9px] font-medium text-zinc-500 dark:bg-zinc-800 dark:text-zinc-500">
+                                  <span className="shrink-0 text-[9.5px] text-[var(--text-faint)]">
                                     暂停
                                   </span>
                                 )}
                               </div>
-                              <div className="mt-0.5 truncate text-[10.5px] leading-tight text-zinc-400 dark:text-zinc-500">
+                              <div className="mt-0.5 truncate text-[10.5px] leading-tight text-[var(--text-muted)]">
                                 {account.email}
                               </div>
                             </div>
@@ -1097,7 +1142,7 @@ export function Sidebar({
                             <div className="flex shrink-0 items-center gap-0.5">
                               {isSyncing && (
                                 <Loader2
-                                  className="h-3.5 w-3.5 animate-spin text-blue-600 dark:text-blue-400"
+                                  className="h-3.5 w-3.5 animate-spin text-[var(--accent-soft-fg)]"
                                   aria-label="正在同步"
                                 />
                               )}
@@ -1120,7 +1165,7 @@ export function Sidebar({
                                     onOpenVault(account.id);
                                   }}
                                   title="打开此邮箱的账密 / 记事本"
-                                  className="inline-flex h-5.5 w-5.5 items-center justify-center rounded-md text-zinc-500 transition-colors hover:bg-zinc-300/60 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-700/70 dark:hover:text-zinc-100"
+                                  className="inline-flex h-5.5 w-5.5 items-center justify-center rounded-md text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-subtle-hover)] hover:text-[var(--text-primary)]"
                                 >
                                   <BookLock className="h-3 w-3" />
                                 </button>
@@ -1132,7 +1177,7 @@ export function Sidebar({
                                   }}
                                   disabled={isSyncing || !account.enabled}
                                   title="同步此邮箱"
-                                  className="inline-flex h-5.5 w-5.5 items-center justify-center rounded-md text-zinc-500 transition-colors hover:bg-zinc-300/60 hover:text-zinc-900 disabled:opacity-40 dark:text-zinc-400 dark:hover:bg-zinc-700/70 dark:hover:text-zinc-100"
+                                  className="inline-flex h-5.5 w-5.5 items-center justify-center rounded-md text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-subtle-hover)] hover:text-[var(--text-primary)] disabled:opacity-40"
                                 >
                                   <RefreshCw className="h-3 w-3" />
                                 </button>
@@ -1143,13 +1188,13 @@ export function Sidebar({
                                     onEditAccount(account);
                                   }}
                                   title="编辑邮箱设置"
-                                  className="inline-flex h-5.5 w-5.5 items-center justify-center rounded-md text-zinc-500 transition-colors hover:bg-zinc-300/60 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-700/70 dark:hover:text-zinc-100"
+                                  className="inline-flex h-5.5 w-5.5 items-center justify-center rounded-md text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-subtle-hover)] hover:text-[var(--text-primary)]"
                                 >
                                   <Pencil className="h-3 w-3" />
                                 </button>
                               </div>
 
-                              {/* Per-account Vault badge & Unread badge (hidden while hovering) */}
+                              {/* Per-account Vault & Unread counts */}
                               {account.vaultEntryCount > 0 && (
                                 <button
                                   type="button"
@@ -1157,15 +1202,23 @@ export function Sidebar({
                                     e.stopPropagation();
                                     onOpenVault(account.id);
                                   }}
-                                  title={`查看此邮箱的 ${account.vaultEntryCount} 条加密账密 / 记事`}
-                                  className="inline-flex items-center gap-0.5 rounded-full bg-blue-500/10 px-1.5 py-0.5 font-mono text-[9.5px] leading-none font-medium tabular-nums text-blue-700 transition-colors hover:bg-blue-500/20 group-hover:hidden dark:bg-blue-500/15 dark:text-blue-300"
+                                  title={`查看此邮箱的 ${account.vaultEntryCount} 条账密 / 记事`}
+                                  className="inline-flex items-center gap-0.5 rounded px-1 py-0.5 font-mono text-[9.5px] leading-none tabular-nums text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-subtle-hover)] hover:text-[var(--text-primary)] group-hover:hidden"
                                 >
                                   <KeyRound className="h-2.5 w-2.5" />
-                                  <span>{formatBadgeCount(account.vaultEntryCount)}</span>
+                                  <span>
+                                    {formatBadgeCount(account.vaultEntryCount)}
+                                  </span>
                                 </button>
                               )}
                               {account.unreadCount > 0 && (
-                                <span className="inline-flex min-w-4.5 items-center justify-center rounded-full bg-zinc-200 px-1.5 py-0.5 font-mono text-[10.5px] leading-none font-medium tabular-nums text-zinc-700 group-hover:hidden dark:bg-zinc-800 dark:text-zinc-200">
+                                <span
+                                  className={`inline-flex min-w-4.5 items-center justify-center rounded-full px-1.5 py-0.5 font-mono text-[10px] leading-none font-medium tabular-nums group-hover:hidden ${
+                                    isActive
+                                      ? "bg-[var(--accent)] text-[var(--accent-fg)]"
+                                      : "bg-[var(--surface-subtle-hover)] text-[var(--text-secondary)]"
+                                  }`}
+                                >
                                   {formatBadgeCount(account.unreadCount)}
                                 </span>
                               )}
@@ -1182,74 +1235,109 @@ export function Sidebar({
         </div>
       </div>
 
-      {/* Bottom Status & Controls Bar */}
-      <div className="shrink-0 space-y-2 border-t border-zinc-200/80 p-2.5 dark:border-zinc-800/80">
-        {/* Proxy status pill */}
+      {/* Bottom Status & Controls Bar (Calm, flat, zero card-in-card borders) */}
+      <div
+        ref={paletteRef}
+        className="relative shrink-0 space-y-1 border-t border-[var(--border-hairline)] px-2 py-2"
+      >
+        {paletteOpen && (
+          <div className="absolute right-2 bottom-full left-2 z-40 mb-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-3.5 shadow-xl">
+            <ThemePalettePicker
+              value={settings.accentColor}
+              isDark={isDarkTheme}
+              variant="popover"
+              onPreview={onPreviewAccent}
+              onChange={onChangeAccent}
+            />
+          </div>
+        )}
+
+        {/* Proxy Status Row */}
         <button
           type="button"
           onClick={() => onOpenSettings("proxy")}
           title="点击配置网络代理"
-          className={`flex w-full items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-left text-xs transition-colors ${
-            settings.proxyEnabled
-              ? "border-emerald-200/80 bg-emerald-50/80 text-emerald-800 hover:bg-emerald-100/70 dark:border-emerald-500/20 dark:bg-emerald-500/10 dark:text-emerald-300 dark:hover:bg-emerald-500/15"
-              : "border-zinc-200/80 bg-white text-zinc-600 hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-900/80 dark:text-zinc-400 dark:hover:bg-zinc-800/80"
-          }`}
+          className="focus-accent flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors duration-150 hover:bg-[var(--surface-hover)]"
         >
-          <span className="flex min-w-0 items-center gap-1.5">
+          <span className="flex min-w-0 items-center gap-2">
             <span
               className={`h-1.5 w-1.5 shrink-0 rounded-full ${
                 settings.proxyEnabled
                   ? "bg-emerald-500"
-                  : "bg-zinc-400 dark:bg-zinc-600"
+                  : "bg-[var(--text-faint)]"
               }`}
             />
-            <span className="truncate font-medium">
+            <span
+              className={`truncate font-medium ${
+                settings.proxyEnabled
+                  ? "text-emerald-700 dark:text-emerald-300"
+                  : "text-[var(--text-secondary)]"
+              }`}
+            >
               {settings.proxyEnabled ? "代理已开启" : "直连模式"}
             </span>
           </span>
-          {settings.proxyEnabled ? (
-            <span className="max-w-[105px] truncate font-mono text-[10px] opacity-80">
+          {settings.proxyEnabled && (
+            <span className="max-w-[100px] truncate font-mono text-[10.5px] text-[var(--text-muted)]">
               {settings.proxyHost}:{settings.proxyPort}
             </span>
-          ) : (
-            <Shield className="h-3 w-3 shrink-0 opacity-50" />
           )}
         </button>
 
-        {/* Sync to Phone quick entry */}
+        {/* Sync to Phone Row */}
         <button
           type="button"
           onClick={() => onOpenSettings("transfer")}
           title="通过二维码或 .mdock 文件加密同步到手机端"
-          className="flex w-full items-center justify-between gap-2 rounded-lg border border-zinc-200/80 bg-white px-2.5 py-1.5 text-left text-xs text-zinc-700 transition-colors hover:bg-zinc-100 hover:text-zinc-950 dark:border-zinc-800 dark:bg-zinc-900/80 dark:text-zinc-300 dark:hover:bg-zinc-800/80 dark:hover:text-zinc-100"
+          className="focus-accent flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-[var(--text-secondary)] transition-colors duration-150 hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
         >
-          <span className="flex min-w-0 items-center gap-1.5">
-            <Smartphone className="h-3.5 w-3.5 shrink-0 text-zinc-500 dark:text-zinc-400" />
+          <span className="flex min-w-0 items-center gap-2">
+            <Smartphone className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
             <span className="truncate font-medium">同步到手机</span>
           </span>
           {settings.pushRelayEnabled && (
-            <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-500/12 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300">
+            <span className="inline-flex shrink-0 items-center gap-1 text-[10.5px] font-medium text-emerald-700 dark:text-emerald-400">
               <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
               <span>推送开</span>
             </span>
           )}
         </button>
 
-        {/* Theme & Settings row */}
-        <div className="flex items-center gap-1.5">
+        {/* Theme Mode + Accent Palette Trigger + Settings Row */}
+        <div className="flex items-center gap-1 pt-0.5">
           <button
             type="button"
             onClick={onCycleTheme}
             title={THEME_LABELS[settings.theme]}
-            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-zinc-200/80 bg-white text-zinc-600 transition-colors hover:bg-zinc-100 hover:text-zinc-900 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+            aria-label="切换明暗模式"
+            className="focus-accent inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[var(--text-secondary)] transition-colors duration-150 hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
           >
             <ThemeIcon className="h-3.5 w-3.5" />
           </button>
 
           <button
             type="button"
+            onClick={() => setPaletteOpen((prev) => !prev)}
+            title={`主题色：${getAccentDisplayLabel(settings.accentColor)}（点击快速切换）`}
+            aria-label="切换主题色"
+            aria-expanded={paletteOpen}
+            className={`focus-accent inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2 text-xs transition-colors duration-150 ${
+              paletteOpen
+                ? "bg-[var(--accent-soft)] text-[var(--accent-soft-fg)]"
+                : "text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+            }`}
+          >
+            <span
+              className="h-3 w-3 shrink-0 rounded-full ring-1 ring-black/15 dark:ring-white/20"
+              style={{ backgroundColor: "var(--accent)" }}
+            />
+            <Palette className="h-3.5 w-3.5 opacity-80" />
+          </button>
+
+          <button
+            type="button"
             onClick={() => onOpenSettings("sync")}
-            className="flex h-8 flex-1 items-center justify-center gap-1.5 rounded-lg border border-zinc-200/80 bg-white px-2.5 text-xs font-medium text-zinc-700 transition-colors hover:bg-zinc-100 hover:text-zinc-950 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+            className="focus-accent flex h-8 flex-1 items-center justify-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-[var(--text-secondary)] transition-colors duration-150 hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
           >
             <Settings className="h-3.5 w-3.5" />
             <span>设置</span>

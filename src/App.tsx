@@ -13,6 +13,11 @@ import {
   formatByteSize,
 } from "./lib/format";
 import {
+  applyThemeAndAccent,
+  normalizeAccentColor,
+  readCachedThemePreference,
+} from "./lib/theme";
+import {
   copyToClipboard,
   deleteLocalAttachmentFile,
   downloadAttachment,
@@ -121,7 +126,14 @@ function getScopeQueryParams(scope: ViewScope): {
 
 export default function App() {
   const [accounts, setAccounts] = useState<AccountSummary[]>([]);
-  const [settings, setSettings] = useState<AppSettingsView>(DEFAULT_SETTINGS);
+  const [settings, setSettings] = useState<AppSettingsView>(() => {
+    const cached = readCachedThemePreference();
+    return {
+      ...DEFAULT_SETTINGS,
+      theme: cached.theme,
+      accentColor: cached.accentColor,
+    };
+  });
   const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>("mail");
   const [vaultAccountFilter, setVaultAccountFilter] = useState<string | null>(
     null
@@ -325,23 +337,23 @@ export default function App() {
     setDraggingPane(pane);
   };
 
-  // Theme application (Tailwind v4 class-based dark mode)
+  // Theme & Accent application (Tailwind v4 class-based dark mode + CSS accent tokens)
   useEffect(() => {
-    const root = document.documentElement;
     const mediaQuery = window.matchMedia("(prefers-color-scheme: dark)");
 
-    const applyTheme = () => {
-      const dark =
-        settings.theme === "dark" ||
-        (settings.theme === "system" && mediaQuery.matches);
-      root.classList.toggle("dark", dark);
-      setIsDarkTheme(dark);
+    const syncTheme = () => {
+      const { isDark } = applyThemeAndAccent(
+        settings.theme,
+        settings.accentColor,
+        true
+      );
+      setIsDarkTheme(isDark);
     };
 
-    applyTheme();
-    mediaQuery.addEventListener("change", applyTheme);
-    return () => mediaQuery.removeEventListener("change", applyTheme);
-  }, [settings.theme]);
+    syncTheme();
+    mediaQuery.addEventListener("change", syncTheme);
+    return () => mediaQuery.removeEventListener("change", syncTheme);
+  }, [settings.theme, settings.accentColor]);
 
   // Debounce search input
   useEffect(() => {
@@ -1206,6 +1218,32 @@ export default function App() {
     }
   }, [settings.theme, pushToast]);
 
+  const handlePreviewAccent = useCallback(
+    (nextAccent: string) => {
+      applyThemeAndAccent(settings.theme, nextAccent, false);
+    },
+    [settings.theme]
+  );
+
+  const handleChangeAccent = useCallback(
+    async (nextAccent: string) => {
+      const normalized = normalizeAccentColor(nextAccent);
+      setSettings((prev) => ({ ...prev, accentColor: normalized }));
+      if (!isTauriRuntime()) return;
+      try {
+        const updated = await updateSettings({ accentColor: normalized });
+        setSettings(updated);
+      } catch (err) {
+        pushToast({
+          kind: "error",
+          title: "保存主题色失败",
+          description: formatError(err),
+        });
+      }
+    },
+    [pushToast]
+  );
+
   const handleOpenMessageFromToast = useCallback(
     (messageId: string) => {
       setWorkspaceMode("mail");
@@ -1643,7 +1681,7 @@ export default function App() {
 
   return (
     <div
-      className={`flex h-screen w-screen overflow-hidden bg-zinc-50 text-zinc-900 dark:bg-zinc-950 dark:text-zinc-100 ${
+      className={`flex h-screen w-screen overflow-hidden bg-[var(--surface-rail)] text-[var(--text-primary)] ${
         draggingPane ? "cursor-col-resize select-none" : ""
       }`}
     >
@@ -1656,6 +1694,7 @@ export default function App() {
       <Sidebar
         width={sidebarWidth}
         collapsed={sidebarCollapsed}
+        isDarkTheme={isDarkTheme}
         accounts={accounts}
         settings={settings}
         workspaceMode={workspaceMode}
@@ -1684,6 +1723,8 @@ export default function App() {
         onEditAccount={handleOpenEditAccount}
         onOpenSettings={handleOpenSettings}
         onCycleTheme={() => void handleCycleTheme()}
+        onPreviewAccent={handlePreviewAccent}
+        onChangeAccent={(accent) => void handleChangeAccent(accent)}
       />
 
       {/* Resize Handle: Sidebar <-> Workspace (hidden when sidebar is collapsed) */}
@@ -1697,10 +1738,10 @@ export default function App() {
         >
           <div className="absolute inset-y-0 -left-[3px] w-[7px]">
             <div
-              className={`mx-auto h-full w-px transition-colors ${
+              className={`mx-auto h-full w-px transition-colors duration-150 ${
                 draggingPane === "sidebar"
-                  ? "bg-blue-500/55"
-                  : "bg-transparent group-hover:bg-blue-500/40"
+                  ? "bg-[var(--accent)] opacity-75"
+                  : "bg-transparent group-hover:bg-[var(--accent)] group-hover:opacity-45"
               }`}
             />
           </div>
@@ -1786,10 +1827,10 @@ export default function App() {
           >
             <div className="absolute inset-y-0 -left-[3px] w-[7px]">
               <div
-                className={`mx-auto h-full w-px transition-colors ${
+                className={`mx-auto h-full w-px transition-colors duration-150 ${
                   draggingPane === "list"
-                    ? "bg-blue-500/55"
-                    : "bg-transparent group-hover:bg-blue-500/40"
+                    ? "bg-[var(--accent)] opacity-75"
+                    : "bg-transparent group-hover:bg-[var(--accent)] group-hover:opacity-45"
                 }`}
               />
             </div>
@@ -1886,9 +1927,18 @@ export default function App() {
       <SettingsModal
         isOpen={settingsModalOpen}
         initialSection={settingsSection}
+        isDarkTheme={isDarkTheme}
         settings={settings}
         accounts={accounts}
-        onClose={() => setSettingsModalOpen(false)}
+        onClose={() => {
+          const { isDark } = applyThemeAndAccent(
+            settings.theme,
+            settings.accentColor,
+            false
+          );
+          setIsDarkTheme(isDark);
+          setSettingsModalOpen(false);
+        }}
         onSaved={(updated) => {
           setSettings(updated);
           setSettingsModalOpen(false);
@@ -1897,6 +1947,16 @@ export default function App() {
         onSettingsUpdated={(updated) => {
           setSettings(updated);
         }}
+        onPreviewThemeMode={(nextMode) => {
+          const { isDark } = applyThemeAndAccent(
+            nextMode,
+            settings.accentColor,
+            false
+          );
+          setIsDarkTheme(isDark);
+        }}
+        onPreviewAccent={handlePreviewAccent}
+        onChangeAccent={(accent) => void handleChangeAccent(accent)}
         onDataImported={handleDataImported}
       />
 

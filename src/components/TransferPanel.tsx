@@ -202,11 +202,7 @@ export function TransferPanel({
 
   const handleExport = async () => {
     setExportError(null);
-    if (
-      selectedIds.length === 0 &&
-      !includeProxy &&
-      !includePushPairing
-    ) {
+    if (selectedIds.length === 0 && !includeProxy && !includePushPairing) {
       setExportError("请至少选择一个邮箱账号，或勾选代理/推送配对配置。");
       return;
     }
@@ -296,14 +292,14 @@ export function TransferPanel({
   return (
     <div className="space-y-4">
       {/* Sub-mode Switcher */}
-      <div className="grid grid-cols-2 gap-1 rounded-xl bg-zinc-100 p-1 dark:bg-zinc-950">
+      <div className="grid grid-cols-2 gap-1 rounded-xl bg-[var(--surface-subtle)] p-1">
         <button
           type="button"
           onClick={() => setMode("export")}
-          className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-medium transition-colors ${
+          className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-medium transition-colors duration-150 ${
             mode === "export"
-              ? "bg-white text-zinc-950 shadow-2xs dark:bg-zinc-800 dark:text-zinc-50"
-              : "text-zinc-500 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-200"
+              ? "bg-[var(--surface-elevated)] text-[var(--text-primary)] shadow-2xs"
+              : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
           }`}
         >
           <QrCode className="h-3.5 w-3.5" />
@@ -312,10 +308,10 @@ export function TransferPanel({
         <button
           type="button"
           onClick={() => setMode("import")}
-          className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-medium transition-colors ${
+          className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-medium transition-colors duration-150 ${
             mode === "import"
-              ? "bg-white text-zinc-950 shadow-2xs dark:bg-zinc-800 dark:text-zinc-50"
-              : "text-zinc-500 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-200"
+              ? "bg-[var(--surface-elevated)] text-[var(--text-primary)] shadow-2xs"
+              : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
           }`}
         >
           <Upload className="h-3.5 w-3.5" />
@@ -326,16 +322,16 @@ export function TransferPanel({
       {mode === "export" ? (
         <div className="space-y-4">
           {/* Account Selection List */}
-          <div className="rounded-xl border border-zinc-200/80 bg-zinc-50/50 p-3 dark:border-zinc-800 dark:bg-zinc-950/40">
+          <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-subtle)]/45 p-3.5">
             <div className="mb-2 flex items-center justify-between">
-              <span className="text-xs font-semibold text-zinc-800 dark:text-zinc-200">
+              <span className="text-xs font-semibold text-[var(--text-primary)]">
                 选择要导出的邮箱（{selectedIds.length} / {accounts.length}）
               </span>
               {accounts.length > 0 && (
                 <button
                   type="button"
                   onClick={toggleAllAccounts}
-                  className="text-[11px] font-medium text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100"
+                  className="text-[11px] font-medium text-[var(--accent-soft-fg)] hover:underline"
                 >
                   {allSelected ? "取消全选" : "全选"}
                 </button>
@@ -343,7 +339,7 @@ export function TransferPanel({
             </div>
 
             {accounts.length === 0 ? (
-              <p className="py-2 text-xs text-zinc-400 dark:text-zinc-500">
+              <p className="py-2 text-xs text-[var(--text-muted)]">
                 当前暂无已添加的邮箱，仍可导出代理或协同推送配对配置。
               </p>
             ) : (
@@ -353,27 +349,27 @@ export function TransferPanel({
                   return (
                     <label
                       key={acc.id}
-                      className="flex cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 text-xs transition-colors hover:bg-zinc-200/50 dark:hover:bg-zinc-800/60"
+                      className="flex cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 text-xs transition-colors hover:bg-[var(--surface-hover)]"
                     >
                       <input
                         type="checkbox"
                         checked={checked}
                         onChange={() => toggleAccount(acc.id)}
-                        className="h-3.5 w-3.5 rounded accent-zinc-900 dark:accent-zinc-100"
+                        className="h-3.5 w-3.5 rounded accent-[var(--accent)]"
                       />
                       <span
                         className="h-2 w-2 shrink-0 rounded-full"
                         style={{ backgroundColor: acc.color }}
                       />
-                      <span className="truncate font-medium text-zinc-800 dark:text-zinc-200">
+                      <span className="truncate font-medium text-[var(--text-primary)]">
                         {acc.label}
                       </span>
                       {acc.vaultEntryCount > 0 && (
-                        <span className="shrink-0 rounded bg-blue-500/10 px-1.5 py-0.25 text-[10px] font-medium text-blue-700 dark:bg-blue-500/20 dark:text-blue-300">
-                          {acc.vaultEntryCount} 条账密/记事
+                        <span className="shrink-0 text-[10.5px] text-[var(--accent-soft-fg)]">
+                          {acc.vaultEntryCount} 条账密
                         </span>
                       )}
-                      <span className="ml-auto truncate font-mono text-[11px] text-zinc-400 dark:text-zinc-500">
+                      <span className="ml-auto truncate font-mono text-[11px] text-[var(--text-muted)]">
                         {acc.email}
                       </span>
                     </label>
@@ -383,31 +379,30 @@ export function TransferPanel({
             )}
 
             {/* Additional options */}
-            <div className="mt-2.5 space-y-2 border-t border-zinc-200/70 pt-2.5 dark:border-zinc-800/70">
+            <div className="mt-2.5 space-y-2 border-t border-[var(--border-hairline)] pt-2.5">
               <div className="flex flex-wrap gap-x-5 gap-y-2">
-                <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-zinc-700 dark:text-zinc-300">
+                <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-[var(--text-secondary)]">
                   <input
                     type="checkbox"
                     checked={includeProxy}
                     onChange={(e) => setIncludeProxy(e.target.checked)}
-                    className="h-3.5 w-3.5 rounded accent-zinc-900 dark:accent-zinc-100"
+                    className="h-3.5 w-3.5 rounded accent-[var(--accent)]"
                   />
                   <span>包含全局代理配置</span>
                 </label>
 
-                <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-zinc-700 dark:text-zinc-300">
+                <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-[var(--text-secondary)]">
                   <input
                     type="checkbox"
                     checked={includePushPairing}
                     onChange={(e) => setIncludePushPairing(e.target.checked)}
-                    className="h-3.5 w-3.5 rounded accent-zinc-900 dark:accent-zinc-100"
+                    className="h-3.5 w-3.5 rounded accent-[var(--accent)]"
                   />
                   <span>包含协同推送与 E2EE 配对密钥</span>
                 </label>
               </div>
-              <p className="text-[11px] leading-relaxed text-zinc-500 dark:text-zinc-400">
-                已选邮箱关联的加密账密与记事本（共 {selectedVaultCount} 条 Vault
-                条目）将随邮箱配置一并加密打包进 .mdock 文件与二维码。
+              <p className="text-[11px] leading-relaxed text-[var(--text-muted)]">
+                已选邮箱关联的加密账密与记事本（共 {selectedVaultCount} 条）将随邮箱配置一并加密打包。
               </p>
             </div>
           </div>
@@ -415,23 +410,23 @@ export function TransferPanel({
           {/* Passphrase Input */}
           <div>
             <div className="mb-1 flex items-center justify-between">
-              <label className="text-xs font-medium text-zinc-700 dark:text-zinc-300">
+              <label className="text-xs font-medium text-[var(--text-secondary)]">
                 临时加密口令（至少 6 位，手机端解密时使用）
               </label>
               <div className="flex items-center gap-1.5">
                 <button
                   type="button"
                   onClick={handleGeneratePassphrase}
-                  className="inline-flex items-center gap-1 rounded-md border border-zinc-200 bg-white px-2 py-0.5 text-[11px] font-medium text-zinc-700 transition-colors hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
+                  className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-[var(--accent-soft-fg)] transition-colors hover:bg-[var(--accent-soft)]"
                 >
                   <Sparkles className="h-3 w-3" />
-                  <span>随机生成口令</span>
+                  <span>随机生成</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => void handleCopyPassphrase()}
                   disabled={!exportPassphrase}
-                  className="inline-flex items-center gap-1 rounded-md border border-zinc-200 bg-white px-2 py-0.5 text-[11px] font-medium text-zinc-700 transition-colors hover:bg-zinc-100 disabled:opacity-40 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
+                  className="btn-surface inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium disabled:opacity-40"
                 >
                   {copiedPass ? (
                     <>
@@ -453,13 +448,13 @@ export function TransferPanel({
                 type={showExportPass ? "text" : "password"}
                 value={exportPassphrase}
                 onChange={(e) => setExportPassphrase(e.target.value)}
-                placeholder="输入至少 6 位口令，或点击「随机生成口令」"
-                className="h-9 w-full rounded-lg border border-zinc-200/90 bg-white pr-9 pl-3 font-mono text-xs text-zinc-900 placeholder-zinc-400 focus:border-zinc-500 focus:outline-none dark:border-zinc-700/80 dark:bg-zinc-950 dark:text-zinc-100"
+                placeholder="输入至少 6 位口令，或点击「随机生成」"
+                className="input-surface h-9 w-full rounded-lg pr-9 pl-3 font-mono text-xs"
               />
               <button
                 type="button"
                 onClick={() => setShowExportPass((prev) => !prev)}
-                className="absolute right-2.5 text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200"
+                className="absolute right-2.5 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                 title={showExportPass ? "隐藏口令" : "显示口令"}
               >
                 {showExportPass ? (
@@ -475,7 +470,7 @@ export function TransferPanel({
             type="button"
             onClick={() => void handleExport()}
             disabled={exporting}
-            className="flex h-9 w-full items-center justify-center gap-1.5 rounded-lg bg-zinc-900 text-xs font-medium text-white shadow-2xs transition-colors hover:bg-zinc-800 disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200"
+            className="btn-accent flex h-9 w-full items-center justify-center gap-1.5 rounded-lg text-xs font-medium disabled:opacity-50"
           >
             {exporting ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -486,7 +481,7 @@ export function TransferPanel({
           </button>
 
           {exportError && (
-            <div className="flex items-start gap-2 rounded-xl border border-red-200/90 bg-red-50/80 px-3.5 py-2.5 text-xs text-red-800 dark:border-red-500/25 dark:bg-red-500/10 dark:text-red-300">
+            <div className="flex items-start gap-2 rounded-xl border border-red-500/25 bg-red-500/[0.08] px-3.5 py-2.5 text-xs text-red-700 dark:text-red-300">
               <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
               <span className="break-words">{exportError}</span>
             </div>
@@ -494,7 +489,7 @@ export function TransferPanel({
 
           {/* Generated QR & Download Card */}
           {exportOutput && (
-            <div className="space-y-3 rounded-xl border border-zinc-200/90 bg-zinc-50/70 p-4 dark:border-zinc-800 dark:bg-zinc-950/60">
+            <div className="space-y-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-subtle)]/55 p-4">
               <div className="flex flex-col items-center">
                 {/* Pure white quiet-zone container for effortless scanning in dark mode */}
                 <div className="rounded-xl border border-zinc-200 bg-white p-3 shadow-xs">
@@ -526,13 +521,13 @@ export function TransferPanel({
                           (prev) => (prev - 1 + totalChunks) % totalChunks
                         )
                       }
-                      className="inline-flex h-7 items-center gap-0.5 rounded-md border border-zinc-200 bg-white px-2 text-xs font-medium text-zinc-700 hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
+                      className="btn-surface inline-flex h-7 items-center gap-0.5 rounded-md px-2 text-xs font-medium"
                     >
                       <ChevronLeft className="h-3.5 w-3.5" />
                       <span>上一张</span>
                     </button>
 
-                    <span className="min-w-[116px] text-center font-mono text-xs font-medium text-zinc-700 tabular-nums dark:text-zinc-300">
+                    <span className="min-w-[116px] text-center font-mono text-xs font-medium tabular-nums text-[var(--text-secondary)]">
                       第 {chunkIndex + 1} / {totalChunks} 张二维码
                     </span>
 
@@ -541,7 +536,7 @@ export function TransferPanel({
                       onClick={() =>
                         setChunkIndex((prev) => (prev + 1) % totalChunks)
                       }
-                      className="inline-flex h-7 items-center gap-0.5 rounded-md border border-zinc-200 bg-white px-2 text-xs font-medium text-zinc-700 hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
+                      className="btn-surface inline-flex h-7 items-center gap-0.5 rounded-md px-2 text-xs font-medium"
                     >
                       <span>下一张</span>
                       <ChevronRight className="h-3.5 w-3.5" />
@@ -550,7 +545,7 @@ export function TransferPanel({
                     <button
                       type="button"
                       onClick={() => setAutoPlay((prev) => !prev)}
-                      className="inline-flex h-7 items-center gap-1 rounded-md border border-zinc-200 bg-white px-2.5 text-xs font-medium text-zinc-700 hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
+                      className="btn-surface inline-flex h-7 items-center gap-1 rounded-md px-2.5 text-xs font-medium"
                     >
                       {autoPlay ? (
                         <>
@@ -566,21 +561,21 @@ export function TransferPanel({
                     </button>
                   </div>
                 ) : (
-                  <p className="mt-2.5 text-[11px] text-zinc-500 dark:text-zinc-400">
+                  <p className="mt-2.5 text-[11px] text-[var(--text-muted)]">
                     使用 MailDock Android 扫码并输入上方临时口令即可导入
                   </p>
                 )}
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-200/80 pt-3 dark:border-zinc-800">
-                <div className="flex items-center gap-1.5 text-[11px] text-zinc-500 dark:text-zinc-400">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-hairline)] pt-3">
+                <div className="flex items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
                   <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
-                  <span>Argon2id + AES-256-GCM 离线本地加密</span>
+                  <span>Argon2id + AES-256-GCM 离线加密</span>
                 </div>
                 <button
                   type="button"
                   onClick={handleDownloadMdock}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-zinc-300 bg-white px-3 text-xs font-medium text-zinc-800 transition-colors hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:bg-zinc-800"
+                  className="btn-surface inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-medium"
                 >
                   <Download className="h-3.5 w-3.5" />
                   <span>下载 .mdock 加密文件</span>
@@ -592,14 +587,14 @@ export function TransferPanel({
       ) : (
         <div className="space-y-4">
           {/* File Picker + Optional Paste Area */}
-          <div className="space-y-2.5 rounded-xl border border-zinc-200/80 bg-zinc-50/50 p-3.5 dark:border-zinc-800 dark:bg-zinc-950/40">
+          <div className="space-y-2.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-subtle)]/45 p-3.5">
             <div className="flex items-center justify-between gap-2">
               <div>
-                <div className="text-xs font-semibold text-zinc-800 dark:text-zinc-200">
+                <div className="text-xs font-semibold text-[var(--text-primary)]">
                   选择加密备份文件（.mdock / .json）
                 </div>
-                <div className="mt-0.5 text-[11px] text-zinc-500 dark:text-zinc-400">
-                  支持从其他 MailDock 桌面端或手机端导出的加密备份（含各邮箱关联的账密与记事本）
+                <div className="mt-0.5 text-[11px] text-[var(--text-muted)]">
+                  支持从其他 MailDock 桌面端或手机端导出的加密备份
                 </div>
               </div>
               <input
@@ -612,7 +607,7 @@ export function TransferPanel({
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-zinc-300 bg-white px-3 text-xs font-medium text-zinc-800 transition-colors hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:bg-zinc-800"
+                className="btn-surface inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-3 text-xs font-medium"
               >
                 <FileUp className="h-3.5 w-3.5" />
                 <span>选择文件</span>
@@ -620,7 +615,7 @@ export function TransferPanel({
             </div>
 
             {importFileName && (
-              <div className="inline-flex items-center gap-1.5 rounded-md bg-emerald-500/12 px-2 py-1 text-[11px] font-medium text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300">
+              <div className="inline-flex items-center gap-1.5 rounded-md bg-emerald-500/12 px-2 py-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
                 <CheckCircle2 className="h-3.5 w-3.5" />
                 <span>已加载：{importFileName}</span>
               </div>
@@ -636,13 +631,13 @@ export function TransferPanel({
                 }
               }}
               placeholder='或直接粘贴加密 JSON 内容（{"v":1,"kdf":"argon2id",...}）'
-              className="w-full resize-none rounded-lg border border-zinc-200 bg-white p-2.5 font-mono text-[11px] text-zinc-800 placeholder-zinc-400 focus:border-zinc-500 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200"
+              className="input-surface w-full resize-none rounded-lg p-2.5 font-mono text-[11px]"
             />
           </div>
 
           {/* Decryption Passphrase */}
           <div>
-            <label className="mb-1 block text-xs font-medium text-zinc-700 dark:text-zinc-300">
+            <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
               解密口令
             </label>
             <div className="relative flex items-center">
@@ -651,12 +646,12 @@ export function TransferPanel({
                 value={importPassphrase}
                 onChange={(e) => setImportPassphrase(e.target.value)}
                 placeholder="输入导出时设置的临时口令"
-                className="h-9 w-full rounded-lg border border-zinc-200/90 bg-white pr-9 pl-3 font-mono text-xs text-zinc-900 placeholder-zinc-400 focus:border-zinc-500 focus:outline-none dark:border-zinc-700/80 dark:bg-zinc-950 dark:text-zinc-100"
+                className="input-surface h-9 w-full rounded-lg pr-9 pl-3 font-mono text-xs"
               />
               <button
                 type="button"
                 onClick={() => setShowImportPass((prev) => !prev)}
-                className="absolute right-2.5 text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200"
+                className="absolute right-2.5 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                 title={showImportPass ? "隐藏口令" : "显示口令"}
               >
                 {showImportPass ? (
@@ -670,15 +665,15 @@ export function TransferPanel({
 
           {/* Conflict Strategy Radio */}
           <div>
-            <label className="mb-1.5 block text-xs font-medium text-zinc-700 dark:text-zinc-300">
+            <label className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
               遇到已存在邮箱时的处理方式
             </label>
             <div className="grid grid-cols-2 gap-2">
               <label
-                className={`flex cursor-pointer items-start gap-2 rounded-xl border p-2.5 transition-colors ${
+                className={`flex cursor-pointer items-start gap-2 rounded-xl border p-2.5 transition-colors duration-150 ${
                   updateExisting
-                    ? "border-zinc-900 bg-zinc-900/5 dark:border-zinc-100 dark:bg-zinc-100/10"
-                    : "border-zinc-200/90 bg-white hover:bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-950 dark:hover:bg-zinc-800/60"
+                    ? "border-[var(--accent-border)] bg-[var(--accent-soft)]"
+                    : "border-[var(--border-hairline)] bg-[var(--surface-elevated)] hover:bg-[var(--surface-subtle)]"
                 }`}
               >
                 <input
@@ -686,23 +681,23 @@ export function TransferPanel({
                   name="import-conflict-strategy"
                   checked={updateExisting}
                   onChange={() => setUpdateExisting(true)}
-                  className="mt-0.5 accent-zinc-900 dark:accent-zinc-100"
+                  className="mt-0.5 accent-[var(--accent)]"
                 />
                 <div>
-                  <div className="text-xs font-medium text-zinc-900 dark:text-zinc-100">
+                  <div className="text-xs font-medium text-[var(--text-primary)]">
                     更新已有邮箱凭据与备注
                   </div>
-                  <div className="mt-0.5 text-[10.5px] text-zinc-500 dark:text-zinc-400">
+                  <div className="mt-0.5 text-[10.5px] text-[var(--text-muted)]">
                     覆盖同名邮箱的授权码、标签及代理配置
                   </div>
                 </div>
               </label>
 
               <label
-                className={`flex cursor-pointer items-start gap-2 rounded-xl border p-2.5 transition-colors ${
+                className={`flex cursor-pointer items-start gap-2 rounded-xl border p-2.5 transition-colors duration-150 ${
                   !updateExisting
-                    ? "border-zinc-900 bg-zinc-900/5 dark:border-zinc-100 dark:bg-zinc-100/10"
-                    : "border-zinc-200/90 bg-white hover:bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-950 dark:hover:bg-zinc-800/60"
+                    ? "border-[var(--accent-border)] bg-[var(--accent-soft)]"
+                    : "border-[var(--border-hairline)] bg-[var(--surface-elevated)] hover:bg-[var(--surface-subtle)]"
                 }`}
               >
                 <input
@@ -710,13 +705,13 @@ export function TransferPanel({
                   name="import-conflict-strategy"
                   checked={!updateExisting}
                   onChange={() => setUpdateExisting(false)}
-                  className="mt-0.5 accent-zinc-900 dark:accent-zinc-100"
+                  className="mt-0.5 accent-[var(--accent)]"
                 />
                 <div>
-                  <div className="text-xs font-medium text-zinc-900 dark:text-zinc-100">
+                  <div className="text-xs font-medium text-[var(--text-primary)]">
                     跳过已有邮箱
                   </div>
-                  <div className="mt-0.5 text-[10.5px] text-zinc-500 dark:text-zinc-400">
+                  <div className="mt-0.5 text-[10.5px] text-[var(--text-muted)]">
                     仅添加本机不存在的新邮箱，保留原配置
                   </div>
                 </div>
@@ -728,7 +723,7 @@ export function TransferPanel({
             type="button"
             onClick={() => void handleImport()}
             disabled={importing}
-            className="flex h-9 w-full items-center justify-center gap-1.5 rounded-lg bg-zinc-900 text-xs font-medium text-white shadow-2xs transition-colors hover:bg-zinc-800 disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200"
+            className="btn-accent flex h-9 w-full items-center justify-center gap-1.5 rounded-lg text-xs font-medium disabled:opacity-50"
           >
             {importing ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -739,14 +734,14 @@ export function TransferPanel({
           </button>
 
           {importError && (
-            <div className="flex items-start gap-2 rounded-xl border border-red-200/90 bg-red-50/80 px-3.5 py-2.5 text-xs text-red-800 dark:border-red-500/25 dark:bg-red-500/10 dark:text-red-300">
+            <div className="flex items-start gap-2 rounded-xl border border-red-500/25 bg-red-500/[0.08] px-3.5 py-2.5 text-xs text-red-700 dark:text-red-300">
               <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
               <span className="break-words">{importError}</span>
             </div>
           )}
 
           {importReport && (
-            <div className="space-y-1.5 rounded-xl border border-emerald-200/90 bg-emerald-50/80 px-3.5 py-3 text-xs text-emerald-900 dark:border-emerald-500/25 dark:bg-emerald-500/10 dark:text-emerald-200">
+            <div className="space-y-1.5 rounded-xl border border-emerald-500/25 bg-emerald-500/[0.08] px-3.5 py-3 text-xs text-emerald-900 dark:text-emerald-200">
               <div className="flex items-center gap-1.5 font-semibold">
                 <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
                 <span>

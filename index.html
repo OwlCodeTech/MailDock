@@ -4,8 +4,35 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>MailDock</title>
+    <script>
+      (function () {
+        try {
+          var raw = window.localStorage.getItem("maildock:theme-cache-v1");
+          if (!raw) return;
+          var cached = JSON.parse(raw);
+          var theme = cached && cached.theme;
+          var isDark =
+            theme === "dark" ||
+            (theme !== "light" &&
+              window.matchMedia &&
+              window.matchMedia("(prefers-color-scheme: dark)").matches);
+          var root = document.documentElement;
+          root.classList.toggle("dark", Boolean(isDark));
+          var vars = isDark ? cached.darkVars : cached.lightVars;
+          if (vars && typeof vars === "object") {
+            for (var key in vars) {
+              if (Object.prototype.hasOwnProperty.call(vars, key)) {
+                root.style.setProperty(key, vars[key]);
+              }
+            }
+          }
+        } catch (_err) {
+          // Ignore malformed storage
+        }
+      })();
+    </script>
   </head>
-  <body class="bg-zinc-50 text-zinc-900 antialiased selection:bg-blue-500/20 selection:text-blue-700 dark:bg-zinc-950 dark:text-zinc-100 dark:selection:text-blue-300">
+  <body class="bg-[var(--surface-rail)] text-[var(--text-primary)] antialiased">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
