@@ -3,6 +3,7 @@ import {
   AlertCircle,
   Check,
   CheckCheck,
+  CheckCircle2,
   Copy,
   Inbox,
   KeyRound,
@@ -14,10 +15,11 @@ import {
   Search,
   Settings2,
   ShieldAlert,
+  Star,
   X,
 } from "lucide-react";
 import {
-  FOLDER_LABELS,
+  FOLDER_META,
   formatOtpDisplay,
   formatRelativeTime,
   getProviderGroupMeta,
@@ -29,6 +31,7 @@ import type {
   MailCategory,
   MessageSummary,
   ProviderKind,
+  QuickViewMode,
   SyncStatusEvent,
   ViewScope,
 } from "../types";
@@ -38,6 +41,7 @@ interface MessageListProps {
   accounts: AccountSummary[];
   messages: MessageSummary[];
   viewScope: ViewScope;
+  quickView: QuickViewMode;
   activeFolder: FolderKind;
   activeCategory: MailCategory | null;
   selectedMessageId: string | null;
@@ -48,6 +52,7 @@ interface MessageListProps {
   onSearchChange: (value: string) => void;
   onSelectCategory: (category: MailCategory | null) => void;
   onSelectMessage: (message: MessageSummary) => void;
+  onToggleStar: (messageId: string, nextStarred: boolean) => void;
   onMarkAllRead: () => void;
   onCopyOtp: (code: string) => Promise<void>;
   onAddAccountWithPreset: (provider?: ProviderKind) => void;
@@ -80,6 +85,7 @@ export const MessageList = forwardRef<HTMLInputElement, MessageListProps>(
       accounts,
       messages,
       viewScope,
+      quickView,
       activeFolder,
       activeCategory,
       selectedMessageId,
@@ -90,6 +96,7 @@ export const MessageList = forwardRef<HTMLInputElement, MessageListProps>(
       onSearchChange,
       onSelectCategory,
       onSelectMessage,
+      onToggleStar,
       onMarkAllRead,
       onCopyOtp,
       onAddAccountWithPreset,
@@ -130,16 +137,20 @@ export const MessageList = forwardRef<HTMLInputElement, MessageListProps>(
         ? getProviderGroupMeta(viewScope.groupId)
         : null;
 
-    const folderLabel = FOLDER_LABELS[activeFolder];
-
-    const scopeTitle =
+    const folderLabel = FOLDER_META[activeFolder].label;
+    const scopePrefix =
       viewScope.kind === "account"
-        ? `${selectedAccount?.label ?? "邮箱"} · ${folderLabel}`
+        ? selectedAccount?.label ?? "邮箱"
         : viewScope.kind === "provider" && selectedGroupMeta
-          ? `${selectedGroupMeta.label} · ${folderLabel}`
-          : activeFolder === "inbox"
-            ? "全部收件箱"
-            : `全部收件箱 · ${folderLabel}`;
+          ? selectedGroupMeta.label
+          : "全部邮箱";
+    const viewSuffix =
+      quickView === "unread"
+        ? "所有未读"
+        : quickView === "starred"
+          ? "已加星标"
+          : folderLabel;
+    const scopeTitle = `${scopePrefix} · ${viewSuffix}`;
 
     // Find failing accounts inside the active scope
     const failingAccounts = useMemo(() => {
@@ -411,9 +422,21 @@ export const MessageList = forwardRef<HTMLInputElement, MessageListProps>(
           ) : messages.length === 0 ? (
             /* Zero Matching Messages Empty State */
             <div className="flex h-full flex-col items-center justify-center px-6 py-8 text-center">
-              <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-zinc-200/80 bg-zinc-50 text-zinc-400 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-500">
-                {activeCategory === "otp" ? (
+              <div
+                className={`flex h-11 w-11 items-center justify-center rounded-xl border ${
+                  !hasActiveFilter && quickView === "starred"
+                    ? "border-amber-200/80 bg-amber-50/80 text-amber-500 dark:border-amber-500/25 dark:bg-amber-500/10 dark:text-amber-400"
+                    : !hasActiveFilter && quickView === "unread"
+                      ? "border-emerald-200/80 bg-emerald-50/80 text-emerald-600 dark:border-emerald-500/25 dark:bg-emerald-500/10 dark:text-emerald-400"
+                      : "border-zinc-200/80 bg-zinc-50 text-zinc-400 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-500"
+                }`}
+              >
+                {hasActiveFilter && activeCategory === "otp" ? (
                   <KeyRound className="h-5 w-5" />
+                ) : !hasActiveFilter && quickView === "starred" ? (
+                  <Star className="h-5 w-5" />
+                ) : !hasActiveFilter && quickView === "unread" ? (
+                  <CheckCircle2 className="h-5 w-5" />
                 ) : (
                   <Inbox className="h-5 w-5" />
                 )}
@@ -421,12 +444,20 @@ export const MessageList = forwardRef<HTMLInputElement, MessageListProps>(
               <p className="mt-3 text-sm font-medium text-zinc-800 dark:text-zinc-200">
                 {hasActiveFilter
                   ? "没有匹配的邮件"
-                  : `${folderLabel}暂时为空`}
+                  : quickView === "starred"
+                    ? "暂无星标邮件"
+                    : quickView === "unread"
+                      ? "太棒了，所有邮件均已阅读 ✓"
+                      : `${folderLabel}暂时为空`}
               </p>
-              <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
+              <p className="mt-1 max-w-[260px] text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">
                 {hasActiveFilter
                   ? "尝试更换关键词或清除筛选条件"
-                  : "点击下方按钮立即拉取最新邮件"}
+                  : quickView === "starred"
+                    ? "给重要邮件加星标（如激活码、账单、恢复码），本地将永久保留且不会被自动清理。"
+                    : quickView === "unread"
+                      ? "当前范围下没有未读邮件，点击下方可检查新邮件"
+                      : "点击下方按钮立即拉取最新邮件"}
               </p>
               <div className="mt-4 flex items-center gap-2">
                 {hasActiveFilter && (
@@ -439,17 +470,19 @@ export const MessageList = forwardRef<HTMLInputElement, MessageListProps>(
                     <span>清除筛选</span>
                   </button>
                 )}
-                <button
-                  type="button"
-                  onClick={onRefresh}
-                  disabled={isSyncing}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-zinc-900 px-3 text-xs font-medium text-white transition-colors hover:bg-zinc-800 disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200"
-                >
-                  <RefreshCw
-                    className={`h-3.5 w-3.5 ${isSyncing ? "animate-spin" : ""}`}
-                  />
-                  <span>立即刷新</span>
-                </button>
+                {(hasActiveFilter || quickView !== "starred") && (
+                  <button
+                    type="button"
+                    onClick={onRefresh}
+                    disabled={isSyncing}
+                    className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-zinc-900 px-3 text-xs font-medium text-white transition-colors hover:bg-zinc-800 disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200"
+                  >
+                    <RefreshCw
+                      className={`h-3.5 w-3.5 ${isSyncing ? "animate-spin" : ""}`}
+                    />
+                    <span>立即刷新</span>
+                  </button>
+                )}
               </div>
             </div>
           ) : (
@@ -490,7 +523,7 @@ export const MessageList = forwardRef<HTMLInputElement, MessageListProps>(
                       <span className="absolute inset-y-2 left-0 w-[2.5px] rounded-r-full bg-amber-400/85 dark:bg-amber-400/75" />
                     ) : null}
 
-                    {/* Row 1: Unread dot + Sender + Timestamp */}
+                    {/* Row 1: Unread dot + Sender + Star + Timestamp */}
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex min-w-0 items-center gap-1.5">
                         {isUnread && (
@@ -510,9 +543,38 @@ export const MessageList = forwardRef<HTMLInputElement, MessageListProps>(
                         </span>
                       </div>
 
-                      <span className="shrink-0 font-mono text-[11px] tabular-nums text-zinc-400 dark:text-zinc-500">
-                        {formatRelativeTime(msg.dateTs)}
-                      </span>
+                      <div className="flex shrink-0 items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onToggleStar(msg.id, !msg.isStarred);
+                          }}
+                          aria-label={msg.isStarred ? "取消星标" : "加星标"}
+                          aria-pressed={msg.isStarred}
+                          title={
+                            msg.isStarred
+                              ? "取消星标（取消免清理保护）"
+                              : "加星标（本地永久保留，免自动清理）"
+                          }
+                          className={`inline-flex h-5 w-5 items-center justify-center rounded transition-all ${
+                            msg.isStarred
+                              ? "text-amber-500 opacity-100 hover:bg-amber-500/10 dark:text-amber-400"
+                              : "text-zinc-400 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:bg-zinc-200/70 hover:text-amber-500 dark:text-zinc-500 dark:hover:bg-zinc-800 dark:hover:text-amber-400"
+                          }`}
+                        >
+                          <Star
+                            className={`h-3.5 w-3.5 ${
+                              msg.isStarred
+                                ? "fill-amber-400 text-amber-500 dark:fill-amber-400 dark:text-amber-400"
+                                : ""
+                            }`}
+                          />
+                        </button>
+                        <span className="font-mono text-[11px] tabular-nums text-zinc-400 dark:text-zinc-500">
+                          {formatRelativeTime(msg.dateTs)}
+                        </span>
+                      </div>
                     </div>
 
                     {/* Row 2: Subject */}
@@ -543,6 +605,12 @@ export const MessageList = forwardRef<HTMLInputElement, MessageListProps>(
                           />
                           <span className="truncate">{msg.accountLabel}</span>
                         </span>
+
+                        {quickView !== "folder" && msg.folder !== "inbox" && (
+                          <span className="inline-flex items-center rounded-md border border-zinc-200/70 bg-zinc-100/75 px-1.5 py-0.5 text-[10px] font-medium text-zinc-500 dark:border-zinc-800 dark:bg-zinc-800/80 dark:text-zinc-400">
+                            {FOLDER_META[msg.folder].shortLabel}
+                          </span>
+                        )}
 
                         {msg.category === "security" && (
                           <span className="inline-flex items-center gap-1 rounded-md border border-amber-200/80 bg-amber-50/90 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:border-amber-500/25 dark:bg-amber-500/10 dark:text-amber-300">

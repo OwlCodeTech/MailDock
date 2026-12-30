@@ -70,11 +70,25 @@ export function getProviderGroupMeta(
   );
 }
 
+export interface FolderMeta {
+  label: string;
+  shortLabel: string;
+}
+
+export const FOLDER_META: Record<FolderKind, FolderMeta> = {
+  inbox: { label: "收件箱", shortLabel: "收件箱" },
+  junk: { label: "垃圾邮件", shortLabel: "垃圾邮件" },
+  sent: { label: "已发送", shortLabel: "已发送" },
+  drafts: { label: "草稿箱", shortLabel: "草稿箱" },
+  trash: { label: "已删除邮件", shortLabel: "已删除" },
+};
+
 export const FOLDER_LABELS: Record<FolderKind, string> = {
-  inbox: "收件箱",
-  junk: "垃圾箱",
-  sent: "已发送",
-  drafts: "草稿箱",
+  inbox: FOLDER_META.inbox.label,
+  junk: FOLDER_META.junk.label,
+  sent: FOLDER_META.sent.label,
+  drafts: FOLDER_META.drafts.label,
+  trash: FOLDER_META.trash.label,
 };
 
 export const DEFAULT_FOLDER_COUNTS: FolderCounts = {
@@ -84,6 +98,10 @@ export const DEFAULT_FOLDER_COUNTS: FolderCounts = {
   junkUnread: 0,
   sent: 0,
   drafts: 0,
+  trash: 0,
+  trashUnread: 0,
+  allUnread: 0,
+  starred: 0,
 };
 
 export const OTP_FRESH_WINDOW_SEC = 15 * 60;

@@ -225,6 +225,7 @@ fn matches_name(folder: FolderKind, name: &str) -> bool {
             "&XfJSIJZk-",
             "已删除",
             "已删除邮件",
+            "回收站",
             "废纸篓",
         ],
     };
@@ -824,6 +825,7 @@ mod tests {
                     "&XfJSIJZk-",
                     "已删除",
                     "已删除邮件",
+                    "回收站",
                     "废纸篓",
                 ]
                 .as_slice(),
@@ -834,6 +836,8 @@ mod tests {
             }
             assert!(!matches_name(folder, "INBOX"));
         }
+        assert!(!matches_name(FolderKind::Trash, "回收站/child"));
+        assert!(!matches_name(FolderKind::Trash, "&XfJSIJZk-/child"));
     }
 
     #[tokio::test]

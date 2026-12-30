@@ -16,6 +16,7 @@ import {
   Moon,
   RefreshCw,
   ShieldCheck,
+  Star,
   Sun,
 } from "lucide-react";
 import {
@@ -38,6 +39,7 @@ interface MessageReaderProps {
   onLoadRemoteImages: () => void;
   onToggleDarkReader: () => void;
   onToggleRead: (messageId: string, nextIsRead: boolean) => void;
+  onToggleStar: (messageId: string, nextStarred: boolean) => void;
   onCopyOtp: (code: string) => Promise<void>;
   onOpenExternalUrl: (url: string) => Promise<void>;
 }
@@ -53,6 +55,7 @@ export function MessageReader({
   onLoadRemoteImages,
   onToggleDarkReader,
   onToggleRead,
+  onToggleStar,
   onCopyOtp,
   onOpenExternalUrl,
 }: MessageReaderProps) {
@@ -206,6 +209,18 @@ export function MessageReader({
             </kbd>
             <span>切换邮件</span>
           </span>
+          <span className="inline-flex items-center gap-1.5">
+            <kbd className="rounded border border-zinc-200 bg-zinc-50 px-1.5 py-0.5 font-mono text-[10px] text-zinc-600 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300">
+              S
+            </kbd>
+            <span>星标收藏</span>
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <kbd className="rounded border border-zinc-200 bg-zinc-50 px-1.5 py-0.5 font-mono text-[10px] text-zinc-600 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300">
+              Ctrl + B
+            </kbd>
+            <span>折叠侧栏</span>
+          </span>
         </div>
       </main>
     );
@@ -300,6 +315,27 @@ export function MessageReader({
               )}
             </button>
           )}
+
+          <button
+            type="button"
+            onClick={() => onToggleStar(summary.id, !summary.isStarred)}
+            title="本地星标收藏（快捷键 S），免受自动清理"
+            aria-pressed={summary.isStarred}
+            className={`inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors ${
+              summary.isStarred
+                ? "border-amber-300/90 bg-amber-50 text-amber-700 hover:bg-amber-100/80 dark:border-amber-500/35 dark:bg-amber-500/15 dark:text-amber-300 dark:hover:bg-amber-500/25"
+                : "border-zinc-200/80 bg-white text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+            }`}
+          >
+            <Star
+              className={`h-3.5 w-3.5 ${
+                summary.isStarred
+                  ? "fill-amber-400 text-amber-500 dark:fill-amber-400 dark:text-amber-400"
+                  : ""
+              }`}
+            />
+            <span>{summary.isStarred ? "已星标" : "星标"}</span>
+          </button>
 
           <button
             type="button"

@@ -113,6 +113,13 @@ export async function markMessageRead(
   return invoke<void>("mark_message_read", { messageId, isRead });
 }
 
+export async function markMessageStarred(
+  messageId: string,
+  isStarred: boolean
+): Promise<void> {
+  return invoke<void>("mark_message_starred", { messageId, isStarred });
+}
+
 export async function markAllRead(
   accountId: string | null,
   providers?: ProviderKind[] | null,

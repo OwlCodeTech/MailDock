@@ -2,7 +2,9 @@ export type ProviderKind = "gmail" | "qq" | "163" | "126" | "outlook" | "custom"
 
 export type ProviderGroupId = "gmail" | "qq" | "netease" | "outlook" | "custom";
 
-export type FolderKind = "inbox" | "junk" | "sent" | "drafts";
+export type FolderKind = "inbox" | "junk" | "sent" | "drafts" | "trash";
+
+export type QuickViewMode = "folder" | "unread" | "starred";
 
 export type MailCategory = "otp" | "security" | "billing" | "order" | "general";
 
@@ -19,6 +21,10 @@ export interface FolderCounts {
   junkUnread: number;
   sent: number;
   drafts: number;
+  trash: number;
+  trashUnread: number;
+  allUnread: number;
+  starred: number;
 }
 
 export type AuthType = "password" | "oauth2";
@@ -195,6 +201,7 @@ export interface MessageSummary {
   otpCode: string | null;
   otpConfidence: number;
   isReadLocal: boolean;
+  isStarred: boolean;
   hasHtml: boolean;
   fetchedAt: number;
 }
@@ -218,6 +225,8 @@ export interface MessageFilter {
   category?: MailCategory | null;
   search?: string | null;
   otpOnly?: boolean | null;
+  unreadOnly?: boolean | null;
+  starredOnly?: boolean | null;
   limit?: number | null;
   offset?: number | null;
 }

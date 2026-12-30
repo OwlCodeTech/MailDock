@@ -17,6 +17,7 @@ import {
   listMessages,
   markAllRead,
   markMessageRead,
+  markMessageStarred,
   onMailUpdated,
   onNewOtp,
   onSyncStatus,
@@ -37,6 +38,7 @@ import {
   type MessageDetail,
   type MessageSummary,
   type ProviderKind,
+  type QuickViewMode,
   type SettingsSection,
   type SyncStatusEvent,
   type ThemeMode,
@@ -47,6 +49,7 @@ import {
 const THEME_CYCLE: ThemeMode[] = ["system", "light", "dark"];
 
 const SIDEBAR_WIDTH_KEY = "maildock:sidebar-width";
+const SIDEBAR_COLLAPSED_KEY = "maildock:sidebar-collapsed";
 const LIST_WIDTH_KEY = "maildock:list-width";
 const SIDEBAR_MIN = 216;
 const SIDEBAR_MAX = 340;
@@ -78,6 +81,17 @@ function readStoredWidth(
   return fallback;
 }
 
+function readStoredBool(key: string, fallback: boolean): boolean {
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (raw === "true") return true;
+    if (raw === "false") return false;
+  } catch {
+    // Ignore storage read errors
+  }
+  return fallback;
+}
+
 function getScopeQueryParams(scope: ViewScope): {
   accountId: string | null;
   providers: ProviderKind[] | null;
@@ -95,6 +109,7 @@ export default function App() {
   const [accounts, setAccounts] = useState<AccountSummary[]>([]);
   const [settings, setSettings] = useState<AppSettingsView>(DEFAULT_SETTINGS);
   const [viewScope, setViewScope] = useState<ViewScope>({ kind: "all" });
+  const [quickView, setQuickView] = useState<QuickViewMode>("folder");
   const [activeFolder, setActiveFolder] = useState<FolderKind>("inbox");
   const [activeCategory, setActiveCategory] = useState<MailCategory | null>(
     null
@@ -103,7 +118,10 @@ export default function App() {
     DEFAULT_FOLDER_COUNTS
   );
 
-  // Resizable Pane Widths
+  // Resizable & Collapsible Pane Widths
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() =>
+    readStoredBool(SIDEBAR_COLLAPSED_KEY, false)
+  );
   const [sidebarWidth, setSidebarWidth] = useState<number>(() =>
     readStoredWidth(SIDEBAR_WIDTH_KEY, SIDEBAR_DEFAULT, SIDEBAR_MIN, SIDEBAR_MAX)
   );
@@ -128,6 +146,17 @@ export default function App() {
   useEffect(() => {
     listWidthRef.current = listWidth;
   }, [listWidth]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        SIDEBAR_COLLAPSED_KEY,
+        String(sidebarCollapsed)
+      );
+    } catch {
+      // Ignore storage write errors
+    }
+  }, [sidebarCollapsed]);
 
   // Theme & Dark Reader
   const [isDarkTheme, setIsDarkTheme] = useState<boolean>(() => {
@@ -329,23 +358,54 @@ export default function App() {
     }
   }, [viewScope]);
 
-  // Fetch messages for current scope, folder & filters
+  // Fetch messages for current scope, quick view / folder & filters
   const refreshMessages = useCallback(async () => {
     if (!isTauriRuntime()) return;
     const reqId = ++messagesReqIdRef.current;
     setMessagesLoading(true);
     const { accountId, providers } = getScopeQueryParams(viewScope);
+    const trimmedSearch = debouncedSearch.trim() ? debouncedSearch.trim() : null;
     try {
-      const result = await listMessages({
-        accountId,
-        providers,
-        folder: activeFolder,
-        category: activeCategory,
-        search: debouncedSearch.trim() ? debouncedSearch.trim() : null,
-        otpOnly: null,
-        limit: 200,
-        offset: 0,
-      });
+      const result = await listMessages(
+        quickView === "unread"
+          ? {
+              accountId,
+              providers,
+              folder: null,
+              unreadOnly: true,
+              starredOnly: null,
+              category: activeCategory,
+              search: trimmedSearch,
+              otpOnly: null,
+              limit: 200,
+              offset: 0,
+            }
+          : quickView === "starred"
+            ? {
+                accountId,
+                providers,
+                folder: null,
+                unreadOnly: null,
+                starredOnly: true,
+                category: activeCategory,
+                search: trimmedSearch,
+                otpOnly: null,
+                limit: 200,
+                offset: 0,
+              }
+            : {
+                accountId,
+                providers,
+                folder: activeFolder,
+                unreadOnly: null,
+                starredOnly: null,
+                category: activeCategory,
+                search: trimmedSearch,
+                otpOnly: null,
+                limit: 200,
+                offset: 0,
+              }
+      );
       if (reqId === messagesReqIdRef.current) {
         setMessages(result);
       }
@@ -362,7 +422,14 @@ export default function App() {
         setMessagesLoading(false);
       }
     }
-  }, [viewScope, activeFolder, activeCategory, debouncedSearch, pushToast]);
+  }, [
+    viewScope,
+    quickView,
+    activeFolder,
+    activeCategory,
+    debouncedSearch,
+    pushToast,
+  ]);
 
   // Initial load of settings & accounts
   useEffect(() => {
@@ -492,11 +559,24 @@ export default function App() {
           setFolderCounts((prev) => ({
             ...prev,
             inboxUnread: Math.max(0, prev.inboxUnread - 1),
+            allUnread: Math.max(0, prev.allUnread - 1),
           }));
         } else if (msg.folder === "junk") {
           setFolderCounts((prev) => ({
             ...prev,
             junkUnread: Math.max(0, prev.junkUnread - 1),
+            allUnread: Math.max(0, prev.allUnread - 1),
+          }));
+        } else if (msg.folder === "trash") {
+          setFolderCounts((prev) => ({
+            ...prev,
+            trashUnread: Math.max(0, prev.trashUnread - 1),
+            allUnread: Math.max(0, prev.allUnread - 1),
+          }));
+        } else {
+          setFolderCounts((prev) => ({
+            ...prev,
+            allUnread: Math.max(0, prev.allUnread - 1),
           }));
         }
         void markMessageRead(msg.id, true)
@@ -541,11 +621,112 @@ export default function App() {
     [refreshAccounts, refreshFolderCounts, pushToast]
   );
 
+  const handleToggleStar = useCallback(
+    async (messageId: string, nextStarred: boolean) => {
+      if (!isTauriRuntime()) return;
+
+      const existingInList = messages.find((m) => m.id === messageId) ?? null;
+      const existingInDetail =
+        messageDetail?.summary.id === messageId ? messageDetail.summary : null;
+      const prevStarred =
+        existingInList?.isStarred ?? existingInDetail?.isStarred ?? !nextStarred;
+      if (prevStarred === nextStarred) return;
+
+      const delta = nextStarred ? 1 : -1;
+
+      if (quickView === "starred" && !nextStarred) {
+        setMessages((prev) => prev.filter((m) => m.id !== messageId));
+      } else {
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === messageId ? { ...m, isStarred: nextStarred } : m
+          )
+        );
+      }
+
+      setMessageDetail((prev) =>
+        prev && prev.summary.id === messageId
+          ? {
+              ...prev,
+              summary: { ...prev.summary, isStarred: nextStarred },
+            }
+          : prev
+      );
+
+      setFolderCounts((prev) => ({
+        ...prev,
+        starred: Math.max(0, prev.starred + delta),
+      }));
+
+      try {
+        await markMessageStarred(messageId, nextStarred);
+        void refreshFolderCounts();
+        if (quickView === "starred" && nextStarred) {
+          void refreshMessages();
+        }
+      } catch (err) {
+        if (quickView === "starred" && !nextStarred && existingInList) {
+          setMessages((prev) => {
+            if (prev.some((m) => m.id === messageId)) return prev;
+            return [...prev, existingInList].sort(
+              (a, b) => b.dateTs - a.dateTs
+            );
+          });
+        } else {
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === messageId ? { ...m, isStarred: prevStarred } : m
+            )
+          );
+        }
+
+        setMessageDetail((prev) =>
+          prev && prev.summary.id === messageId
+            ? {
+                ...prev,
+                summary: { ...prev.summary, isStarred: prevStarred },
+              }
+            : prev
+        );
+
+        setFolderCounts((prev) => ({
+          ...prev,
+          starred: Math.max(0, prev.starred - delta),
+        }));
+
+        pushToast({
+          kind: "error",
+          title: nextStarred ? "添加星标失败" : "取消星标失败",
+          description: formatError(err),
+        });
+      }
+    },
+    [
+      messages,
+      messageDetail,
+      quickView,
+      refreshFolderCounts,
+      refreshMessages,
+      pushToast,
+    ]
+  );
+
   const handleMarkAllRead = useCallback(async () => {
     if (!isTauriRuntime()) return;
     const { accountId, providers } = getScopeQueryParams(viewScope);
     try {
-      await markAllRead(accountId, providers, activeFolder);
+      if (quickView === "starred") {
+        const unreadStarred = messages.filter((m) => !m.isReadLocal);
+        await Promise.all(
+          unreadStarred.map((m) => markMessageRead(m.id, true))
+        );
+      } else {
+        await markAllRead(
+          accountId,
+          providers,
+          quickView === "folder" ? activeFolder : null
+        );
+      }
       setMessages((prev) => prev.map((m) => ({ ...m, isReadLocal: true })));
       setMessageDetail((prev) =>
         prev
@@ -561,7 +742,15 @@ export default function App() {
         description: formatError(err),
       });
     }
-  }, [viewScope, activeFolder, refreshAccounts, refreshFolderCounts, pushToast]);
+  }, [
+    viewScope,
+    quickView,
+    activeFolder,
+    messages,
+    refreshAccounts,
+    refreshFolderCounts,
+    pushToast,
+  ]);
 
   const handleSyncFolder = useCallback(
     async (folder: FolderKind, silent = false) => {
@@ -625,8 +814,16 @@ export default function App() {
     ]
   );
 
+  const handleSelectQuickView = useCallback((nextView: QuickViewMode) => {
+    setQuickView(nextView);
+    if (nextView === "folder") {
+      setActiveFolder("inbox");
+    }
+  }, []);
+
   const handleSelectFolder = useCallback(
     (nextFolder: FolderKind) => {
+      setQuickView("folder");
       setActiveFolder(nextFolder);
       if (nextFolder === "inbox" || accounts.length === 0 || !isTauriRuntime()) {
         return;
@@ -636,7 +833,9 @@ export default function App() {
           ? folderCounts.junk
           : nextFolder === "sent"
             ? folderCounts.sent
-            : folderCounts.drafts;
+            : nextFolder === "drafts"
+              ? folderCounts.drafts
+              : folderCounts.trash;
       if (cachedCount === 0) {
         void handleSyncFolder(nextFolder, true);
       }
@@ -722,7 +921,10 @@ export default function App() {
       });
 
       try {
-        const results = await syncProviderGroupNow(providers, activeFolder);
+        const results = await syncProviderGroupNow(
+          providers,
+          quickView === "folder" ? activeFolder : "inbox"
+        );
         setSyncStatusMap((prev) => {
           const next = { ...prev };
           for (const ev of results) {
@@ -762,6 +964,7 @@ export default function App() {
     },
     [
       accounts,
+      quickView,
       activeFolder,
       refreshAccounts,
       refreshFolderCounts,
@@ -775,9 +978,9 @@ export default function App() {
     setIsSyncingAll(true);
     try {
       const results =
-        activeFolder === "inbox"
-          ? await syncAllNow()
-          : await syncFolderNow(activeFolder, null, null);
+        quickView === "folder" && activeFolder !== "inbox"
+          ? await syncFolderNow(activeFolder, null, null)
+          : await syncAllNow();
       setSyncStatusMap((prev) => {
         const next = { ...prev };
         for (const ev of results) {
@@ -818,6 +1021,7 @@ export default function App() {
   }, [
     accounts.length,
     isSyncingAll,
+    quickView,
     activeFolder,
     refreshAccounts,
     refreshFolderCounts,
@@ -1026,10 +1230,48 @@ export default function App() {
         return;
       }
 
+      if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "b") {
+        if (!accountModalOpen && !settingsModalOpen) {
+          e.preventDefault();
+          setSidebarCollapsed((prev) => !prev);
+        }
+        return;
+      }
+
       if (mod && e.key.toLowerCase() === "r") {
         if (!accountModalOpen && !settingsModalOpen) {
           e.preventDefault();
           void handleRefreshAll();
+        }
+        return;
+      }
+
+      if (
+        !mod &&
+        !e.altKey &&
+        e.key.toLowerCase() === "s" &&
+        !accountModalOpen &&
+        !settingsModalOpen &&
+        selectedMessageId
+      ) {
+        const activeEl = document.activeElement as HTMLElement | null;
+        const activeTag = activeEl?.tagName;
+        if (
+          activeTag === "INPUT" ||
+          activeTag === "TEXTAREA" ||
+          activeTag === "SELECT" ||
+          activeEl?.isContentEditable
+        ) {
+          return;
+        }
+        const currentMsg =
+          messages.find((m) => m.id === selectedMessageId) ??
+          (messageDetail?.summary.id === selectedMessageId
+            ? messageDetail.summary
+            : null);
+        if (currentMsg) {
+          e.preventDefault();
+          void handleToggleStar(currentMsg.id, !currentMsg.isStarred);
         }
         return;
       }
@@ -1075,9 +1317,11 @@ export default function App() {
     settingsModalOpen,
     messages,
     selectedMessageId,
+    messageDetail,
     handleCopyLatestOtp,
     handleRefreshAll,
     handleSelectMessage,
+    handleToggleStar,
   ]);
 
   const anySyncing =
@@ -1132,18 +1376,22 @@ export default function App() {
         <div className="fixed inset-0 z-50 cursor-col-resize select-none" />
       )}
 
-      {/* Left Rail: Unified Inbox, Multi-Folder Switcher & Provider Tree */}
+      {/* Left Rail: Quick Views, Collapsible More Folders & Provider Tree */}
       <Sidebar
         width={sidebarWidth}
+        collapsed={sidebarCollapsed}
         accounts={accounts}
         settings={settings}
         viewScope={viewScope}
+        quickView={quickView}
         activeFolder={activeFolder}
         folderCounts={folderCounts}
         syncStatusMap={syncStatusMap}
         isSyncingAll={isSyncingAll}
         syncingFolder={syncingFolder}
+        onToggleCollapse={() => setSidebarCollapsed((prev) => !prev)}
         onSelectScope={(scope) => setViewScope(scope)}
+        onSelectQuickView={handleSelectQuickView}
         onSelectFolder={handleSelectFolder}
         onRefreshAll={() => void handleRefreshAll()}
         onSyncProviderGroup={(providers) =>
@@ -1156,24 +1404,26 @@ export default function App() {
         onCycleTheme={() => void handleCycleTheme()}
       />
 
-      {/* Resize Handle: Sidebar <-> MessageList */}
-      <div
-        role="separator"
-        aria-orientation="vertical"
-        aria-label="调整侧边栏宽度"
-        onMouseDown={(e) => startResize("sidebar", e)}
-        className="group relative z-20 w-0 shrink-0 cursor-col-resize"
-      >
-        <div className="absolute inset-y-0 -left-[3px] w-[7px]">
-          <div
-            className={`mx-auto h-full w-px transition-colors ${
-              draggingPane === "sidebar"
-                ? "bg-blue-500/55"
-                : "bg-transparent group-hover:bg-blue-500/40"
-            }`}
-          />
+      {/* Resize Handle: Sidebar <-> MessageList (hidden when sidebar is collapsed) */}
+      {!sidebarCollapsed && (
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="调整侧边栏宽度"
+          onMouseDown={(e) => startResize("sidebar", e)}
+          className="group relative z-20 w-0 shrink-0 cursor-col-resize"
+        >
+          <div className="absolute inset-y-0 -left-[3px] w-[7px]">
+            <div
+              className={`mx-auto h-full w-px transition-colors ${
+                draggingPane === "sidebar"
+                  ? "bg-blue-500/55"
+                  : "bg-transparent group-hover:bg-blue-500/40"
+              }`}
+            />
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Middle Pane: Unified / Filtered Timeline */}
       <MessageList
@@ -1182,6 +1432,7 @@ export default function App() {
         accounts={accounts}
         messages={messages}
         viewScope={viewScope}
+        quickView={quickView}
         activeFolder={activeFolder}
         activeCategory={activeCategory}
         selectedMessageId={selectedMessageId}
@@ -1192,11 +1443,14 @@ export default function App() {
         onSearchChange={setSearchQuery}
         onSelectCategory={setActiveCategory}
         onSelectMessage={handleSelectMessage}
+        onToggleStar={(id, nextStarred) =>
+          void handleToggleStar(id, nextStarred)
+        }
         onMarkAllRead={() => void handleMarkAllRead()}
         onCopyOtp={handleCopyOtp}
         onAddAccountWithPreset={handleOpenAddAccount}
         onRefresh={() => {
-          if (activeFolder !== "inbox") {
+          if (quickView === "folder" && activeFolder !== "inbox") {
             void handleSyncFolder(activeFolder);
           } else if (viewScope.kind === "account") {
             void handleSyncAccount(viewScope.accountId);
@@ -1254,6 +1508,9 @@ export default function App() {
         }}
         onToggleDarkReader={handleToggleDarkReader}
         onToggleRead={(id, nextIsRead) => void handleToggleRead(id, nextIsRead)}
+        onToggleStar={(id, nextStarred) =>
+          void handleToggleStar(id, nextStarred)
+        }
         onCopyOtp={handleCopyOtp}
         onOpenExternalUrl={handleOpenExternalUrl}
       />
