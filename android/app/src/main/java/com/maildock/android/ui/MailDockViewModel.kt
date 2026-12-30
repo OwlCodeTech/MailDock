@@ -709,6 +709,24 @@ class MailDockViewModel(application: Application) : AndroidViewModel(application
     suspend fun updateSettings(input: FfiUpdateSettingsInput): Result<FfiAppSettingsView> =
         runCatching { repository.updateSettings(input) }
 
+    fun updateAliasDomains(
+        domains: List<String>,
+        onResult: ((Result<Unit>) -> Unit)? = null,
+    ) {
+        viewModelScope.launch {
+            runCatching {
+                repository.updateSettings(
+                    emptyUpdateSettingsInput().copy(aliasDomains = domains),
+                )
+            }.onSuccess {
+                onResult?.invoke(Result.success(Unit))
+            }.onFailure { err ->
+                emitSnackbar(friendlyError(err))
+                onResult?.invoke(Result.failure(err))
+            }
+        }
+    }
+
     fun setBackgroundHtmlDefault(enabled: Boolean) {
         preferences.backgroundHtmlDefault = enabled
         refreshMobilePrefs()

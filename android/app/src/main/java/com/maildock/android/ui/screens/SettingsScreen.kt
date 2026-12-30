@@ -7,6 +7,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -19,21 +22,28 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.AlternateEmail
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.QrCodeScanner
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.InputChip
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -50,6 +60,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -64,6 +76,7 @@ import com.maildock.android.ui.emptyUpdateSettingsInput
 import com.maildock.android.ui.theme.DEFAULT_ACCENT_COLOR_ID
 import com.maildock.android.ui.theme.MailDockThemeTokens
 import com.maildock.android.ui.theme.resolveAccentColor
+import com.maildock.android.ui.util.normalizeAliasDomainInput
 import kotlinx.coroutines.launch
 import uniffi.maildock_uniffi.FfiThemeMode
 
@@ -310,6 +323,43 @@ fun SettingsScreen(
                 }
             }
 
+            var domainInput by remember { mutableStateOf("") }
+            var isSavingDomains by remember { mutableStateOf(false) }
+            val aliasDomains = settings?.aliasDomains.orEmpty()
+
+            AliasDomainsSettingsCard(
+                domains = aliasDomains,
+                domainInput = domainInput,
+                isSaving = isSavingDomains,
+                onDomainInputChange = { domainInput = it },
+                onAddDomain = {
+                    val normalized = normalizeAliasDomainInput(domainInput)
+                    if (normalized.isEmpty()) return@AliasDomainsSettingsCard
+                    if (normalized in aliasDomains) {
+                        domainInput = ""
+                        viewModel.emitSnackbar("该域名已添加")
+                        return@AliasDomainsSettingsCard
+                    }
+                    isSavingDomains = true
+                    viewModel.updateAliasDomains(aliasDomains + normalized) { result ->
+                        isSavingDomains = false
+                        result.onSuccess {
+                            domainInput = ""
+                            viewModel.emitSnackbar("已添加域名 $normalized")
+                        }
+                    }
+                },
+                onRemoveDomain = { target ->
+                    isSavingDomains = true
+                    viewModel.updateAliasDomains(aliasDomains.filterNot { it == target }) { result ->
+                        isSavingDomains = false
+                        result.onSuccess {
+                            viewModel.emitSnackbar("已移除域名 $target")
+                        }
+                    }
+                },
+            )
+
             Spacer(Modifier.height(2.dp))
             Text(
                 text = "MailDock Android v${BuildConfig.VERSION_NAME} · ${if (BuildConfig.FCM_ENABLED) "FCM" else "No-FCM"}",
@@ -410,5 +460,120 @@ private fun SettingsMenuRow(
             contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AliasDomainsSettingsCard(
+    domains: List<String>,
+    domainInput: String,
+    isSaving: Boolean,
+    onDomainInputChange: (String) -> Unit,
+    onAddDomain: () -> Unit,
+    onRemoveDomain: (String) -> Unit,
+) {
+    val tokens = MailDockThemeTokens.colors
+    val canAdd = !isSaving && normalizeAliasDomainInput(domainInput).isNotEmpty()
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = tokens.cardSurface),
+        border = BorderStroke(0.8.dp, tokens.subtleBorder),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Language,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp),
+                )
+                Text(
+                    text = "自定义域名与无限别名",
+                    style = MaterialTheme.typography.titleMedium,
+                )
+            }
+            Text(
+                text = "配合 Cloudflare Email Routing Catch-all 转发，自动识别原收件别名并在账密库一键生成专属别名邮箱。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            if (domains.isNotEmpty()) {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    domains.forEach { domain ->
+                        InputChip(
+                            selected = false,
+                            enabled = !isSaving,
+                            onClick = { onRemoveDomain(domain) },
+                            label = {
+                                Text(
+                                    text = "@$domain",
+                                    style = MaterialTheme.typography.labelMedium,
+                                )
+                            },
+                            trailingIcon = {
+                                Icon(
+                                    imageVector = Icons.Outlined.Close,
+                                    contentDescription = "移除 $domain",
+                                    modifier = Modifier.size(15.dp),
+                                )
+                            },
+                        )
+                    }
+                }
+            } else {
+                Text(
+                    text = "暂未配置自定义域名（单收件人转发与 + 别名仍会自动识别）",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedTextField(
+                    value = domainInput,
+                    onValueChange = onDomainInputChange,
+                    placeholder = { Text("例如 example.com") },
+                    singleLine = true,
+                    enabled = !isSaving,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Uri,
+                        imeAction = ImeAction.Done,
+                    ),
+                    keyboardActions = KeyboardActions(
+                        onDone = { if (canAdd) onAddDomain() },
+                    ),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.weight(1f),
+                )
+                FilledTonalButton(
+                    onClick = onAddDomain,
+                    enabled = canAdd,
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                ) {
+                    Text("添加", style = MaterialTheme.typography.labelLarge)
+                }
+            }
+        }
     }
 }

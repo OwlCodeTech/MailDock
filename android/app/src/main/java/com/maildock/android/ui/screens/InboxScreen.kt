@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -85,6 +86,7 @@ import com.maildock.android.ui.model.collectScopedErrors
 import com.maildock.android.ui.theme.MailDockThemeTokens
 import com.maildock.android.ui.util.categoryLabel
 import com.maildock.android.ui.util.copyOtpToClipboard
+import com.maildock.android.ui.util.extractRecipientAlias
 import com.maildock.android.ui.util.formatRelativeTimeZh
 import com.maildock.android.ui.util.parseComposeColor
 import com.maildock.android.ui.util.rememberNowSecTicker
@@ -112,9 +114,11 @@ fun InboxScreen(
 ) {
     val context = LocalContext.current
     val accounts by viewModel.accounts.collectAsState()
+    val settings by viewModel.settings.collectAsState()
     val state by viewModel.inboxState.collectAsState()
     val isSyncing by viewModel.isSyncing.collectAsState()
     val syncErrors by viewModel.syncErrors.collectAsState()
+    val aliasDomains = settings?.aliasDomains.orEmpty()
     val nowSec = rememberNowSecTicker()
 
     var searchExpanded by remember { mutableStateOf(state.searchQuery.isNotEmpty()) }
@@ -307,6 +311,7 @@ fun InboxScreen(
                         items(state.messages, key = { it.id }) { msg ->
                             SwipeableMessageRowItem(
                                 message = msg,
+                                aliasDomains = aliasDomains,
                                 nowSec = nowSec,
                                 onClick = { onOpenMessage(msg.id) },
                                 onCopyOtp = { code ->
@@ -550,6 +555,7 @@ private fun ScopedSyncErrorBanner(
 @Composable
 private fun SwipeableMessageRowItem(
     message: FfiMessageSummary,
+    aliasDomains: List<String>,
     nowSec: Long,
     onClick: () -> Unit,
     onCopyOtp: (String) -> Unit,
@@ -638,6 +644,7 @@ private fun SwipeableMessageRowItem(
         content = {
             MessageRowItem(
                 message = message,
+                aliasDomains = aliasDomains,
                 nowSec = nowSec,
                 onClick = onClick,
                 onCopyOtp = onCopyOtp,
@@ -650,6 +657,7 @@ private fun SwipeableMessageRowItem(
 @Composable
 private fun MessageRowItem(
     message: FfiMessageSummary,
+    aliasDomains: List<String>,
     nowSec: Long,
     onClick: () -> Unit,
     onCopyOtp: (String) -> Unit,
@@ -661,6 +669,9 @@ private fun MessageRowItem(
     val securityAccentColor = tokens.securityAccent
 
     val accountDotColor = parseComposeColor(message.accountColor, MaterialTheme.colorScheme.primary)
+    val recipientAlias = remember(message.toRaw, message.accountEmail, aliasDomains) {
+        extractRecipientAlias(message.toRaw, message.accountEmail, aliasDomains)
+    }
     val showCategoryPill = message.category != FfiMailCategory.GENERAL && message.category != FfiMailCategory.OTP
     val showActionLinkPill = !showCategoryPill && message.hasActionLink && message.otpCode.isNullOrBlank()
 
@@ -746,7 +757,7 @@ private fun MessageRowItem(
             )
         }
 
-        // Quiet single metadata line: minimal account dot + label, plus at most one semantic tag.
+        // Quiet single metadata line: minimal account dot + label, optional recipient alias, and at most one semantic tag.
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -757,7 +768,11 @@ private fun MessageRowItem(
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
-                modifier = Modifier.weight(1f, fill = false),
+                modifier = if (recipientAlias == null) {
+                    Modifier.weight(1f, fill = false)
+                } else {
+                    Modifier.widthIn(max = 112.dp)
+                },
             ) {
                 Box(
                     modifier = Modifier
@@ -772,6 +787,22 @@ private fun MessageRowItem(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+            }
+            if (recipientAlias != null) {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
+                    modifier = Modifier.weight(1f, fill = false),
+                ) {
+                    Text(
+                        text = "→ $recipientAlias",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                    )
+                }
             }
             if (showCategoryPill) {
                 CategoryPill(category = message.category)

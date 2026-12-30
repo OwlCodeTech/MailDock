@@ -32,6 +32,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Code
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Download
@@ -84,7 +85,9 @@ import com.maildock.android.ui.components.PinnedOtpHeroCard
 import com.maildock.android.ui.theme.MailDockThemeTokens
 import com.maildock.android.ui.util.attachmentFileKindLabel
 import com.maildock.android.ui.util.copyOtpToClipboard
+import com.maildock.android.ui.util.copyTextToClipboard
 import com.maildock.android.ui.util.exportLocalAttachmentToUri
+import com.maildock.android.ui.util.extractRecipientAlias
 import com.maildock.android.ui.util.folderLabel
 import com.maildock.android.ui.util.formatByteSize
 import com.maildock.android.ui.util.formatFullTimestamp
@@ -264,7 +267,27 @@ fun MessageDetailScreen(
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
                     // Header Metadata Card
-                    MessageHeaderSection(current)
+                    val aliasDomains = settings?.aliasDomains.orEmpty()
+                    val recipientAlias = remember(
+                        current.toRaw,
+                        current.summary.toRaw,
+                        current.summary.accountEmail,
+                        aliasDomains,
+                    ) {
+                        extractRecipientAlias(
+                            toRaw = current.toRaw.ifBlank { current.summary.toRaw },
+                            accountEmail = current.summary.accountEmail,
+                            aliasDomains = aliasDomains,
+                        )
+                    }
+                    MessageHeaderSection(
+                        detail = current,
+                        recipientAlias = recipientAlias,
+                        onCopyAlias = { alias ->
+                            copyTextToClipboard(context, "收件别名", alias, sensitive = false)
+                            viewModel.emitSnackbar("已复制收件别名")
+                        },
+                    )
 
                     // Pinned OTP Hero Card
                     val otpCode = current.summary.otpCode
@@ -582,7 +605,11 @@ private fun MessageAttachmentsCard(
 }
 
 @Composable
-private fun MessageHeaderSection(detail: FfiMessageDetail) {
+private fun MessageHeaderSection(
+    detail: FfiMessageDetail,
+    recipientAlias: String?,
+    onCopyAlias: (String) -> Unit,
+) {
     val summary = detail.summary
     val tokens = MailDockThemeTokens.colors
     Card(
@@ -644,6 +671,53 @@ private fun MessageHeaderSection(detail: FfiMessageDetail) {
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
+                }
+            }
+            if (!recipientAlias.isNullOrBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f),
+                    border = BorderStroke(0.6.dp, tokens.subtleBorder),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 10.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(1.dp),
+                        ) {
+                            Text(
+                                text = "收件别名",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f),
+                            )
+                            Text(
+                                text = recipientAlias,
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        TextButton(
+                            onClick = { onCopyAlias(recipientAlias) },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.ContentCopy,
+                                contentDescription = "复制收件别名",
+                                modifier = Modifier.size(15.dp),
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text("复制", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
                 }
             }
         }
