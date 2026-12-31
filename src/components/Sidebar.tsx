@@ -708,32 +708,41 @@ export function Sidebar({
       </div>
 
       {/* Tier 1: Quick Views + Collapsible More Folders */}
-      <div className="border-b border-[var(--border-hairline)] px-2 pt-1.5 pb-2">
+      <div className="border-b border-[var(--border-subtle)]/75 px-2 pt-1.5 pb-2.5">
         <nav aria-label="快捷视图" className="space-y-0.5">
           {/* Inbox */}
           <button
             type="button"
             onClick={() => onSelectFolder("inbox")}
-            className={`focus-accent flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[13px] transition-colors duration-150 ${
+            className={`focus-accent relative flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[13px] transition-colors duration-150 ${
               isInboxActive
-                ? "bg-[var(--accent-soft)] font-medium text-[var(--accent-soft-fg)]"
-                : "text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+                ? "bg-[var(--accent-soft)] font-semibold text-[var(--text-primary)]"
+                : "font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
             }`}
           >
+            {isInboxActive && (
+              <span className="absolute inset-y-1.5 left-0 w-[3px] rounded-r-full bg-[var(--accent)]" />
+            )}
             <span className="flex min-w-0 items-center gap-2.5">
               {syncingFolder === "inbox" ? (
                 <Loader2 className="h-4 w-4 shrink-0 animate-spin text-[var(--accent-soft-fg)]" />
               ) : (
-                <Inbox className="h-4 w-4 shrink-0 opacity-85" />
+                <Inbox
+                  className={`h-4 w-4 shrink-0 ${
+                    isInboxActive
+                      ? "text-[var(--accent-soft-fg)]"
+                      : "opacity-80"
+                  }`}
+                />
               )}
               <span className="truncate">收件箱</span>
             </span>
             {folderCounts.inboxUnread > 0 && (
               <span
-                className={`ml-2 inline-flex min-w-5 items-center justify-center rounded-full px-1.5 py-0.5 font-mono text-[10.5px] leading-none font-medium tabular-nums ${
+                className={`ml-2 inline-flex min-w-5 items-center justify-center rounded-full px-1.5 py-0.5 font-mono text-[10.5px] leading-none font-semibold tabular-nums ${
                   isInboxActive
                     ? "bg-[var(--accent)] text-[var(--accent-fg)]"
-                    : "bg-[var(--surface-subtle-hover)] text-[var(--text-secondary)]"
+                    : "bg-[var(--accent-soft)] text-[var(--accent-soft-fg)]"
                 }`}
               >
                 {formatBadgeCount(folderCounts.inboxUnread)}
@@ -745,14 +754,23 @@ export function Sidebar({
           <button
             type="button"
             onClick={() => onSelectQuickView("unread")}
-            className={`focus-accent flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[13px] transition-colors duration-150 ${
+            className={`focus-accent relative flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[13px] transition-colors duration-150 ${
               isUnreadActive
-                ? "bg-[var(--accent-soft)] font-medium text-[var(--accent-soft-fg)]"
-                : "text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+                ? "bg-[var(--accent-soft)] font-semibold text-[var(--text-primary)]"
+                : "font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
             }`}
           >
+            {isUnreadActive && (
+              <span className="absolute inset-y-1.5 left-0 w-[3px] rounded-r-full bg-[var(--accent)]" />
+            )}
             <span className="flex min-w-0 items-center gap-2.5">
-              <Mail className="h-4 w-4 shrink-0 opacity-85" />
+              <Mail
+                className={`h-4 w-4 shrink-0 ${
+                  isUnreadActive
+                    ? "text-[var(--accent-soft-fg)]"
+                    : "opacity-80"
+                }`}
+              />
               <span className="truncate">所有未读</span>
             </span>
             {folderCounts.allUnread > 0 && (
@@ -772,18 +790,21 @@ export function Sidebar({
           <button
             type="button"
             onClick={() => onSelectQuickView("starred")}
-            className={`focus-accent flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[13px] transition-colors duration-150 ${
+            className={`focus-accent relative flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[13px] transition-colors duration-150 ${
               isStarredActive
-                ? "bg-[var(--accent-soft)] font-medium text-[var(--accent-soft-fg)]"
-                : "text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+                ? "bg-[var(--accent-soft)] font-semibold text-[var(--text-primary)]"
+                : "font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
             }`}
           >
+            {isStarredActive && (
+              <span className="absolute inset-y-1.5 left-0 w-[3px] rounded-r-full bg-[var(--accent)]" />
+            )}
             <span className="flex min-w-0 items-center gap-2.5">
               <Star
                 className={`h-4 w-4 shrink-0 ${
                   isStarredActive
                     ? "fill-amber-400 text-amber-500 dark:fill-amber-400 dark:text-amber-400"
-                    : "opacity-85"
+                    : "opacity-80"
                 }`}
               />
               <span className="truncate">已加星标</span>
@@ -802,7 +823,7 @@ export function Sidebar({
             type="button"
             onClick={() => setMoreExpanded((prev) => !prev)}
             aria-expanded={moreExpanded}
-            className="focus-accent flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[12px] font-medium text-[var(--text-muted)] transition-colors duration-150 hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+            className="focus-accent flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[12px] font-normal text-[var(--text-muted)] transition-colors duration-150 hover:bg-[var(--surface-hover)] hover:text-[var(--text-secondary)]"
           >
             <span className="flex items-center gap-2">
               {moreExpanded ? (
@@ -836,17 +857,20 @@ export function Sidebar({
                     key={id}
                     type="button"
                     onClick={() => onSelectFolder(id)}
-                    className={`focus-accent flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[12.5px] transition-colors duration-150 ${
+                    className={`focus-accent relative flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[12.5px] transition-colors duration-150 ${
                       isActive
-                        ? "bg-[var(--accent-soft)] font-medium text-[var(--accent-soft-fg)]"
-                        : "text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+                        ? "bg-[var(--accent-soft)] font-medium text-[var(--text-primary)]"
+                        : "font-normal text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
                     }`}
                   >
+                    {isActive && (
+                      <span className="absolute inset-y-1.5 left-0 w-[3px] rounded-r-full bg-[var(--accent)]" />
+                    )}
                     <span className="flex min-w-0 items-center gap-2">
                       {isSyncingThis ? (
                         <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--accent-soft-fg)]" />
                       ) : (
-                        <Icon className="h-3.5 w-3.5 shrink-0 opacity-80" />
+                        <Icon className="h-3.5 w-3.5 shrink-0 opacity-75" />
                       )}
                       <span className="truncate">{label}</span>
                     </span>
@@ -874,14 +898,17 @@ export function Sidebar({
           <button
             type="button"
             onClick={() => onOpenVault()}
-            className={`focus-accent flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[13px] transition-colors duration-150 ${
+            className={`focus-accent relative flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[12.5px] transition-colors duration-150 ${
               isVaultActive
-                ? "bg-[var(--accent-soft)] font-medium text-[var(--accent-soft-fg)]"
-                : "text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+                ? "bg-[var(--accent-soft)] font-semibold text-[var(--text-primary)]"
+                : "font-normal text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
             }`}
           >
+            {isVaultActive && (
+              <span className="absolute inset-y-1.5 left-0 w-[3px] rounded-r-full bg-[var(--accent)]" />
+            )}
             <span className="flex min-w-0 items-center gap-2.5">
-              <BookLock className="h-4 w-4 shrink-0 opacity-85" />
+              <BookLock className="h-4 w-4 shrink-0 opacity-80" />
               <span className="truncate">账密 / 记事本</span>
             </span>
             {totalVaultEntries > 0 && (
@@ -894,14 +921,17 @@ export function Sidebar({
           <button
             type="button"
             onClick={() => onOpenFiles()}
-            className={`focus-accent flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[13px] transition-colors duration-150 ${
+            className={`focus-accent relative flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[12.5px] transition-colors duration-150 ${
               isFilesActive
-                ? "bg-[var(--accent-soft)] font-medium text-[var(--accent-soft-fg)]"
-                : "text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+                ? "bg-[var(--accent-soft)] font-semibold text-[var(--text-primary)]"
+                : "font-normal text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
             }`}
           >
+            {isFilesActive && (
+              <span className="absolute inset-y-1.5 left-0 w-[3px] rounded-r-full bg-[var(--accent)]" />
+            )}
             <span className="flex min-w-0 items-center gap-2.5">
-              <Paperclip className="h-4 w-4 shrink-0 opacity-85" />
+              <Paperclip className="h-4 w-4 shrink-0 opacity-80" />
               <span className="truncate">文件 / 附件</span>
             </span>
           </button>
@@ -909,13 +939,13 @@ export function Sidebar({
       </div>
 
       {/* Tier 2 & Tier 3: Collapsible Layered Provider Tree */}
-      <div className="flex min-h-0 flex-1 flex-col px-2 pt-2.5">
-        <div className="mb-1.5 flex items-center justify-between gap-1 px-2">
+      <div className="flex min-h-0 flex-1 flex-col px-2 pt-3">
+        <div className="mb-2 flex items-center justify-between gap-1 px-2">
           <div className="flex min-w-0 items-center gap-1.5">
-            <span className="truncate text-[11px] font-medium tracking-wide text-[var(--text-muted)]">
+            <span className="truncate text-[11.5px] font-semibold tracking-wide text-[var(--text-secondary)]">
               邮箱
             </span>
-            <span className="font-mono text-[10.5px] tabular-nums text-[var(--text-faint)]">
+            <span className="rounded bg-[var(--surface-subtle)] px-1.5 py-0.5 font-mono text-[10px] leading-none font-medium tabular-nums text-[var(--text-muted)]">
               {accounts.length}
             </span>
           </div>
@@ -1001,12 +1031,15 @@ export function Sidebar({
                         });
                       }
                     }}
-                    className={`group flex w-full cursor-pointer items-center gap-1.5 rounded-lg px-1.5 py-1.5 text-left transition-colors duration-150 ${
+                    className={`group relative flex w-full cursor-pointer items-center gap-1.5 rounded-lg px-1.5 py-1.5 text-left transition-colors duration-150 ${
                       isGroupActive
-                        ? "bg-[var(--accent-soft)] text-[var(--accent-soft-fg)]"
-                        : "text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+                        ? "bg-[var(--accent-soft)] text-[var(--text-primary)]"
+                        : "text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
                     }`}
                   >
+                    {isGroupActive && (
+                      <span className="absolute inset-y-1.5 left-0 w-[3px] rounded-r-full bg-[var(--accent)]" />
+                    )}
                     <button
                       type="button"
                       onClick={(e) => {
@@ -1024,12 +1057,12 @@ export function Sidebar({
                     </button>
 
                     <span
-                      className={`inline-flex h-4.5 min-w-4.5 shrink-0 items-center justify-center rounded px-1 font-mono text-[9px] leading-none font-bold tracking-tight ${group.glyphClass}`}
+                      className={`inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-md px-1 font-mono text-[9.5px] leading-none font-bold tracking-tight ring-1 ring-inset ring-black/[0.06] dark:ring-white/[0.08] ${group.glyphClass}`}
                     >
                       {group.glyph}
                     </span>
 
-                    <span className="min-w-0 flex-1 truncate text-[12.5px] font-medium">
+                    <span className="min-w-0 flex-1 truncate text-[13px] font-semibold tracking-[-0.01em] text-[var(--text-primary)]">
                       {group.label}
                     </span>
 
@@ -1083,7 +1116,13 @@ export function Sidebar({
                       </div>
 
                       {groupUnread > 0 && (
-                        <span className="ml-0.5 inline-flex min-w-4.5 items-center justify-center rounded-full bg-[var(--surface-subtle-hover)] px-1.5 py-0.5 font-mono text-[10px] leading-none font-medium tabular-nums text-[var(--text-secondary)] group-hover:hidden">
+                        <span
+                          className={`ml-0.5 inline-flex min-w-4.5 items-center justify-center rounded-full px-1.5 py-0.5 font-mono text-[10px] leading-none font-semibold tabular-nums group-hover:hidden ${
+                            isGroupActive
+                              ? "bg-[var(--accent)] text-[var(--accent-fg)]"
+                              : "bg-[var(--accent-soft)] text-[var(--accent-soft-fg)]"
+                          }`}
+                        >
                           {formatBadgeCount(groupUnread)}
                         </span>
                       )}
@@ -1126,10 +1165,13 @@ export function Sidebar({
                             }}
                             className={`group relative flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-left transition-colors duration-150 ${
                               isActive
-                                ? "bg-[var(--accent-soft)] text-[var(--accent-soft-fg)]"
+                                ? "bg-[var(--accent-soft)] text-[var(--text-primary)]"
                                 : "text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
                             } ${!account.enabled ? "opacity-55" : ""}`}
                           >
+                            {isActive && (
+                              <span className="absolute inset-y-1.5 left-0 w-[3px] rounded-r-full bg-[var(--accent)]" />
+                            )}
                             {/* Account Color Dot */}
                             <span
                               className="h-2 w-2 shrink-0 rounded-full"
@@ -1140,10 +1182,10 @@ export function Sidebar({
                             <div className="min-w-0 flex-1">
                               <div className="flex items-center gap-1.5">
                                 <span
-                                  className={`truncate text-[12.5px] leading-tight ${
-                                    isActive
+                                  className={`truncate text-[12.5px] leading-tight text-[var(--text-primary)] ${
+                                    isActive || account.unreadCount > 0
                                       ? "font-semibold"
-                                      : "font-medium text-[var(--text-primary)]"
+                                      : "font-medium"
                                   }`}
                                 >
                                   {account.label}
@@ -1164,7 +1206,7 @@ export function Sidebar({
                                   </span>
                                 )}
                               </div>
-                              <div className="mt-0.5 truncate text-[10.5px] leading-tight text-[var(--text-muted)]">
+                              <div className="mt-0.5 truncate text-[10.5px] leading-tight font-normal text-[var(--text-muted)]/85">
                                 {account.email}
                               </div>
                             </div>
@@ -1244,10 +1286,10 @@ export function Sidebar({
                               )}
                               {account.unreadCount > 0 && (
                                 <span
-                                  className={`inline-flex min-w-4.5 items-center justify-center rounded-full px-1.5 py-0.5 font-mono text-[10px] leading-none font-medium tabular-nums group-hover:hidden ${
+                                  className={`inline-flex min-w-4.5 items-center justify-center rounded-full px-1.5 py-0.5 font-mono text-[10px] leading-none font-semibold tabular-nums group-hover:hidden ${
                                     isActive
                                       ? "bg-[var(--accent)] text-[var(--accent-fg)]"
-                                      : "bg-[var(--surface-subtle-hover)] text-[var(--text-secondary)]"
+                                      : "bg-[var(--accent-soft)] text-[var(--accent-soft-fg)]"
                                   }`}
                                 >
                                   {formatBadgeCount(account.unreadCount)}

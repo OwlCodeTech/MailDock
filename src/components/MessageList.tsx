@@ -811,60 +811,67 @@ export const MessageList = forwardRef<HTMLInputElement, MessageListProps>(
                     } ${
                       isSelected
                         ? "bg-[var(--accent-soft)]"
-                        : "hover:bg-[var(--surface-hover)]"
+                        : isUnread
+                          ? "bg-[var(--surface-subtle)]/55 hover:bg-[var(--surface-hover)]"
+                          : "hover:bg-[var(--surface-hover)]"
                     } ${
                       isContextTarget
                         ? "ring-1 ring-inset ring-[var(--accent-border)]"
                         : ""
                     }`}
                   >
-                    {/* Active Selected Bar or Unread Security Left Accent */}
+                    {/* Active Selected Bar or Unread Left Accent */}
                     {isSelected ? (
-                      <span className="absolute inset-y-2 left-0 w-[2.5px] rounded-r-full bg-[var(--accent)]" />
+                      <span className="absolute inset-y-2 left-0 w-[3px] rounded-r-full bg-[var(--accent)]" />
                     ) : isSecurityUnread ? (
-                      <span className="absolute inset-y-2.5 left-0 w-[2px] rounded-r-full bg-amber-500/80" />
+                      <span className="absolute inset-y-2 left-0 w-[2.5px] rounded-r-full bg-amber-500/85" />
+                    ) : isUnread ? (
+                      <span className="absolute inset-y-2 left-0 w-[2.5px] rounded-r-full bg-[var(--accent)]/85" />
                     ) : null}
 
                     {isExpanded ? (
                       /* Expanded Full-Width Desktop Row Layout */
                       <div className="flex items-center gap-3.5">
-                        {/* Left Column: Unread Dot + Star + Sender */}
-                        <div className="flex w-[184px] shrink-0 items-center gap-2 lg:w-[224px]">
+                        {/* Level 1 — Left Column: Unread Dot + Star + Sender */}
+                        <div className="flex w-[188px] shrink-0 items-center gap-2 lg:w-[200px]">
                           <span className="flex w-2 shrink-0 items-center justify-center">
                             {isUnread && (
                               <span
-                                className="h-1.5 w-1.5 rounded-full bg-[var(--accent)]"
+                                className="h-2 w-2 rounded-full bg-[var(--accent)]"
                                 aria-label="未读"
                               />
                             )}
                           </span>
                           {starButton}
                           <span
-                            className={`min-w-0 flex-1 truncate text-[13px] leading-snug ${
+                            className={`min-w-0 flex-1 truncate leading-snug tracking-[-0.01em] text-[var(--text-primary)] ${
                               isUnread
-                                ? "font-semibold text-[var(--text-primary)]"
-                                : "font-medium text-[var(--text-secondary)]"
+                                ? "text-[14px] font-bold"
+                                : "text-[13.5px] font-semibold"
                             }`}
                           >
                             {senderLabel}
                           </span>
                         </div>
 
-                        {/* Middle Column: Subject + Snippet + Optional Compact Meta Badges */}
+                        {/* Level 2 & Level 3 — Middle Column: Subject + Snippet + Optional Compact Meta Badges */}
                         <div className="min-w-0 flex-1">
                           <div className="flex min-w-0 items-baseline gap-2">
                             <span
                               className={`max-w-[55%] shrink-0 truncate text-[13px] leading-snug ${
                                 isUnread
                                   ? "font-semibold text-[var(--text-primary)]"
-                                  : "font-medium text-[var(--text-secondary)]"
+                                  : "font-medium text-[var(--text-primary)]/85"
                               }`}
                             >
                               {msg.subject.trim() || "(无主题)"}
                             </span>
                             {msg.snippet.trim() && (
-                              <span className="min-w-0 flex-1 truncate text-xs leading-snug text-[var(--text-muted)]">
-                                — {msg.snippet}
+                              <span className="min-w-0 flex-1 truncate text-[12px] leading-snug font-normal text-[var(--text-muted)]/80">
+                                <span className="mr-1 text-[var(--text-faint)]">
+                                  —
+                                </span>
+                                {msg.snippet}
                               </span>
                             )}
                           </div>
@@ -876,7 +883,13 @@ export const MessageList = forwardRef<HTMLInputElement, MessageListProps>(
                         {/* Right Column: OTP Copy Pill + Timestamp */}
                         <div className="flex shrink-0 items-center gap-3">
                           {otpChip}
-                          <span className="min-w-[58px] text-right font-mono text-[11px] tabular-nums text-[var(--text-faint)]">
+                          <span
+                            className={`min-w-[58px] text-right font-mono text-[11px] tabular-nums ${
+                              isUnread
+                                ? "font-medium text-[var(--text-secondary)]"
+                                : "font-normal text-[var(--text-faint)]"
+                            }`}
+                          >
                             {formatRelativeTime(msg.dateTs)}
                           </span>
                         </div>
@@ -884,20 +897,18 @@ export const MessageList = forwardRef<HTMLInputElement, MessageListProps>(
                     ) : (
                       /* Split-Pane Compact Card Layout */
                       <>
-                        {/* Row 1: Unread dot + Sender + Star + Timestamp */}
+                        {/* Level 1 — Row 1: Unread dot + Sender + Star + Timestamp */}
                         <div className="flex items-center justify-between gap-2">
                           <div className="flex min-w-0 items-center gap-1.5">
                             {isUnread && (
                               <span
-                                className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--accent)]"
+                                className="h-2 w-2 shrink-0 rounded-full bg-[var(--accent)]"
                                 aria-label="未读"
                               />
                             )}
                             <span
-                              className={`truncate text-[13px] leading-snug ${
-                                isUnread
-                                  ? "font-semibold text-[var(--text-primary)]"
-                                  : "font-medium text-[var(--text-secondary)]"
+                              className={`truncate text-[13.5px] leading-snug tracking-[-0.01em] text-[var(--text-primary)] ${
+                                isUnread ? "font-bold" : "font-semibold"
                               }`}
                             >
                               {senderLabel}
@@ -906,26 +917,32 @@ export const MessageList = forwardRef<HTMLInputElement, MessageListProps>(
 
                           <div className="flex shrink-0 items-center gap-1">
                             {starButton}
-                            <span className="font-mono text-[11px] tabular-nums text-[var(--text-faint)]">
+                            <span
+                              className={`font-mono text-[11px] tabular-nums ${
+                                isUnread
+                                  ? "font-medium text-[var(--text-secondary)]"
+                                  : "font-normal text-[var(--text-faint)]"
+                              }`}
+                            >
                               {formatRelativeTime(msg.dateTs)}
                             </span>
                           </div>
                         </div>
 
-                        {/* Row 2: Subject */}
+                        {/* Level 2 — Row 2: Subject */}
                         <div
                           className={`mt-1 truncate text-[13px] leading-snug ${
                             isUnread
-                              ? "font-medium text-[var(--text-primary)]"
-                              : "text-[var(--text-secondary)]"
+                              ? "font-semibold text-[var(--text-primary)]"
+                              : "font-medium text-[var(--text-primary)]/85"
                           }`}
                         >
                           {msg.subject.trim() || "(无主题)"}
                         </div>
 
-                        {/* Row 3: Snippet */}
+                        {/* Level 3 — Row 3: Snippet */}
                         {msg.snippet.trim() && (
-                          <p className="mt-0.5 truncate text-xs leading-relaxed text-[var(--text-muted)]">
+                          <p className="mt-0.5 truncate text-[12px] leading-relaxed font-normal text-[var(--text-muted)]/80">
                             {msg.snippet}
                           </p>
                         )}
