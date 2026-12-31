@@ -1,7 +1,10 @@
 package com.maildock.android.notification
 
+import com.maildock.android.ui.util.ensureSenderMutedLists
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import uniffi.maildock_uniffi.FfiMailCategory
@@ -79,5 +82,67 @@ class MailAlertTest {
         assertEquals("noreply@service.io · QQ", formatNewMailNotificationTitle(alert))
         assertEquals("(无主题)", formatNewMailNotificationText(alert))
         assertEquals("(无主题)", formatNewMailNotificationBigText(alert))
+    }
+
+    @Test
+    fun ensureSenderMutedListsIsIdempotentAndRemovesFromVip() {
+        val first = ensureSenderMutedLists(
+            fromEmail = "Promo Bot <Ads@Shop.IO>",
+            vipSenders = listOf("ads@shop.io", "@trusted.org"),
+            mutedSenders = listOf("@noise.net"),
+        )
+        assertNotNull(first)
+        assertTrue(first!!.enabled)
+        assertEquals("ads@shop.io", first.email)
+        assertEquals(listOf("@trusted.org"), first.vipSenders)
+        assertEquals(listOf("@noise.net", "ads@shop.io"), first.mutedSenders)
+
+        // Second tap must remain muted (idempotent) rather than unmuting.
+        val second = ensureSenderMutedLists(
+            fromEmail = "ADS@SHOP.IO",
+            vipSenders = first.vipSenders,
+            mutedSenders = first.mutedSenders,
+        )
+        assertNotNull(second)
+        assertTrue(second!!.enabled)
+        assertEquals("ads@shop.io", second.email)
+        assertEquals(listOf("@trusted.org"), second.vipSenders)
+        assertEquals(listOf("@noise.net", "ads@shop.io"), second.mutedSenders)
+
+        assertNull(ensureSenderMutedLists("   ", emptyList(), emptyList()))
+        assertNull(ensureSenderMutedLists("not-an-email", emptyList(), emptyList()))
+    }
+
+    @Test
+    fun notificationActionRequestCodesAndConstantsAreDistinct() {
+        val mailAlert = MailAlert(
+            accountId = "acc-1",
+            accountLabel = "Work",
+            fromName = "Alice",
+            fromEmail = "alice@example.com",
+            subject = "Hello",
+            snippet = "Body",
+            dedupKey = "mid:1",
+            localMessageId = "local-1",
+        )
+        val id = mailAlert.notificationId
+        val markReadCode = MailNotificationActionReceiver.markReadRequestCode(id)
+        val muteSenderCode = MailNotificationActionReceiver.muteSenderRequestCode(id)
+
+        assertEquals(id xor 0x10000001, markReadCode)
+        assertEquals(id xor 0x10000002, muteSenderCode)
+        assertNotEquals(id, markReadCode)
+        assertNotEquals(id, muteSenderCode)
+        assertNotEquals(markReadCode, muteSenderCode)
+        assertNotEquals(OtpNotificationManager.SERVICE_ID, markReadCode)
+        assertNotEquals(OtpNotificationManager.SERVICE_ID, muteSenderCode)
+
+        assertNotEquals(
+            MailNotificationActionReceiver.ACTION_MARK_READ,
+            MailNotificationActionReceiver.ACTION_MUTE_SENDER,
+        )
+        assertEquals(OtpNotificationManager.EXTRA_MESSAGE_ID, MailNotificationActionReceiver.EXTRA_MESSAGE_ID)
+        assertEquals(OtpNotificationManager.EXTRA_NOTIFICATION_ID, MailNotificationActionReceiver.EXTRA_NOTIFICATION_ID)
+        assertTrue(MailNotificationActionReceiver.EXTRA_FROM_EMAIL.isNotBlank())
     }
 }

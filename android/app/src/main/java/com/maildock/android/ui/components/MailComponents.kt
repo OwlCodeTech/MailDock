@@ -99,6 +99,7 @@ fun CategoryPill(
         FfiMailCategory.SECURITY -> tokens.securityContainer to tokens.securityContent
         FfiMailCategory.BILLING -> tokens.billingContainer to tokens.billingContent
         FfiMailCategory.ORDER -> tokens.orderContainer to tokens.orderContent
+        FfiMailCategory.PROMOTION -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f) to MaterialTheme.colorScheme.onSurfaceVariant
         else -> return
     }
     Surface(

@@ -37,6 +37,7 @@ import androidx.compose.material.icons.outlined.QrCodeScanner
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -44,12 +45,17 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.InputChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -62,6 +68,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -77,9 +84,14 @@ import com.maildock.android.ui.theme.DEFAULT_ACCENT_COLOR_ID
 import com.maildock.android.ui.theme.MailDockThemeTokens
 import com.maildock.android.ui.theme.resolveAccentColor
 import com.maildock.android.ui.util.normalizeAliasDomainInput
+import com.maildock.android.ui.util.normalizeSenderRuleInput
+import com.maildock.android.ui.util.notificationModeSummary
 import kotlinx.coroutines.launch
+import uniffi.maildock_uniffi.FfiNotificationMode
+import uniffi.maildock_uniffi.FfiPushRelayMode
 import uniffi.maildock_uniffi.FfiThemeMode
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
     viewModel: MailDockViewModel,
@@ -206,6 +218,41 @@ fun SettingsScreen(
                             )
                         }
                     }
+
+                    val needsBackgroundPopupSetup = !mobilePrefs.keepAliveForegroundEnabled &&
+                        (settings?.pushRelayMode ?: FfiPushRelayMode.DISABLED) == FfiPushRelayMode.DISABLED
+                    if (needsBackgroundPopupSetup) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = "锁屏/退后台及时弹窗需开启「前台持续收信」或配置推送通道",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                TextButton(
+                                    onClick = onOpenPush,
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                ) {
+                                    Text(
+                                        text = "去开启",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
@@ -323,7 +370,8 @@ fun SettingsScreen(
                 }
             }
 
-            // Quick Reading & Notification Toggles
+            // Quick Reading & Smart Notification Strategy
+            val currentNotificationMode = settings?.notificationMode ?: FfiNotificationMode.SMART_IMPORTANT
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(18.dp),
@@ -333,14 +381,37 @@ fun SettingsScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    SettingSwitchRow(
-                        title = "新邮件弹窗提醒",
-                        subtitle = "收到普通新邮件时弹出高优先级横幅提醒并预览正文摘要",
-                        checked = settings?.notifyOnNewMail ?: true,
-                        onCheckedChange = { viewModel.updateNotifyOnNewMail(it) },
+                    Text(
+                        text = "智能通知策略",
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                        val modes = listOf(
+                            FfiNotificationMode.OTP_ONLY to "仅验证码",
+                            FfiNotificationMode.SMART_IMPORTANT to "智能重要",
+                            FfiNotificationMode.ALL to "全部邮件",
+                        )
+                        modes.forEachIndexed { idx, (mode, label) ->
+                            SegmentedButton(
+                                selected = currentNotificationMode == mode,
+                                onClick = { viewModel.updateNotificationMode(mode) },
+                                shape = SegmentedButtonDefaults.itemShape(index = idx, count = modes.size),
+                            ) {
+                                Text(
+                                    text = label,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        text = notificationModeSummary(currentNotificationMode),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     HorizontalDivider(thickness = 0.6.dp, color = tokens.subtleBorder)
                     SettingSwitchRow(
@@ -351,6 +422,83 @@ fun SettingsScreen(
                     )
                 }
             }
+
+            var senderRuleTab by remember { mutableIntStateOf(0) }
+            var senderRuleInput by remember { mutableStateOf("") }
+            var isSavingSenderRules by remember { mutableStateOf(false) }
+            val vipSenders = settings?.vipSenders.orEmpty()
+            val mutedSenders = settings?.mutedSenders.orEmpty()
+
+            SenderNotificationRulesCard(
+                selectedTab = senderRuleTab,
+                vipSenders = vipSenders,
+                mutedSenders = mutedSenders,
+                ruleInput = senderRuleInput,
+                isSaving = isSavingSenderRules,
+                onSelectTab = { senderRuleTab = it },
+                onRuleInputChange = { senderRuleInput = it },
+                onAddRule = {
+                    val normalized = normalizeSenderRuleInput(senderRuleInput)
+                    if (normalized.isEmpty()) return@SenderNotificationRulesCard
+                    if (senderRuleTab == 0) {
+                        if (normalized in vipSenders) {
+                            senderRuleInput = ""
+                            viewModel.emitSnackbar("该规则已在 VIP 列表中")
+                            return@SenderNotificationRulesCard
+                        }
+                        isSavingSenderRules = true
+                        viewModel.updateNotificationSenderRules(
+                            vipSenders = vipSenders + normalized,
+                            mutedSenders = mutedSenders.filterNot { it == normalized },
+                        ) { result ->
+                            isSavingSenderRules = false
+                            result.onSuccess {
+                                senderRuleInput = ""
+                                viewModel.emitSnackbar("已添加 VIP 规则 $normalized")
+                            }
+                        }
+                    } else {
+                        if (normalized in mutedSenders) {
+                            senderRuleInput = ""
+                            viewModel.emitSnackbar("该规则已在静音列表中")
+                            return@SenderNotificationRulesCard
+                        }
+                        isSavingSenderRules = true
+                        viewModel.updateNotificationSenderRules(
+                            vipSenders = vipSenders.filterNot { it == normalized },
+                            mutedSenders = mutedSenders + normalized,
+                        ) { result ->
+                            isSavingSenderRules = false
+                            result.onSuccess {
+                                senderRuleInput = ""
+                                viewModel.emitSnackbar("已静音规则 $normalized（验证码仍放行）")
+                            }
+                        }
+                    }
+                },
+                onRemoveRule = { target ->
+                    isSavingSenderRules = true
+                    if (senderRuleTab == 0) {
+                        viewModel.updateNotificationSenderRules(
+                            vipSenders = vipSenders.filterNot { it == target },
+                        ) { result ->
+                            isSavingSenderRules = false
+                            result.onSuccess {
+                                viewModel.emitSnackbar("已移除 VIP 规则 $target")
+                            }
+                        }
+                    } else {
+                        viewModel.updateNotificationSenderRules(
+                            mutedSenders = mutedSenders.filterNot { it == target },
+                        ) { result ->
+                            isSavingSenderRules = false
+                            result.onSuccess {
+                                viewModel.emitSnackbar("已移除静音规则 $target")
+                            }
+                        }
+                    }
+                },
+            )
 
             var domainInput by remember { mutableStateOf("") }
             var isSavingDomains by remember { mutableStateOf(false) }
@@ -489,6 +637,155 @@ private fun SettingsMenuRow(
             contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
+@Composable
+private fun SenderNotificationRulesCard(
+    selectedTab: Int,
+    vipSenders: List<String>,
+    mutedSenders: List<String>,
+    ruleInput: String,
+    isSaving: Boolean,
+    onSelectTab: (Int) -> Unit,
+    onRuleInputChange: (String) -> Unit,
+    onAddRule: () -> Unit,
+    onRemoveRule: (String) -> Unit,
+) {
+    val tokens = MailDockThemeTokens.colors
+    val activeRules = if (selectedTab == 0) vipSenders else mutedSenders
+    val canAdd = !isSaving && normalizeSenderRuleInput(ruleInput).isNotEmpty()
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = tokens.cardSurface),
+        border = BorderStroke(0.8.dp, tokens.subtleBorder),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.NotificationsActive,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp),
+                )
+                Text(
+                    text = "重要发件人 (VIP) 与静音发件人",
+                    style = MaterialTheme.typography.titleMedium,
+                )
+            }
+
+            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                val tabs = listOf(
+                    "VIP 重要发件人 (${vipSenders.size})",
+                    "已静音发件人 (${mutedSenders.size})",
+                )
+                tabs.forEachIndexed { idx, label ->
+                    SegmentedButton(
+                        selected = selectedTab == idx,
+                        onClick = { onSelectTab(idx) },
+                        shape = SegmentedButtonDefaults.itemShape(index = idx, count = tabs.size),
+                    ) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+
+            if (activeRules.isNotEmpty()) {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    activeRules.forEach { rule ->
+                        InputChip(
+                            selected = false,
+                            enabled = !isSaving,
+                            onClick = { onRemoveRule(rule) },
+                            label = {
+                                Text(
+                                    text = rule,
+                                    style = MaterialTheme.typography.labelMedium,
+                                )
+                            },
+                            trailingIcon = {
+                                Icon(
+                                    imageVector = Icons.Outlined.Close,
+                                    contentDescription = "移除 $rule",
+                                    modifier = Modifier.size(15.dp),
+                                )
+                            },
+                        )
+                    }
+                }
+            } else {
+                Text(
+                    text = if (selectedTab == 0) {
+                        "暂未添加 VIP 重要发件人，也可在收件箱长按任意邮件一键设置"
+                    } else {
+                        "暂未静音任何发件人，也可在收件箱长按任意邮件一键静音"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedTextField(
+                    value = ruleInput,
+                    onValueChange = onRuleInputChange,
+                    placeholder = { Text("user@example.com 或 @domain.com") },
+                    singleLine = true,
+                    enabled = !isSaving,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Email,
+                        imeAction = ImeAction.Done,
+                    ),
+                    keyboardActions = KeyboardActions(
+                        onDone = { if (canAdd) onAddRule() },
+                    ),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.weight(1f),
+                )
+                FilledTonalButton(
+                    onClick = onAddRule,
+                    enabled = canAdd,
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                ) {
+                    Text("添加", style = MaterialTheme.typography.labelLarge)
+                }
+            }
+
+            Text(
+                text = if (selectedTab == 0) {
+                    "VIP 发件人的收件箱新邮件始终弹窗提醒；精确邮箱优先级高于 @域名 规则。"
+                } else {
+                    "已静音发件人的普通新邮件不再弹窗提醒，但验证码邮件仍会自动放行。"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }
 

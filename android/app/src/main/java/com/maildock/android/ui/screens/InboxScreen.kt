@@ -50,6 +50,9 @@ import androidx.compose.material.icons.outlined.MailOutline
 import androidx.compose.material.icons.outlined.MarkEmailRead
 import androidx.compose.material.icons.outlined.MarkEmailUnread
 import androidx.compose.material.icons.outlined.Menu
+import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.NotificationsActive
+import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.material.icons.outlined.PersonSearch
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
@@ -116,6 +119,7 @@ import com.maildock.android.ui.util.extractRecipientAlias
 import com.maildock.android.ui.util.formatRelativeTimeZh
 import com.maildock.android.ui.util.parseComposeColor
 import com.maildock.android.ui.util.rememberNowSecTicker
+import com.maildock.android.ui.util.senderMatchesRuleList
 import kotlinx.coroutines.launch
 import uniffi.maildock_uniffi.FfiFolderKind
 import uniffi.maildock_uniffi.FfiMailCategory
@@ -129,6 +133,7 @@ private val CategoryChoices = listOf(
     FfiMailCategory.SECURITY,
     FfiMailCategory.BILLING,
     FfiMailCategory.ORDER,
+    FfiMailCategory.PROMOTION,
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -421,6 +426,8 @@ fun InboxScreen(
     actionSheetMessage?.let { targetMsg ->
         MessageQuickActionsSheet(
             message = targetMsg,
+            vipSenders = settings?.vipSenders.orEmpty(),
+            mutedSenders = settings?.mutedSenders.orEmpty(),
             onDismiss = { actionSheetMessage = null },
             onCopyOtp = { code ->
                 actionSheetMessage = null
@@ -455,6 +462,14 @@ fun InboxScreen(
                 actionSheetMessage = null
                 searchExpanded = true
                 viewModel.setSearchQuery(targetMsg.fromEmail)
+            },
+            onToggleVipSender = {
+                actionSheetMessage = null
+                viewModel.toggleVipSender(targetMsg.fromEmail)
+            },
+            onToggleMutedSender = {
+                actionSheetMessage = null
+                viewModel.toggleMutedSender(targetMsg.fromEmail)
             },
             onDelete = {
                 actionSheetMessage = null
@@ -526,6 +541,8 @@ private fun LiquidGlassComposeFab(
 @Composable
 private fun MessageQuickActionsSheet(
     message: FfiMessageSummary,
+    vipSenders: List<String>,
+    mutedSenders: List<String>,
     onDismiss: () -> Unit,
     onCopyOtp: (String) -> Unit,
     onReply: () -> Unit,
@@ -534,11 +551,19 @@ private fun MessageQuickActionsSheet(
     onToggleRead: () -> Unit,
     onToggleStarred: () -> Unit,
     onSearchSender: () -> Unit,
+    onToggleVipSender: () -> Unit,
+    onToggleMutedSender: () -> Unit,
     onDelete: () -> Unit,
 ) {
     val tokens = MailDockThemeTokens.colors
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val isTrash = message.folder == FfiFolderKind.TRASH
+    val isExactVip = remember(message.fromEmail, vipSenders) {
+        senderMatchesRuleList(message.fromEmail, vipSenders).exact
+    }
+    val isExactMuted = remember(message.fromEmail, mutedSenders) {
+        senderMatchesRuleList(message.fromEmail, mutedSenders).exact
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -616,6 +641,18 @@ private fun MessageQuickActionsSheet(
                     icon = Icons.Outlined.PersonSearch,
                     label = "查看该发件人往来邮件",
                     onClick = onSearchSender,
+                )
+                QuickActionSheetRow(
+                    icon = Icons.Outlined.NotificationsActive,
+                    label = if (isExactVip) "取消重要发件人" else "设为重要发件人 (VIP)",
+                    tint = if (isExactVip) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                    onClick = onToggleVipSender,
+                )
+                QuickActionSheetRow(
+                    icon = if (isExactMuted) Icons.Outlined.Notifications else Icons.Outlined.NotificationsOff,
+                    label = if (isExactMuted) "取消静音此发件人" else "静音此发件人通知",
+                    tint = if (isExactMuted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                    onClick = onToggleMutedSender,
                 )
             }
             HorizontalDivider(thickness = 0.6.dp, color = tokens.subtleBorder)
