@@ -204,6 +204,40 @@ class OtpNotificationManager(private val context: Context) {
                 NotificationCompat.BigTextStyle().bigText(formatNewMailNotificationBigText(mail)),
             )
         }
+        val localMessageId = mail.localMessageId?.takeIf { it.isNotBlank() }
+        if (localMessageId != null) {
+            val markReadIntent = Intent(context, MailNotificationActionReceiver::class.java)
+                .setAction(MailNotificationActionReceiver.ACTION_MARK_READ)
+                .putExtra(MailNotificationActionReceiver.EXTRA_MESSAGE_ID, localMessageId)
+                .putExtra(MailNotificationActionReceiver.EXTRA_NOTIFICATION_ID, id)
+            builder.addAction(
+                0,
+                "标为已读",
+                PendingIntent.getBroadcast(
+                    context,
+                    MailNotificationActionReceiver.markReadRequestCode(id),
+                    markReadIntent,
+                    FLAGS,
+                ),
+            )
+        }
+        val fromEmail = mail.fromEmail.trim()
+        if (fromEmail.isNotEmpty()) {
+            val muteIntent = Intent(context, MailNotificationActionReceiver::class.java)
+                .setAction(MailNotificationActionReceiver.ACTION_MUTE_SENDER)
+                .putExtra(MailNotificationActionReceiver.EXTRA_FROM_EMAIL, fromEmail)
+                .putExtra(MailNotificationActionReceiver.EXTRA_NOTIFICATION_ID, id)
+            builder.addAction(
+                0,
+                "静音此发件人",
+                PendingIntent.getBroadcast(
+                    context,
+                    MailNotificationActionReceiver.muteSenderRequestCode(id),
+                    muteIntent,
+                    FLAGS,
+                ),
+            )
+        }
         manager.notify(id, builder.build())
     }
 

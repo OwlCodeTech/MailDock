@@ -245,6 +245,32 @@ fun toggleMutedSenderLists(
     }
 }
 
+/**
+ * Idempotently ensures [fromEmail] is in [mutedSenders] and absent from [vipSenders].
+ * Safe if a notification mute button is tapped repeatedly or across multiple alerts from the same sender.
+ */
+fun ensureSenderMutedLists(
+    fromEmail: String,
+    vipSenders: List<String>,
+    mutedSenders: List<String>,
+): SenderRuleToggleResult? {
+    val extracted = normalizeSenderEmail(fromEmail) ?: return null
+    val email = normalizeSenderRuleInput(extracted).takeIf { it.isNotEmpty() && !it.startsWith('@') }
+        ?: return null
+    val cleanVips = normalizeSenderRuleList(vipSenders)
+    val cleanMuted = normalizeSenderRuleList(mutedSenders)
+    return if (email in cleanMuted) {
+        SenderRuleToggleResult(
+            email = email,
+            vipSenders = cleanVips.filterNot { it == email },
+            mutedSenders = cleanMuted,
+            enabled = true,
+        )
+    } else {
+        toggleMutedSenderLists(email, cleanVips, cleanMuted)
+    }
+}
+
 fun notificationModeLabel(mode: FfiNotificationMode): String = when (mode) {
     FfiNotificationMode.OTP_ONLY -> "仅验证码"
     FfiNotificationMode.SMART_IMPORTANT -> "智能重要"

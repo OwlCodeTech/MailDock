@@ -114,6 +114,7 @@ class MailDockRepository internal constructor(
     suspend fun markMessageRead(messageId: String, isRead: Boolean = true) = io {
         markMessageRead(messageId, isRead)
         refreshMail()
+        _mailUpdates.tryEmit(1)
     }
 
     suspend fun markMessageStarred(messageId: String, isStarred: Boolean) = io {
