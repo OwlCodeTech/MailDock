@@ -49,6 +49,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.maildock.android.ui.MailDockViewModel
 import com.maildock.android.ui.components.LiquidGlassTopBar
@@ -57,7 +58,9 @@ import com.maildock.android.ui.components.ThemePaletteSheet
 import com.maildock.android.ui.emptyUpdateSettingsInput
 import com.maildock.android.ui.theme.DEFAULT_ACCENT_COLOR_ID
 import com.maildock.android.ui.theme.MailDockThemeTokens
+import com.maildock.android.ui.util.notificationModeSummary
 import kotlinx.coroutines.launch
+import uniffi.maildock_uniffi.FfiNotificationMode
 import uniffi.maildock_uniffi.FfiProxyProtocol
 import uniffi.maildock_uniffi.FfiThemeMode
 
@@ -91,7 +94,9 @@ fun SyncProxySettingsScreen(
     var accentColor by remember(settings) { mutableStateOf(settings?.accentColor ?: DEFAULT_ACCENT_COLOR_ID) }
     var showPaletteSheet by remember { mutableStateOf(false) }
     var notifyOnOtp by remember(settings) { mutableStateOf(settings?.notifyOnOtp ?: true) }
-    var notifyOnNewMail by remember(settings) { mutableStateOf(settings?.notifyOnNewMail ?: true) }
+    var notificationMode by remember(settings) {
+        mutableStateOf(settings?.notificationMode ?: FfiNotificationMode.SMART_IMPORTANT)
+    }
     var autoCopyOtp by remember(settings) { mutableStateOf(settings?.autoCopyOtp ?: false) }
     var autoLoadRemoteImages by remember(settings) { mutableStateOf(settings?.autoLoadRemoteImages ?: true) }
     var htmlDefault by remember(mobilePrefs.backgroundHtmlDefault) {
@@ -312,12 +317,37 @@ fun SyncProxySettingsScreen(
 
                     HorizontalDivider(thickness = 0.6.dp, color = tokens.subtleBorder)
 
-                    SettingSwitchRow(
-                        title = "新邮件弹窗提醒",
-                        subtitle = "收到普通新邮件时弹出高优先级横幅提醒并预览发件人与正文摘要",
-                        checked = notifyOnNewMail,
-                        onCheckedChange = { notifyOnNewMail = it },
-                    )
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text("智能通知策略", style = MaterialTheme.typography.titleSmall)
+                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                            val modes = listOf(
+                                FfiNotificationMode.OTP_ONLY to "仅验证码",
+                                FfiNotificationMode.SMART_IMPORTANT to "智能重要",
+                                FfiNotificationMode.ALL to "全部邮件",
+                            )
+                            modes.forEachIndexed { idx, (mode, label) ->
+                                SegmentedButton(
+                                    selected = notificationMode == mode,
+                                    onClick = { notificationMode = mode },
+                                    shape = SegmentedButtonDefaults.itemShape(index = idx, count = modes.size),
+                                ) {
+                                    Text(
+                                        text = label,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                        Text(
+                            text = notificationModeSummary(notificationMode),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
 
                     SettingSwitchRow(
                         title = "新验证码系统通知",
@@ -398,7 +428,8 @@ fun SyncProxySettingsScreen(
                                 theme = theme,
                                 accentColor = accentColor,
                                 notifyOnOtp = notifyOnOtp,
-                                notifyOnNewMail = notifyOnNewMail,
+                                notifyOnNewMail = notificationMode != FfiNotificationMode.OTP_ONLY,
+                                notificationMode = notificationMode,
                                 autoCopyOtp = autoCopyOtp,
                                 autoLoadRemoteImages = autoLoadRemoteImages,
                                 outlookDefaultClientId = outlookClientId.trim(),

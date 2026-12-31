@@ -38,7 +38,7 @@ android {
         applicationId = "com.maildock.android"
         minSdk = 26
         targetSdk = 34
-        versionCode = 101
+        versionCode = 102
         versionName = "1.0.0"
         buildConfigField("boolean", "FCM_ENABLED", hasGoogleServices.toString())
         ndk { abiFilters += supportedAbis }

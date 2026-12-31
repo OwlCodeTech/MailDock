@@ -15,6 +15,9 @@ import com.maildock.android.ui.model.ProviderGroupId
 import com.maildock.android.ui.model.shouldTriggerOnDemandSync
 import com.maildock.android.ui.util.attachmentsRootDir
 import com.maildock.android.ui.util.clearAttachmentBitmapCache
+import com.maildock.android.ui.util.normalizeSenderRuleList
+import com.maildock.android.ui.util.toggleMutedSenderLists
+import com.maildock.android.ui.util.toggleVipSenderLists
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
@@ -559,6 +562,99 @@ class MailDockViewModel(application: Application) : AndroidViewModel(application
                 )
             }.onFailure { err ->
                 emitSnackbar(friendlyError(err))
+            }
+        }
+    }
+
+    fun updateNotificationMode(mode: FfiNotificationMode) {
+        viewModelScope.launch {
+            runCatching {
+                repository.updateSettings(
+                    emptyUpdateSettingsInput().copy(
+                        notificationMode = mode,
+                        notifyOnNewMail = mode != FfiNotificationMode.OTP_ONLY,
+                    ),
+                )
+            }.onFailure { err ->
+                emitSnackbar(friendlyError(err))
+            }
+        }
+    }
+
+    fun updateNotificationSenderRules(
+        vipSenders: List<String>? = null,
+        mutedSenders: List<String>? = null,
+        onComplete: (Result<Unit>) -> Unit = {},
+    ) {
+        val normalizedVip = vipSenders?.let(::normalizeSenderRuleList)
+        val normalizedMuted = mutedSenders?.let(::normalizeSenderRuleList)
+        viewModelScope.launch {
+            runCatching {
+                repository.updateSettings(
+                    emptyUpdateSettingsInput().copy(
+                        vipSenders = normalizedVip,
+                        mutedSenders = normalizedMuted,
+                    ),
+                )
+            }.onSuccess {
+                onComplete(Result.success(Unit))
+            }.onFailure { err ->
+                emitSnackbar(friendlyError(err))
+                onComplete(Result.failure(err))
+            }
+        }
+    }
+
+    fun toggleVipSender(fromEmail: String) {
+        val currentSettings = settings.value
+        val updated = toggleVipSenderLists(
+            fromEmail = fromEmail,
+            vipSenders = currentSettings?.vipSenders.orEmpty(),
+            mutedSenders = currentSettings?.mutedSenders.orEmpty(),
+        )
+        if (updated == null) {
+            emitSnackbar("无法识别该发件人邮箱地址")
+            return
+        }
+        updateNotificationSenderRules(
+            vipSenders = updated.vipSenders,
+            mutedSenders = updated.mutedSenders,
+        ) { result ->
+            result.onSuccess {
+                emitSnackbar(
+                    if (updated.enabled) {
+                        "已将 ${updated.email} 设为重要发件人（始终弹窗）"
+                    } else {
+                        "已取消 ${updated.email} 的重要发件人标记"
+                    },
+                )
+            }
+        }
+    }
+
+    fun toggleMutedSender(fromEmail: String) {
+        val currentSettings = settings.value
+        val updated = toggleMutedSenderLists(
+            fromEmail = fromEmail,
+            vipSenders = currentSettings?.vipSenders.orEmpty(),
+            mutedSenders = currentSettings?.mutedSenders.orEmpty(),
+        )
+        if (updated == null) {
+            emitSnackbar("无法识别该发件人邮箱地址")
+            return
+        }
+        updateNotificationSenderRules(
+            vipSenders = updated.vipSenders,
+            mutedSenders = updated.mutedSenders,
+        ) { result ->
+            result.onSuccess {
+                emitSnackbar(
+                    if (updated.enabled) {
+                        "已静音 ${updated.email} 的通知（验证码仍放行）"
+                    } else {
+                        "已恢复 ${updated.email} 的新邮件通知"
+                    },
+                )
             }
         }
     }
