@@ -22,6 +22,7 @@ class MailDockRepository internal constructor(
 
     private val core by lazy { open() }
     private val syncLock = Mutex()
+    private val readStateCoordinator = MessageReadStateCoordinator()
     private val snapshotLock = Any()
     private val accountState = MutableStateFlow<List<FfiAccountSummary>>(emptyList())
     private val settingsState = MutableStateFlow<FfiAppSettingsView?>(null)
@@ -108,14 +109,44 @@ class MailDockRepository internal constructor(
         filter: FfiMessageFilter = FfiMessageFilter(null, null, null, null, null, null, null, null, null, null),
     ) = io { listMessages(filter.copy(limit = filter.limit ?: PAGE_SIZE.toUInt())) }
 
-    suspend fun getMessageDetail(messageId: String, loadRemoteImages: Boolean = false, darkMode: Boolean = false) =
-        io { getMessageDetail(messageId, loadRemoteImages, darkMode) }
+    suspend fun getMessageDetail(
+        messageId: String,
+        loadRemoteImages: Boolean = false,
+        darkMode: Boolean = false,
+        preserveUnread: Boolean = false,
+    ): FfiMessageDetail = readStateCoordinator.openDetail(
+        messageId = messageId,
+        preserveUnread = preserveUnread,
+        fetchDetail = { id ->
+            io {
+                val loaded = getMessageDetail(id, loadRemoteImages, darkMode)
+                if (!preserveUnread) {
+                    refreshMail()
+                    _mailUpdates.tryEmit(1)
+                }
+                loaded
+            }
+        },
+        writeRead = { id, isRead ->
+            io {
+                markMessageRead(id, isRead)
+                refreshMail()
+                _mailUpdates.tryEmit(1)
+            }
+        },
+        applyUnreadFlag = { loaded ->
+            loaded.copy(summary = loaded.summary.copy(isReadLocal = false))
+        },
+    )
 
-    suspend fun markMessageRead(messageId: String, isRead: Boolean = true) = io {
-        markMessageRead(messageId, isRead)
-        refreshMail()
-        _mailUpdates.tryEmit(1)
-    }
+    suspend fun markMessageRead(messageId: String, isRead: Boolean = true) =
+        readStateCoordinator.markRead(messageId, isRead) { id, read ->
+            io {
+                markMessageRead(id, read)
+                refreshMail()
+                _mailUpdates.tryEmit(1)
+            }
+        }
 
     suspend fun markMessageStarred(messageId: String, isStarred: Boolean) = io {
         markMessageStarred(messageId, isStarred)
@@ -124,7 +155,13 @@ class MailDockRepository internal constructor(
 
     suspend fun markAllRead(
         accountId: String? = null, providers: List<FfiProviderKind>? = null, folder: FfiFolderKind? = null,
-    ) = io { markAllRead(accountId, providers, folder); refreshMail() }
+    ) = readStateCoordinator.markAllRead {
+        io {
+            markAllRead(accountId, providers, folder)
+            refreshMail()
+            _mailUpdates.tryEmit(1)
+        }
+    }
 
     suspend fun getFolderCounts(accountId: String? = null, providers: List<FfiProviderKind>? = null) = io {
         if (accountId == null && providers == null) refreshCounts() else getFolderCounts(accountId, providers)
