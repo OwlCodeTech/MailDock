@@ -38,9 +38,11 @@ import {
   markAllRead,
   markMessageRead,
   markMessageStarred,
+  onMailFocusMessage,
   onMailUpdated,
   onNewMail,
   onNewOtp,
+  onSettingsUpdated,
   onSyncStatus,
   openExternalUrl,
   openLocalAttachment,
@@ -276,23 +278,14 @@ export default function App() {
   }, []);
 
   const pushToast = useCallback(
-    (
-      toast:
-        | Omit<Extract<ToastItem, { kind: "success" | "info" | "error" }>, "id">
-        | Omit<Extract<ToastItem, { kind: "otp" }>, "id">
-        | Omit<Extract<ToastItem, { kind: "mail" }>, "id">,
-      durationMs?: number
-    ) => {
+    (toast: Omit<ToastItem, "id">, durationMs = 3200) => {
       const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-      const fullToast = { ...toast, id } as ToastItem;
+      const fullToast: ToastItem = { ...toast, id };
       setToasts((prev) => [...prev.slice(-3), fullToast]);
 
-      const timeout =
-        durationMs ??
-        (toast.kind === "otp" || toast.kind === "mail" ? 9000 : 3200);
       const timer = window.setTimeout(() => {
         dismissToast(id);
-      }, timeout);
+      }, durationMs);
       toastTimersRef.current.set(id, timer);
     },
     [dismissToast]
@@ -1783,14 +1776,19 @@ export default function App() {
   const refreshAccountsRef = useRef(refreshAccounts);
   const refreshFolderCountsRef = useRef(refreshFolderCounts);
   const refreshMessagesRef = useRef(refreshMessages);
-  const pushToastRef = useRef(pushToast);
+  const openMessageFromNotificationRef = useRef(handleOpenMessageFromToast);
 
   useEffect(() => {
     refreshAccountsRef.current = refreshAccounts;
     refreshFolderCountsRef.current = refreshFolderCounts;
     refreshMessagesRef.current = refreshMessages;
-    pushToastRef.current = pushToast;
-  }, [refreshAccounts, refreshFolderCounts, refreshMessages, pushToast]);
+    openMessageFromNotificationRef.current = handleOpenMessageFromToast;
+  }, [
+    refreshAccounts,
+    refreshFolderCounts,
+    refreshMessages,
+    handleOpenMessageFromToast,
+  ]);
 
   // Subscribe to Tauri real-time backend events
   useEffect(() => {
@@ -1799,7 +1797,7 @@ export default function App() {
     const unlisteners: (() => void)[] = [];
 
     void (async () => {
-      const [u1, u2, u3, u4] = await Promise.all([
+      const [u1, u2, u3, u4, u5, u6] = await Promise.all([
         onSyncStatus((event) => {
           if (!active) return;
           setSyncStatusMap((prev) => ({ ...prev, [event.accountId]: event }));
@@ -1817,19 +1815,25 @@ export default function App() {
           void refreshFolderCountsRef.current();
           void refreshMessagesRef.current(true);
         }),
-        onNewOtp((otpEvent) => {
+        onNewOtp(() => {
           if (!active) return;
-          pushToastRef.current({ kind: "otp", otp: otpEvent }, 9000);
           void refreshAccountsRef.current();
           void refreshFolderCountsRef.current();
           void refreshMessagesRef.current(true);
         }),
-        onNewMail((mailEvent) => {
+        onNewMail(() => {
           if (!active) return;
-          pushToastRef.current({ kind: "mail", mail: mailEvent }, 9000);
           void refreshAccountsRef.current();
           void refreshFolderCountsRef.current();
           void refreshMessagesRef.current(true);
+        }),
+        onMailFocusMessage(({ messageId }) => {
+          if (!active || !messageId) return;
+          openMessageFromNotificationRef.current(messageId);
+        }),
+        onSettingsUpdated((updated) => {
+          if (!active) return;
+          setSettings(updated);
         }),
       ]);
 
@@ -1838,8 +1842,10 @@ export default function App() {
         u2();
         u3();
         u4();
+        u5();
+        u6();
       } else {
-        unlisteners.push(u1, u2, u3, u4);
+        unlisteners.push(u1, u2, u3, u4, u5, u6);
       }
     })();
 
@@ -2572,14 +2578,8 @@ export default function App() {
         </div>
       )}
 
-      {/* Floating Toasts & Live OTP Alerts */}
-      <ToastContainer
-        toasts={toasts}
-        onDismiss={dismissToast}
-        onCopyOtp={handleCopyOtp}
-        onOpenMessage={handleOpenMessageFromToast}
-        onMuteSender={(email) => void handleToggleMuteSender(email)}
-      />
+      {/* Floating In-App Action Feedback Toasts */}
+      <ToastContainer toasts={toasts} onDismiss={dismissToast} />
     </div>
   );
 }

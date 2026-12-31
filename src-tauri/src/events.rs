@@ -1,3 +1,4 @@
+use crate::popup::PopupManager;
 use maildock_core::{
     db::Database,
     events::EventSink,
@@ -12,6 +13,7 @@ use tauri_plugin_notification::NotificationExt;
 pub struct TauriEventSink {
     pub app: AppHandle,
     pub db: Arc<Database>,
+    pub popup: Arc<PopupManager>,
 }
 impl EventSink for TauriEventSink {
     fn on_sync_status(&self, event: &SyncStatusEvent) {
@@ -37,22 +39,25 @@ impl EventSink for TauriEventSink {
         }
         let _ = app.emit("otp:new", &otp);
         if settings.notify_on_otp {
-            let suffix = if otp.auto_copied {
-                "（已自动复制）"
-            } else {
-                ""
-            };
-            if let Err(e) = app
-                .notification()
-                .builder()
-                .title(format!("新验证码 {}{suffix}", otp.otp_code))
-                .body(format!(
-                    "[{}] {} — {}",
-                    otp.account_label, otp.from_name, otp.subject
-                ))
-                .show()
-            {
-                tracing::warn!("无法发送验证码通知: {e}");
+            if let Err(popup_err) = self.popup.push_otp(app, otp.clone()) {
+                tracing::warn!("无法显示验证码浮动弹窗，回退至系统通知: {popup_err}");
+                let suffix = if otp.auto_copied {
+                    "（已自动复制）"
+                } else {
+                    ""
+                };
+                if let Err(e) = app
+                    .notification()
+                    .builder()
+                    .title(format!("新验证码 {}{suffix}", otp.otp_code))
+                    .body(format!(
+                        "[{}] {} — {}",
+                        otp.account_label, otp.from_name, otp.subject
+                    ))
+                    .show()
+                {
+                    tracing::warn!("无法发送验证码通知: {e}");
+                }
             }
         }
 
@@ -79,26 +84,29 @@ impl EventSink for TauriEventSink {
         mail.message_id = Some(mail.local_message_id.clone());
         let _ = app.emit("mail:new", &mail);
 
-        let sender_display = if event.from_name.trim().is_empty() {
-            let email = event.from_email.trim();
-            if email.is_empty() {
-                "新邮件"
+        if let Err(popup_err) = self.popup.push_mail(app, mail) {
+            tracing::warn!("无法显示新邮件浮动弹窗，回退至系统通知: {popup_err}");
+            let sender_display = if event.from_name.trim().is_empty() {
+                let email = event.from_email.trim();
+                if email.is_empty() {
+                    "新邮件"
+                } else {
+                    email
+                }
             } else {
-                email
+                event.from_name.trim()
+            };
+            let title = format!("{sender_display} · {}", event.account_label);
+            let body = format_mail_notification_body(&event.subject, &event.snippet);
+            if let Err(e) = app
+                .notification()
+                .builder()
+                .title(title)
+                .body(body)
+                .show()
+            {
+                tracing::warn!("无法发送新邮件系统通知: {e}");
             }
-        } else {
-            event.from_name.trim()
-        };
-        let title = format!("{sender_display} · {}", event.account_label);
-        let body = format_mail_notification_body(&event.subject, &event.snippet);
-        if let Err(e) = app
-            .notification()
-            .builder()
-            .title(title)
-            .body(body)
-            .show()
-        {
-            tracing::warn!("无法发送新邮件系统通知: {e}");
         }
     }
 }

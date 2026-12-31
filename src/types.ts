@@ -393,6 +393,7 @@ export interface MailUpdatedEvent {
 }
 
 export interface NewOtpEvent {
+  localMessageId?: string;
   messageId: string;
   accountId: string;
   accountLabel: string;
@@ -434,25 +435,26 @@ export type SettingsSection =
   | "transfer"
   | "appearance";
 
-export type ToastItem =
+export type PopupItem =
   | {
-      id: string;
-      kind: "success" | "info" | "error";
-      title: string;
-      description?: string;
-    }
-  | {
-      id: string;
       kind: "otp";
+      id: string;
       otp: NewOtpEvent;
+      createdAtMs: number;
     }
   | {
-      id: string;
       kind: "mail";
+      id: string;
       mail: NewMailEvent;
-      title?: string;
-      description?: string;
+      createdAtMs: number;
     };
+
+export type ToastItem = {
+  id: string;
+  kind: "success" | "info" | "error";
+  title: string;
+  description?: string;
+};
 
 export type VaultBackend =
   | "windows_dpapi"

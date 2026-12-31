@@ -2,6 +2,7 @@ pub mod autostart;
 pub mod commands;
 pub mod crypto;
 mod events;
+pub mod popup;
 pub mod tray;
 use maildock_core::{
     db::Database,
@@ -75,11 +76,14 @@ pub fn run() {
                 Err(e) => tracing::warn!("无法读取启动项，保留本地设置: {e}"),
                 _ => {}
             }
+            let popup_manager = Arc::new(popup::PopupManager::new());
+            app.manage(popup_manager.clone());
             let sync_manager = Arc::new(SyncEngine::new(
                 db.clone(),
                 Arc::new(events::TauriEventSink {
                     app: app.handle().clone(),
                     db: db.clone(),
+                    popup: popup_manager,
                 }),
                 SyncPolicy::desktop(),
             ));
@@ -117,16 +121,31 @@ pub fn run() {
         })
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                if window.label() == "main"
-                    && window.state::<PlatformInfo>().tray_available
-                    && window
-                        .state::<AppState>()
-                        .db
-                        .get_settings_view()
-                        .is_ok_and(|s| s.close_to_tray)
-                {
+                if window.label() == popup::POPUP_WINDOW_LABEL {
                     api.prevent_close();
-                    let _ = window.hide();
+                    window
+                        .state::<Arc<popup::PopupManager>>()
+                        .clear(window.app_handle());
+                    return;
+                }
+                if window.label() == "main" {
+                    let should_hide_to_tray = window.state::<PlatformInfo>().tray_available
+                        && window
+                            .state::<AppState>()
+                            .db
+                            .get_settings_view()
+                            .is_ok_and(|s| s.close_to_tray);
+                    if should_hide_to_tray {
+                        api.prevent_close();
+                        let _ = window.hide();
+                    } else {
+                        if let Some(popup_win) =
+                            window.app_handle().get_webview_window(popup::POPUP_WINDOW_LABEL)
+                        {
+                            let _ = popup_win.destroy();
+                        }
+                        window.app_handle().exit(0);
+                    }
                 }
             }
         })
@@ -153,6 +172,12 @@ pub fn run() {
             commands::sync_all_now,
             commands::get_settings,
             commands::update_settings,
+            commands::popup_get_queue,
+            commands::popup_dismiss,
+            commands::popup_resize,
+            commands::popup_open_message,
+            commands::popup_mark_read,
+            commands::popup_mute_sender,
             commands::copy_to_clipboard,
             commands::export_encrypted_config,
             commands::import_encrypted_config,

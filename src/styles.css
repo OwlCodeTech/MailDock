@@ -92,6 +92,13 @@
     padding: 0;
   }
 
+  html[data-popup-window="true"],
+  html[data-popup-window="true"] body,
+  html[data-popup-window="true"] #root {
+    background: transparent !important;
+    overflow: hidden !important;
+  }
+
   ::selection {
     background-color: var(--accent-soft);
     color: var(--accent-soft-fg);

@@ -1,4 +1,8 @@
-use crate::{autostart, AppState, PlatformInfo};
+use crate::{
+    autostart,
+    popup::{PopupItem, PopupManager},
+    AppState, PlatformInfo,
+};
 use chrono::Utc;
 use maildock_core::{
     error::{AppError, AppResult},
@@ -12,7 +16,8 @@ use maildock_core::{
     transfer::*,
 };
 use std::path::{Path, PathBuf};
-use tauri::{AppHandle, Manager, State};
+use std::sync::Arc;
+use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_opener::OpenerExt;
 use uuid::Uuid;
@@ -273,6 +278,7 @@ pub fn get_settings(state: State<'_, AppState>) -> AppResult<AppSettingsView> {
 
 #[tauri::command]
 pub fn update_settings(
+    app: AppHandle,
     state: State<'_, AppState>,
     input: UpdateSettingsInput,
 ) -> AppResult<AppSettingsView> {
@@ -283,7 +289,108 @@ pub fn update_settings(
         Ok(())
     })?;
     state.sync_manager.notify_settings_changed();
+    let _ = app.emit("settings:updated", &settings);
     Ok(settings)
+}
+
+#[tauri::command]
+pub fn popup_get_queue(popup: State<'_, Arc<PopupManager>>) -> Vec<PopupItem> {
+    popup.snapshot()
+}
+
+#[tauri::command]
+pub fn popup_dismiss(app: AppHandle, popup: State<'_, Arc<PopupManager>>, id: String) {
+    popup.dismiss(&app, &id);
+}
+
+#[tauri::command]
+pub fn popup_resize(
+    app: AppHandle,
+    popup: State<'_, Arc<PopupManager>>,
+    height: f64,
+) -> AppResult<()> {
+    popup.resize_and_anchor(&app, height)
+}
+
+#[tauri::command]
+pub fn popup_open_message(
+    app: AppHandle,
+    popup: State<'_, Arc<PopupManager>>,
+    popup_id: String,
+    message_id: String,
+) {
+    popup.dismiss(&app, &popup_id);
+    crate::show_and_focus_main_window(&app);
+    let _ = app.emit_to(
+        "main",
+        "mail:focus-message",
+        serde_json::json!({ "messageId": message_id }),
+    );
+}
+
+#[tauri::command]
+pub fn popup_mark_read(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    popup: State<'_, Arc<PopupManager>>,
+    popup_id: String,
+    message_id: String,
+) -> AppResult<()> {
+    state.db.mark_message_read(&message_id, true)?;
+    popup.dismiss(&app, &popup_id);
+    let _ = app.emit(
+        "mail:updated",
+        serde_json::json!({ "accountId": "", "folder": FolderKind::Inbox, "newCount": 0 }),
+    );
+    Ok(())
+}
+
+fn extract_sender_email_candidate(raw: &str) -> String {
+    let trimmed = raw.trim();
+    match (trimmed.rfind('<'), trimmed.rfind('>')) {
+        (Some(lt), Some(gt)) if lt < gt => trimmed[lt + 1..gt].trim().to_ascii_lowercase(),
+        _ => trimmed
+            .trim_matches(|c| c == '"' || c == '\'' || c == '<' || c == '>')
+            .trim()
+            .to_ascii_lowercase(),
+    }
+}
+
+#[tauri::command]
+pub fn popup_mute_sender(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    popup: State<'_, Arc<PopupManager>>,
+    popup_id: String,
+    from_email: String,
+) -> AppResult<AppSettingsView> {
+    let candidate = extract_sender_email_candidate(&from_email);
+    let normalized = normalize_sender_rules(&[candidate])?;
+    let target = normalized
+        .into_iter()
+        .next()
+        .ok_or_else(|| AppError::Validation("发件人地址为空，无法静音".into()))?;
+
+    let current = state.db.get_settings_view()?;
+    let next_vip: Vec<String> = current
+        .vip_senders
+        .into_iter()
+        .filter(|rule| !rule.eq_ignore_ascii_case(&target))
+        .collect();
+    let mut next_muted = current.muted_senders;
+    if !next_muted.iter().any(|rule| rule.eq_ignore_ascii_case(&target)) {
+        next_muted.push(target);
+    }
+
+    let updated = state.db.update_settings(&UpdateSettingsInput {
+        vip_senders: Some(next_vip),
+        muted_senders: Some(next_muted),
+        ..Default::default()
+    })?;
+    state.sync_manager.notify_settings_changed();
+    popup.dismiss(&app, &popup_id);
+    let _ = app.emit("settings:updated", &updated);
+    Ok(updated)
 }
 
 #[tauri::command]

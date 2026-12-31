@@ -24,6 +24,7 @@ import {
   type NewOtpEvent,
   type OAuthStartResult,
   type PlatformInfo,
+  type PopupItem,
   type ProviderKind,
   type SendMailInput,
   type SendMailResult,
@@ -373,6 +374,79 @@ export async function onNewMail(
     return () => {};
   }
   return listen<NewMailEvent>("mail:new", (event) => {
+    handler(event.payload);
+  });
+}
+
+export async function popupGetQueue(): Promise<PopupItem[]> {
+  if (!isTauriRuntime()) {
+    return [];
+  }
+  return invoke<PopupItem[]>("popup_get_queue");
+}
+
+export async function popupDismiss(id: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke<void>("popup_dismiss", { id });
+}
+
+export async function popupResize(height: number): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke<void>("popup_resize", { height });
+}
+
+export async function popupOpenMessage(
+  popupId: string,
+  messageId: string
+): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke<void>("popup_open_message", { popupId, messageId });
+}
+
+export async function popupMarkRead(
+  popupId: string,
+  messageId: string
+): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke<void>("popup_mark_read", { popupId, messageId });
+}
+
+export async function popupMuteSender(
+  popupId: string,
+  fromEmail: string
+): Promise<AppSettingsView> {
+  return invoke<AppSettingsView>("popup_mute_sender", { popupId, fromEmail });
+}
+
+export async function onPopupQueueUpdated(
+  handler: (items: PopupItem[]) => void
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+  return listen<PopupItem[]>("popup:queue-updated", (event) => {
+    handler(event.payload);
+  });
+}
+
+export async function onMailFocusMessage(
+  handler: (payload: { messageId: string }) => void
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+  return listen<{ messageId: string }>("mail:focus-message", (event) => {
+    handler(event.payload);
+  });
+}
+
+export async function onSettingsUpdated(
+  handler: (settings: AppSettingsView) => void
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+  return listen<AppSettingsView>("settings:updated", (event) => {
     handler(event.payload);
   });
 }
