@@ -44,6 +44,21 @@ data class InboxUiState(
     val errorMessage: String? = null,
 )
 
+fun applyMessageReadState(
+    state: InboxUiState,
+    messageId: String,
+    isRead: Boolean,
+): InboxUiState {
+    val updatedMessages = if (state.viewMode == MailboxViewMode.AllUnread && isRead) {
+        state.messages.filterNot { it.id == messageId }
+    } else {
+        state.messages.map {
+            if (it.id == messageId) it.copy(isReadLocal = isRead) else it
+        }
+    }
+    return state.copy(messages = updatedMessages)
+}
+
 data class FilesUiState(
     val accountId: String? = null,
     val fileKind: FfiAttachmentFileKind? = null,
@@ -659,20 +674,15 @@ class MailDockViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun markMessageRead(messageId: String, isRead: Boolean) {
-        val snapshotMessages = _inboxState.value.messages
-        val snapshotCounts = _inboxState.value.scopedCounts
-        val currentMode = _inboxState.value.viewMode
-
+    fun markMessageOpenedInState(messageId: String) {
         _inboxState.update { state ->
-            val updatedMessages = if (currentMode == MailboxViewMode.AllUnread && isRead) {
-                state.messages.filterNot { it.id == messageId }
-            } else {
-                state.messages.map {
-                    if (it.id == messageId) it.copy(isReadLocal = isRead) else it
-                }
-            }
-            state.copy(messages = updatedMessages)
+            applyMessageReadState(state, messageId = messageId, isRead = true)
+        }
+    }
+
+    fun markMessageRead(messageId: String, isRead: Boolean) {
+        _inboxState.update { state ->
+            applyMessageReadState(state, messageId = messageId, isRead = isRead)
         }
 
         viewModelScope.launch {
@@ -682,7 +692,7 @@ class MailDockViewModel(application: Application) : AndroidViewModel(application
                 val counts = repository.getFolderCounts(accountId, providers)
                 _inboxState.update { it.copy(scopedCounts = counts) }
             }.onFailure { err ->
-                _inboxState.update { it.copy(messages = snapshotMessages, scopedCounts = snapshotCounts) }
+                refreshInboxSilently()
                 emitSnackbar(friendlyError(err))
             }
         }
@@ -744,8 +754,26 @@ class MailDockViewModel(application: Application) : AndroidViewModel(application
         messageId: String,
         loadRemoteImages: Boolean = false,
         darkMode: Boolean = false,
+        preserveManualUnread: Boolean = false,
     ): Result<FfiMessageDetail> = runCatching {
-        repository.getMessageDetail(messageId, loadRemoteImages, darkMode)
+        val loaded = repository.getMessageDetail(
+            messageId = messageId,
+            loadRemoteImages = loadRemoteImages,
+            darkMode = darkMode,
+            preserveUnread = preserveManualUnread,
+        )
+        val effectiveRead = !preserveManualUnread
+        _inboxState.update { state ->
+            applyMessageReadState(state, messageId = messageId, isRead = effectiveRead)
+        }
+        val (accountId, providers) = _inboxState.value.scope.toQueryParams()
+        val counts = runCatching { repository.getFolderCounts(accountId, providers) }.getOrNull()
+        if (counts != null) {
+            _inboxState.update { it.copy(scopedCounts = counts) }
+        }
+        loaded
+    }.onFailure {
+        refreshInboxSilently()
     }
 
     suspend fun validateHttpsUrl(rawUrl: String): String? =

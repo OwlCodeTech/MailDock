@@ -160,7 +160,7 @@ fun MessageDetailScreen(
     var manualLoadRemoteImages by remember(messageId) { mutableStateOf(false) }
     val loadRemoteImages = autoLoadRemoteImages || manualLoadRemoteImages
     var darkReaderEnabled by remember(messageId, isDarkApp) { mutableStateOf(isDarkApp) }
-    var autoMarkedRead by remember(messageId) { mutableStateOf(false) }
+    var userMarkedUnread by remember(messageId) { mutableStateOf(false) }
 
     LaunchedEffect(messageId, loadRemoteImages, darkReaderEnabled, htmlMode) {
         isLoading = true
@@ -169,15 +169,11 @@ fun MessageDetailScreen(
             messageId = messageId,
             loadRemoteImages = loadRemoteImages,
             darkMode = htmlMode && darkReaderEnabled,
+            preserveManualUnread = userMarkedUnread,
         )
         result.onSuccess { loaded ->
             detail = loaded
             isLoading = false
-            if (!loaded.summary.isReadLocal && !autoMarkedRead) {
-                autoMarkedRead = true
-                viewModel.markMessageRead(loaded.summary.id, true)
-                detail = loaded.copy(summary = loaded.summary.copy(isReadLocal = true))
-            }
         }.onFailure { err ->
             errorMessage = viewModel.friendlyError(err)
             isLoading = false
@@ -229,6 +225,7 @@ fun MessageDetailScreen(
                     val isRead = current.summary.isReadLocal
                     IconButton(onClick = {
                         val nextRead = !isRead
+                        userMarkedUnread = !nextRead
                         viewModel.markMessageRead(current.summary.id, nextRead)
                         detail = current.copy(summary = current.summary.copy(isReadLocal = nextRead))
                         viewModel.emitSnackbar(if (nextRead) "已标为已读" else "已标为未读")

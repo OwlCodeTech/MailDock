@@ -356,7 +356,12 @@ fun InboxScreen(
                                 message = msg,
                                 aliasDomains = aliasDomains,
                                 nowSec = nowSec,
-                                onClick = { onOpenMessage(msg.id) },
+                                onClick = {
+                                    if (!msg.isReadLocal) {
+                                        viewModel.markMessageOpenedInState(msg.id)
+                                    }
+                                    onOpenMessage(msg.id)
+                                },
                                 onLongPress = { actionSheetMessage = msg },
                                 onCopyOtp = { code ->
                                     copyOtpToClipboard(context, code)
