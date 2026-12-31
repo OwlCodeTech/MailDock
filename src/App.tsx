@@ -15,6 +15,10 @@ import {
   formatByteSize,
 } from "./lib/format";
 import {
+  toggleMutedSenderLists,
+  toggleVipSenderLists,
+} from "./lib/notifications";
+import {
   applyThemeAndAccent,
   normalizeAccentColor,
   readCachedThemePreference,
@@ -1499,6 +1503,72 @@ export default function App() {
     setDebouncedSearch(fromEmail);
   }, []);
 
+  const handleToggleMuteSender = useCallback(
+    async (fromEmail: string) => {
+      const { vipSenders, mutedSenders, active, normalizedEmail } =
+        toggleMutedSenderLists(
+          fromEmail,
+          settings.vipSenders,
+          settings.mutedSenders
+        );
+      if (!normalizedEmail) return;
+      if (!isTauriRuntime()) {
+        setSettings((prev) => ({ ...prev, vipSenders, mutedSenders }));
+        return;
+      }
+      try {
+        const updated = await updateSettings({ vipSenders, mutedSenders });
+        setSettings(updated);
+        pushToast({
+          kind: "success",
+          title: active
+            ? `已静音 ${normalizedEmail} 的新邮件通知（验证码仍放行）`
+            : `已恢复 ${normalizedEmail} 的新邮件通知`,
+        });
+      } catch (err) {
+        pushToast({
+          kind: "error",
+          title: "更新发件人静音规则失败",
+          description: formatError(err),
+        });
+      }
+    },
+    [settings.vipSenders, settings.mutedSenders, pushToast]
+  );
+
+  const handleToggleVipSender = useCallback(
+    async (fromEmail: string) => {
+      const { vipSenders, mutedSenders, active, normalizedEmail } =
+        toggleVipSenderLists(
+          fromEmail,
+          settings.vipSenders,
+          settings.mutedSenders
+        );
+      if (!normalizedEmail) return;
+      if (!isTauriRuntime()) {
+        setSettings((prev) => ({ ...prev, vipSenders, mutedSenders }));
+        return;
+      }
+      try {
+        const updated = await updateSettings({ vipSenders, mutedSenders });
+        setSettings(updated);
+        pushToast({
+          kind: "success",
+          title: active
+            ? `已将 ${normalizedEmail} 设为重要发件人（始终弹窗）`
+            : `已取消 ${normalizedEmail} 的重要发件人标记`,
+        });
+      } catch (err) {
+        pushToast({
+          kind: "error",
+          title: "更新重要发件人规则失败",
+          description: formatError(err),
+        });
+      }
+    },
+    [settings.vipSenders, settings.mutedSenders, pushToast]
+  );
+
   const handlePrintMessage = useCallback(
     (msg: MessageSummary) => {
       setWorkspaceMode("mail");
@@ -2169,6 +2239,8 @@ export default function App() {
             accounts={accounts}
             messages={messages}
             aliasDomains={settings.aliasDomains}
+            vipSenders={settings.vipSenders}
+            mutedSenders={settings.mutedSenders}
             viewScope={viewScope}
             quickView={quickView}
             activeFolder={activeFolder}
@@ -2204,6 +2276,8 @@ export default function App() {
             onCopySenderEmail={(email) =>
               void handleCopyLabeledText("发件人地址", email)
             }
+            onToggleVipSender={(email) => void handleToggleVipSender(email)}
+            onToggleMuteSender={(email) => void handleToggleMuteSender(email)}
             onPrintMessage={handlePrintMessage}
             onMarkAllRead={() => void handleMarkAllRead()}
             onCopyOtp={handleCopyOtp}
@@ -2504,6 +2578,7 @@ export default function App() {
         onDismiss={dismissToast}
         onCopyOtp={handleCopyOtp}
         onOpenMessage={handleOpenMessageFromToast}
+        onMuteSender={(email) => void handleToggleMuteSender(email)}
       />
     </div>
   );

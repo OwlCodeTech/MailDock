@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import {
   AlertCircle,
+  BellOff,
   BellRing,
   Globe,
   Loader2,
@@ -15,6 +16,11 @@ import {
   X,
 } from "lucide-react";
 import { normalizeAliasDomainInput } from "../lib/alias";
+import {
+  MAX_NOTIFICATION_SENDER_RULES,
+  NOTIFICATION_MODE_OPTIONS,
+  normalizeSenderRuleInput,
+} from "../lib/notifications";
 import {
   formatError,
   getPlatformInfo,
@@ -31,6 +37,7 @@ import {
   formatVaultBackendLabel,
   type AccountSummary,
   type AppSettingsView,
+  type NotificationMode,
   type PlatformInfo,
   type ProxyProtocol,
   type PushRelayMode,
@@ -131,9 +138,17 @@ export function SettingsModal({
   // Appearance & System fields
   const [theme, setTheme] = useState<ThemeMode>(settings.theme);
   const [notifyOnOtp, setNotifyOnOtp] = useState(settings.notifyOnOtp);
-  const [notifyOnNewMail, setNotifyOnNewMail] = useState(
-    settings.notifyOnNewMail
+  const [notificationMode, setNotificationMode] = useState<NotificationMode>(
+    settings.notificationMode
   );
+  const [vipSenders, setVipSenders] = useState<string[]>(settings.vipSenders);
+  const [mutedSenders, setMutedSenders] = useState<string[]>(
+    settings.mutedSenders
+  );
+  const [senderRuleTab, setSenderRuleTab] = useState<"vip" | "muted">("vip");
+  const [senderRuleInput, setSenderRuleInput] = useState("");
+  const [senderRuleBusy, setSenderRuleBusy] = useState(false);
+  const [senderRuleError, setSenderRuleError] = useState<string | null>(null);
   const [closeToTray, setCloseToTray] = useState(settings.closeToTray);
   const [launchOnStartup, setLaunchOnStartup] = useState(
     settings.launchOnStartup
@@ -192,7 +207,11 @@ export function SettingsModal({
     setPushE2eeEnabled(next.pushE2eeEnabled);
     setTheme(next.theme);
     setNotifyOnOtp(next.notifyOnOtp);
-    setNotifyOnNewMail(next.notifyOnNewMail);
+    setNotificationMode(next.notificationMode);
+    setVipSenders(next.vipSenders);
+    setMutedSenders(next.mutedSenders);
+    setSenderRuleInput("");
+    setSenderRuleError(null);
     setCloseToTray(next.closeToTray);
     setLaunchOnStartup(next.launchOnStartup);
     setStartMinimized(next.startMinimized);
@@ -205,6 +224,7 @@ export function SettingsModal({
       syncDraftFromSettings(settings);
       setError(null);
       setAliasDomainError(null);
+      setSenderRuleError(null);
       setPushTestFeedback(null);
     }
     wasOpenRef.current = isOpen;
@@ -213,13 +233,19 @@ export function SettingsModal({
   useEffect(() => {
     if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !saving && !testingPush && !aliasDomainBusy) {
+      if (
+        e.key === "Escape" &&
+        !saving &&
+        !testingPush &&
+        !aliasDomainBusy &&
+        !senderRuleBusy
+      ) {
         onClose();
       }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isOpen, saving, testingPush, aliasDomainBusy, onClose]);
+  }, [isOpen, saving, testingPush, aliasDomainBusy, senderRuleBusy, onClose]);
 
   if (!isOpen) return null;
 
@@ -312,7 +338,10 @@ export function SettingsModal({
         theme,
         accentColor: settings.accentColor,
         notifyOnOtp,
-        notifyOnNewMail,
+        notifyOnNewMail: notificationMode !== "otpOnly",
+        notificationMode,
+        vipSenders,
+        mutedSenders,
         autoCopyOtp,
         autoLoadRemoteImages,
         closeToTray,
@@ -464,6 +493,86 @@ export function SettingsModal({
       setAliasDomainError(formatError(err));
     } finally {
       setAliasDomainBusy(false);
+    }
+  };
+
+  const handleAddSenderRule = async () => {
+    const rawTrimmed = senderRuleInput.trim();
+    if (!rawTrimmed || senderRuleBusy) return;
+
+    const normalized = normalizeSenderRuleInput(rawTrimmed);
+    if (!normalized) {
+      setSenderRuleError(
+        "请输入有效的邮箱地址（如 boss@company.com）或域名（如 @newsletter.com）"
+      );
+      return;
+    }
+
+    const currentList = senderRuleTab === "vip" ? vipSenders : mutedSenders;
+    if (currentList.includes(normalized)) {
+      setSenderRuleError(`该规则已存在：${normalized}`);
+      return;
+    }
+    if (currentList.length >= MAX_NOTIFICATION_SENDER_RULES) {
+      setSenderRuleError(
+        `最多支持配置 ${MAX_NOTIFICATION_SENDER_RULES} 条发件人规则`
+      );
+      return;
+    }
+
+    const nextVip =
+      senderRuleTab === "vip"
+        ? [...vipSenders, normalized]
+        : vipSenders.filter((r) => r !== normalized);
+    const nextMuted =
+      senderRuleTab === "muted"
+        ? [...mutedSenders, normalized]
+        : mutedSenders.filter((r) => r !== normalized);
+
+    setSenderRuleBusy(true);
+    setSenderRuleError(null);
+    try {
+      const updated = await updateSettings({
+        vipSenders: nextVip,
+        mutedSenders: nextMuted,
+      });
+      setVipSenders(updated.vipSenders);
+      setMutedSenders(updated.mutedSenders);
+      setSenderRuleInput("");
+      onSettingsUpdated?.(updated);
+    } catch (err) {
+      setSenderRuleError(formatError(err));
+    } finally {
+      setSenderRuleBusy(false);
+    }
+  };
+
+  const handleRemoveSenderRule = async (
+    target: "vip" | "muted",
+    rule: string
+  ) => {
+    if (senderRuleBusy) return;
+    const nextVip =
+      target === "vip" ? vipSenders.filter((r) => r !== rule) : vipSenders;
+    const nextMuted =
+      target === "muted"
+        ? mutedSenders.filter((r) => r !== rule)
+        : mutedSenders;
+
+    setSenderRuleBusy(true);
+    setSenderRuleError(null);
+    try {
+      const updated = await updateSettings({
+        vipSenders: nextVip,
+        mutedSenders: nextMuted,
+      });
+      setVipSenders(updated.vipSenders);
+      setMutedSenders(updated.mutedSenders);
+      onSettingsUpdated?.(updated);
+    } catch (err) {
+      setSenderRuleError(formatError(err));
+    } finally {
+      setSenderRuleBusy(false);
     }
   };
 
@@ -1036,15 +1145,21 @@ export function SettingsModal({
                 />
               </div>
 
-              {/* System Toggles */}
-              <div className="space-y-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-subtle)]/45 p-3.5">
+              {/* Smart Notification Policy */}
+              <div className="space-y-3.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-subtle)]/45 p-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-xs font-semibold text-[var(--text-primary)]">
+                    智能通知策略
+                  </div>
+                </div>
+
                 <label className="flex cursor-pointer items-center justify-between gap-3">
                   <div>
                     <div className="text-xs font-medium text-[var(--text-primary)]">
                       收到新验证码时弹出系统通知
                     </div>
                     <div className="mt-0.5 text-[11px] text-[var(--text-muted)]">
-                      后台检测到登录/注册验证码邮件时立即桌面提醒
+                      后台检测到登录/注册验证码邮件时立即桌面提醒；垃圾箱与已静音发件人的验证码同样自动放行
                     </div>
                   </div>
                   <button
@@ -1068,37 +1183,210 @@ export function SettingsModal({
                   </button>
                 </label>
 
-                <label className="flex cursor-pointer items-center justify-between gap-3 border-t border-[var(--border-hairline)] pt-3">
-                  <div>
-                    <div className="text-xs font-medium text-[var(--text-primary)]">
-                      收到新邮件时弹出通知
-                    </div>
-                    <div className="mt-0.5 text-[11px] text-[var(--text-muted)]">
-                      普通新邮件到达时弹出系统通知与应用内预览卡片；验证码邮件由上方高优提醒处理
-                    </div>
+                <div className="border-t border-[var(--border-hairline)] pt-3">
+                  <div className="mb-2 text-xs font-medium text-[var(--text-primary)]">
+                    新邮件提醒范围
                   </div>
+                  <div
+                    role="radiogroup"
+                    aria-label="智能通知模式"
+                    className="grid grid-cols-3 gap-2"
+                  >
+                    {NOTIFICATION_MODE_OPTIONS.map((opt) => {
+                      const active = notificationMode === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          role="radio"
+                          aria-checked={active}
+                          onClick={() => setNotificationMode(opt.id)}
+                          className={`flex items-center justify-center gap-1.5 rounded-xl border px-2.5 py-2 text-xs font-medium transition-colors duration-150 ${
+                            active
+                              ? "border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-soft-fg)]"
+                              : "border-[var(--border-hairline)] bg-[var(--surface-elevated)] text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)]"
+                          }`}
+                        >
+                          <span>{opt.label}</span>
+                          {opt.badge && (
+                            <span
+                              className={`rounded px-1 py-0.5 text-[10px] leading-none font-medium ${
+                                active
+                                  ? "bg-[var(--accent)]/15 text-[var(--accent-soft-fg)]"
+                                  : "bg-[var(--surface-subtle)] text-[var(--text-faint)]"
+                              }`}
+                            >
+                              {opt.badge}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <p className="mt-2 text-[11px] leading-relaxed text-[var(--text-muted)]">
+                    {
+                      NOTIFICATION_MODE_OPTIONS.find(
+                        (opt) => opt.id === notificationMode
+                      )?.description
+                    }
+                  </p>
+                </div>
+              </div>
+
+              {/* VIP & Muted Senders Immediate-Save Management Card */}
+              <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-subtle)]/45 p-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="sender-rule-input"
+                    className="text-xs font-semibold text-[var(--text-primary)]"
+                  >
+                    重要发件人 (VIP) 与静音发件人
+                  </label>
+                  <span className="font-mono text-[11px] tabular-nums text-[var(--text-faint)]">
+                    {(senderRuleTab === "vip" ? vipSenders : mutedSenders).length}{" "}
+                    / {MAX_NOTIFICATION_SENDER_RULES}
+                  </span>
+                </div>
+
+                <div className="mt-2.5 grid grid-cols-2 gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-elevated)] p-1">
                   <button
                     type="button"
-                    role="switch"
-                    aria-checked={notifyOnNewMail}
-                    onClick={() => setNotifyOnNewMail((prev) => !prev)}
-                    className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors duration-150 ${
-                      notifyOnNewMail
-                        ? "bg-[var(--accent)]"
-                        : "bg-[var(--border-strong)]"
+                    onClick={() => {
+                      setSenderRuleTab("vip");
+                      setSenderRuleError(null);
+                    }}
+                    className={`inline-flex items-center justify-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors duration-150 ${
+                      senderRuleTab === "vip"
+                        ? "bg-[var(--accent-soft)] text-[var(--accent-soft-fg)]"
+                        : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                     }`}
                   >
-                    <span
-                      className={`inline-block h-3.5 w-3.5 transform rounded-full shadow-xs transition-transform duration-150 ${
-                        notifyOnNewMail
-                          ? "translate-x-4.5 bg-[var(--accent-fg)]"
-                          : "translate-x-1 bg-white"
-                      }`}
-                    />
+                    <BellRing className="h-3.5 w-3.5 shrink-0" />
+                    <span>VIP 重要发件人</span>
+                    {vipSenders.length > 0 && (
+                      <span className="font-mono text-[10.5px] opacity-80">
+                        {vipSenders.length}
+                      </span>
+                    )}
                   </button>
-                </label>
 
-                <label className="flex cursor-pointer items-center justify-between gap-3 border-t border-[var(--border-hairline)] pt-3">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSenderRuleTab("muted");
+                      setSenderRuleError(null);
+                    }}
+                    className={`inline-flex items-center justify-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors duration-150 ${
+                      senderRuleTab === "muted"
+                        ? "bg-[var(--accent-soft)] text-[var(--accent-soft-fg)]"
+                        : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                    }`}
+                  >
+                    <BellOff className="h-3.5 w-3.5 shrink-0" />
+                    <span>已静音发件人</span>
+                    {mutedSenders.length > 0 && (
+                      <span className="font-mono text-[10.5px] opacity-80">
+                        {mutedSenders.length}
+                      </span>
+                    )}
+                  </button>
+                </div>
+
+                <p className="mt-2 text-[11px] leading-relaxed text-[var(--text-muted)]">
+                  {senderRuleTab === "vip"
+                    ? "VIP 重要发件人（始终弹窗）：即使处于「仅验证码」模式或命中推广分类，也会弹出通知。支持完整邮箱或域名，添加后立即生效。"
+                    : "已静音发件人（静默，验证码仍放行）：不再为该发件人弹出普通新邮件通知，验证码邮件仍自动突破提醒。支持完整邮箱或域名，添加后立即生效。"}
+                </p>
+
+                <div className="mt-2.5 flex items-center gap-2">
+                  <input
+                    id="sender-rule-input"
+                    type="text"
+                    value={senderRuleInput}
+                    disabled={senderRuleBusy}
+                    onChange={(e) => {
+                      setSenderRuleInput(e.target.value);
+                      if (senderRuleError) setSenderRuleError(null);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        void handleAddSenderRule();
+                      }
+                    }}
+                    placeholder={
+                      senderRuleTab === "vip"
+                        ? "例如 boss@company.com 或 @bank.com"
+                        : "例如 deals@shop.com 或 @newsletter.com"
+                    }
+                    className="input-surface h-9 min-w-0 flex-1 rounded-lg px-3 font-mono text-xs disabled:opacity-55"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void handleAddSenderRule()}
+                    disabled={senderRuleBusy || !senderRuleInput.trim()}
+                    className="btn-surface inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg px-3 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {senderRuleBusy ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Plus className="h-3.5 w-3.5" />
+                    )}
+                    <span>
+                      {senderRuleTab === "vip" ? "添加 VIP" : "添加静音"}
+                    </span>
+                  </button>
+                </div>
+
+                {senderRuleError && (
+                  <div className="mt-2 flex items-start gap-1.5 text-[11px] text-red-600 dark:text-red-400">
+                    <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                    <span className="break-words">{senderRuleError}</span>
+                  </div>
+                )}
+
+                {(() => {
+                  const activeRules =
+                    senderRuleTab === "vip" ? vipSenders : mutedSenders;
+                  if (activeRules.length === 0) {
+                    return (
+                      <p className="mt-2.5 text-[11px] text-[var(--text-faint)]">
+                        {senderRuleTab === "vip"
+                          ? "暂未添加重要发件人（也可以在邮件列表右键菜单中一键设为 VIP）"
+                          : "暂未静音任何发件人（也可以在邮件列表右键菜单或新邮件通知卡片中一键静音）"}
+                      </p>
+                    );
+                  }
+                  return (
+                    <div className="mt-2.5 flex flex-wrap gap-1.5">
+                      {activeRules.map((rule) => (
+                        <span
+                          key={rule}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-elevated)] py-1 pr-1.5 pl-2.5 font-mono text-[11.5px] text-[var(--text-primary)]"
+                        >
+                          <span>{rule}</span>
+                          <button
+                            type="button"
+                            disabled={senderRuleBusy}
+                            onClick={() =>
+                              void handleRemoveSenderRule(senderRuleTab, rule)
+                            }
+                            aria-label={`移除规则 ${rule}`}
+                            title={`移除 ${rule}`}
+                            className="inline-flex h-4 w-4 items-center justify-center rounded text-[var(--text-faint)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] disabled:opacity-40"
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  );
+                })()}
+              </div>
+
+              {/* System Toggles */}
+              <div className="space-y-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-subtle)]/45 p-3.5">
+                <label className="flex cursor-pointer items-center justify-between gap-3">
                   <div>
                     <div className="text-xs font-medium text-[var(--text-primary)]">
                       关闭主窗口时最小化到系统托盘

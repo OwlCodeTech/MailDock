@@ -1,6 +1,7 @@
 import { useState } from "react";
 import {
   AlertCircle,
+  BellOff,
   Check,
   CheckCircle2,
   Copy,
@@ -17,6 +18,7 @@ interface ToastContainerProps {
   onDismiss: (id: string) => void;
   onCopyOtp: (code: string) => Promise<void>;
   onOpenMessage: (messageId: string) => void;
+  onMuteSender?: (fromEmail: string) => void;
 }
 
 function OtpToastCard({
@@ -126,10 +128,12 @@ function NewMailToastCard({
   toast,
   onDismiss,
   onOpenMessage,
+  onMuteSender,
 }: {
   toast: Extract<ToastItem, { kind: "mail" }>;
   onDismiss: (id: string) => void;
   onOpenMessage: (messageId: string) => void;
+  onMuteSender?: (fromEmail: string) => void;
 }) {
   const { mail } = toast;
   const sender = mail.fromName.trim() || mail.fromEmail;
@@ -190,6 +194,23 @@ function NewMailToastCard({
           {mail.snippet}
         </p>
       )}
+
+      {mail.fromEmail.trim() && onMuteSender && (
+        <div className="mt-2 flex items-center justify-end border-t border-[var(--border-hairline)] pt-2">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onMuteSender(mail.fromEmail);
+              onDismiss(toast.id);
+            }}
+            className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+          >
+            <BellOff className="h-3 w-3 shrink-0" />
+            <span>静音此发件人</span>
+          </button>
+        </div>
+      )}
     </div>
   );
 }
@@ -199,6 +220,7 @@ export function ToastContainer({
   onDismiss,
   onCopyOtp,
   onOpenMessage,
+  onMuteSender,
 }: ToastContainerProps) {
   if (toasts.length === 0) return null;
 
@@ -224,6 +246,7 @@ export function ToastContainer({
               toast={toast}
               onDismiss={onDismiss}
               onOpenMessage={onOpenMessage}
+              onMuteSender={onMuteSender}
             />
           );
         }

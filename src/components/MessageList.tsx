@@ -9,6 +9,9 @@ import {
 import {
   AlertCircle,
   AtSign,
+  Bell,
+  BellOff,
+  BellRing,
   Check,
   CheckCheck,
   CheckCircle2,
@@ -31,6 +34,7 @@ import {
   Settings2,
   ShieldAlert,
   Star,
+  Tag,
   Trash2,
   X,
 } from "lucide-react";
@@ -42,6 +46,10 @@ import {
   getProviderGroupMeta,
   isOtpFresh,
 } from "../lib/format";
+import {
+  getSenderNotificationState,
+  senderMatchesRuleList,
+} from "../lib/notifications";
 import type {
   AccountSummary,
   FolderKind,
@@ -59,6 +67,8 @@ interface MessageListProps {
   accounts: AccountSummary[];
   messages: MessageSummary[];
   aliasDomains: string[];
+  vipSenders: string[];
+  mutedSenders: string[];
   viewScope: ViewScope;
   quickView: QuickViewMode;
   activeFolder: FolderKind;
@@ -82,6 +92,8 @@ interface MessageListProps {
   onDeleteMessage: (message: MessageSummary) => void;
   onFilterBySender: (fromEmail: string) => void;
   onCopySenderEmail: (fromEmail: string) => void;
+  onToggleVipSender: (fromEmail: string) => void;
+  onToggleMuteSender: (fromEmail: string) => void;
   onPrintMessage: (message: MessageSummary) => void;
   onMarkAllRead: () => void;
   onCopyOtp: (code: string) => Promise<void>;
@@ -106,6 +118,7 @@ const CATEGORY_TABS: { id: MailCategory | null; label: string }[] = [
   { id: "security", label: "安全" },
   { id: "billing", label: "账单" },
   { id: "order", label: "订单" },
+  { id: "promotion", label: "推广" },
 ];
 
 export const MessageList = forwardRef<HTMLInputElement, MessageListProps>(
@@ -116,6 +129,8 @@ export const MessageList = forwardRef<HTMLInputElement, MessageListProps>(
       accounts,
       messages,
       aliasDomains,
+      vipSenders,
+      mutedSenders,
       viewScope,
       quickView,
       activeFolder,
@@ -139,6 +154,8 @@ export const MessageList = forwardRef<HTMLInputElement, MessageListProps>(
       onDeleteMessage,
       onFilterBySender,
       onCopySenderEmail,
+      onToggleVipSender,
+      onToggleMuteSender,
       onPrintMessage,
       onMarkAllRead,
       onCopyOtp,
@@ -646,7 +663,8 @@ export const MessageList = forwardRef<HTMLInputElement, MessageListProps>(
                 const hasCategoryTag =
                   msg.category === "security" ||
                   msg.category === "billing" ||
-                  msg.category === "order";
+                  msg.category === "order" ||
+                  msg.category === "promotion";
                 const showActionLinkChip = msg.hasActionLink && !msg.otpCode;
                 const hasLeftMeta = Boolean(
                   recipientAlias ||
@@ -722,6 +740,13 @@ export const MessageList = forwardRef<HTMLInputElement, MessageListProps>(
                       <span className="inline-flex items-center gap-1 text-[var(--text-muted)]">
                         <Package className="h-3 w-3 shrink-0" />
                         <span>订单</span>
+                      </span>
+                    )}
+
+                    {msg.category === "promotion" && (
+                      <span className="inline-flex items-center gap-1 text-[var(--text-faint)]">
+                        <Tag className="h-3 w-3 shrink-0" />
+                        <span>推广</span>
                       </span>
                     )}
 
@@ -1139,6 +1164,92 @@ export const MessageList = forwardRef<HTMLInputElement, MessageListProps>(
                 <span>查看发件人的往来邮件</span>
               </span>
             </button>
+
+            {contextMenu.message.fromEmail.trim() && (() => {
+              const fromEmail = contextMenu.message.fromEmail;
+              const vipMatch = senderMatchesRuleList(fromEmail, vipSenders);
+              const mutedMatch = senderMatchesRuleList(fromEmail, mutedSenders);
+              const effectiveState = getSenderNotificationState(
+                fromEmail,
+                vipSenders,
+                mutedSenders
+              );
+              return (
+                <>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setContextMenu(null);
+                      onToggleVipSender(fromEmail);
+                    }}
+                    className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 transition-colors hover:bg-[var(--surface-hover)] ${
+                      vipMatch.exact
+                        ? "font-medium text-[var(--accent-soft-fg)]"
+                        : "text-[var(--text-primary)]"
+                    }`}
+                  >
+                    <span className="inline-flex items-center gap-2">
+                      <BellRing
+                        className={`h-3.5 w-3.5 ${
+                          vipMatch.exact || effectiveState === "vip"
+                            ? "text-[var(--accent-soft-fg)]"
+                            : "text-[var(--text-muted)]"
+                        }`}
+                      />
+                      <span>
+                        {vipMatch.exact
+                          ? "取消重要发件人 (VIP)"
+                          : "设为重要发件人 (VIP)"}
+                      </span>
+                    </span>
+                    {!vipMatch.exact && effectiveState === "vip" && (
+                      <span className="text-[10px] text-[var(--text-faint)]">
+                        域名生效
+                      </span>
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setContextMenu(null);
+                      onToggleMuteSender(fromEmail);
+                    }}
+                    className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 transition-colors hover:bg-[var(--surface-hover)] ${
+                      mutedMatch.exact
+                        ? "font-medium text-amber-700 dark:text-amber-400"
+                        : "text-[var(--text-primary)]"
+                    }`}
+                  >
+                    <span className="inline-flex items-center gap-2">
+                      {mutedMatch.exact ? (
+                        <Bell className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
+                      ) : (
+                        <BellOff
+                          className={`h-3.5 w-3.5 ${
+                            effectiveState === "muted"
+                              ? "text-amber-600 dark:text-amber-400"
+                              : "text-[var(--text-muted)]"
+                          }`}
+                        />
+                      )}
+                      <span>
+                        {mutedMatch.exact
+                          ? "取消静音此发件人"
+                          : "静音此发件人通知"}
+                      </span>
+                    </span>
+                    {!mutedMatch.exact && effectiveState === "muted" && (
+                      <span className="text-[10px] text-[var(--text-faint)]">
+                        域名生效
+                      </span>
+                    )}
+                  </button>
+                </>
+              );
+            })()}
 
             <div className="my-1 h-px bg-[var(--border-hairline)]" />
 
