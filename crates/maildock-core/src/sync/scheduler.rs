@@ -9,8 +9,9 @@ use crate::{
         oauth_outlook::{is_token_expiring, refresh_outlook_token},
     },
     models::{
-        AccountRecord, AccountSecret, AppSettingsView, FolderKind, NewMailEvent, NewMessageRecord,
-        NewOtpEvent, ProviderKind, ProxyConfig, SyncStatusEvent,
+        evaluate_sender_override, AccountRecord, AccountSecret, AppSettingsView, FolderKind,
+        MailCategory, NewMailEvent, NewMessageRecord, NewOtpEvent, NotificationMode, ProviderKind,
+        ProxyConfig, SyncStatusEvent,
     },
     vault::{seal_json, unseal_json},
 };
@@ -38,6 +39,43 @@ const MAX_NORMAL_MAIL_NOTIFICATIONS_PER_BATCH: usize = 3;
 
 fn should_emit_incoming_notifications(folder: FolderKind, backfill: bool, cursor_reset: bool) -> bool {
     !backfill && !cursor_reset && matches!(folder, FolderKind::Inbox | FolderKind::Junk)
+}
+
+/// Authoritative 6-step notification filter for non-OTP incoming messages.
+/// OTP messages bypass this function so misrouted Junk OTPs and muted-sender OTPs always notify.
+pub fn should_notify_normal_mail(
+    folder: FolderKind,
+    category: MailCategory,
+    from_email: &str,
+    settings: &AppSettingsView,
+) -> bool {
+    // Junk (and non-Inbox folders) never emit normal mail notifications.
+    if folder != FolderKind::Inbox {
+        return false;
+    }
+
+    // Personal sender rules: exact email beats domain; mute beats VIP at same specificity.
+    if let Some(allow) = evaluate_sender_override(
+        from_email,
+        &settings.vip_senders,
+        &settings.muted_senders,
+    ) {
+        return allow;
+    }
+
+    let effective_mode = if !settings.notify_on_new_mail
+        && settings.notification_mode == NotificationMode::SmartImportant
+    {
+        NotificationMode::OtpOnly
+    } else {
+        settings.notification_mode
+    };
+
+    match effective_mode {
+        NotificationMode::OtpOnly => false,
+        NotificationMode::SmartImportant => !matches!(category, MailCategory::Promotion),
+        NotificationMode::All => true,
+    }
 }
 
 fn status(id: &str, state: &str, error: Option<String>) -> SyncStatusEvent {
@@ -295,9 +333,13 @@ impl SyncEngine {
             }
         }
         let mut new_mails = Vec::new();
-        if settings.notify_on_new_mail && !normal_candidates.is_empty() {
-            // Claim at most the 3 newest non-OTP messages per account per batch to prevent floods.
-            for msg in normal_candidates.into_iter().rev() {
+        if !normal_candidates.is_empty() {
+            // Filter eligible non-OTP messages before claiming dedup keys and capping at 3 newest.
+            for msg in normal_candidates
+                .into_iter()
+                .rev()
+                .filter(|msg| should_notify_normal_mail(folder, msg.category, &msg.from_email, settings))
+            {
                 if new_mails.len() >= MAX_NORMAL_MAIL_NOTIFICATIONS_PER_BATCH {
                     break;
                 }
@@ -318,6 +360,7 @@ impl SyncEngine {
                     subject: msg.subject,
                     snippet: msg.snippet,
                     date_ts: msg.date_ts,
+                    category: msg.category,
                 });
             }
             // Restore ascending UID order so the newest notification is delivered last (on top).
@@ -754,5 +797,234 @@ mod tests {
         );
         let _two = manager.permits.try_acquire_many(2).unwrap();
         assert!(manager.permits.try_acquire().is_err());
+    }
+
+    #[test]
+    fn smart_important_silences_promotions_without_burning_dedup_key() {
+        let db = Arc::new(Database::open_in_memory(Arc::new(crate::vault::MemoryVault)).unwrap());
+        let sink = Arc::new(RecordingSink::default());
+        let engine = SyncEngine::new(db, sink.clone(), SyncPolicy::desktop());
+        let account = test_account("a", true);
+        let smart_settings = AppSettingsView {
+            notification_mode: NotificationMode::SmartImportant,
+            notify_on_new_mail: true,
+            ..Default::default()
+        };
+
+        let mut sec = test_message("a", 301, None);
+        sec.category = MailCategory::Security;
+        let mut bill = test_message("a", 302, None);
+        bill.category = MailCategory::Billing;
+        let mut ord = test_message("a", 303, None);
+        ord.category = MailCategory::Order;
+        let mut gen = test_message("a", 304, None);
+        gen.category = MailCategory::General;
+        let mut promo = test_message("a", 305, None);
+        promo.category = MailCategory::Promotion;
+
+        let msgs = vec![sec, bill, ord, gen, promo.clone()];
+        let new_ids: HashSet<String> = msgs.iter().map(|m| m.id.clone()).collect();
+        let (otps, mails) = engine
+            .emit_incoming_notifications(
+                &account,
+                &smart_settings,
+                FolderKind::Inbox,
+                false,
+                false,
+                msgs,
+                new_ids,
+                5000,
+            )
+            .unwrap();
+        assert!(otps.is_empty());
+        // Promotion (305) is silenced and does not consume cap; newest 3 important (302, 303, 304) notify.
+        assert_eq!(
+            mails.iter().map(|m| (m.uid, m.category)).collect::<Vec<_>>(),
+            vec![
+                (302, MailCategory::Billing),
+                (303, MailCategory::Order),
+                (304, MailCategory::General),
+            ]
+        );
+
+        // Switching to All mode allows UID 305 (Promotion) to notify because its dedup key was never burned.
+        let all_settings = AppSettingsView {
+            notification_mode: NotificationMode::All,
+            notify_on_new_mail: true,
+            ..Default::default()
+        };
+        let (_, mails_all) = engine
+            .emit_incoming_notifications(
+                &account,
+                &all_settings,
+                FolderKind::Inbox,
+                false,
+                false,
+                vec![promo.clone()],
+                HashSet::from([promo.id]),
+                5001,
+            )
+            .unwrap();
+        assert_eq!(mails_all.len(), 1);
+        assert_eq!(mails_all[0].uid, 305);
+        assert_eq!(mails_all[0].category, MailCategory::Promotion);
+    }
+
+    #[test]
+    fn junk_folder_only_emits_otp_and_silences_all_normal_mail() {
+        let db = Arc::new(Database::open_in_memory(Arc::new(crate::vault::MemoryVault)).unwrap());
+        let sink = Arc::new(RecordingSink::default());
+        let engine = SyncEngine::new(db, sink.clone(), SyncPolicy::desktop());
+        let account = test_account("a", true);
+        let settings = AppSettingsView {
+            notification_mode: NotificationMode::All,
+            notify_on_new_mail: true,
+            vip_senders: vec!["vip@important.com".into()],
+            ..Default::default()
+        };
+
+        let mut gen = test_message("a", 401, None);
+        gen.folder = FolderKind::Junk;
+        gen.category = MailCategory::General;
+        gen.from_email = "vip@important.com".into();
+
+        let mut sec = test_message("a", 402, None);
+        sec.folder = FolderKind::Junk;
+        sec.category = MailCategory::Security;
+
+        let mut promo = test_message("a", 403, None);
+        promo.folder = FolderKind::Junk;
+        promo.category = MailCategory::Promotion;
+
+        let mut otp = test_message("a", 404, Some("778899"));
+        otp.folder = FolderKind::Junk;
+
+        let msgs = vec![gen, sec, promo, otp];
+        let new_ids: HashSet<String> = msgs.iter().map(|m| m.id.clone()).collect();
+        let (otps, mails) = engine
+            .emit_incoming_notifications(
+                &account,
+                &settings,
+                FolderKind::Junk,
+                false,
+                false,
+                msgs,
+                new_ids,
+                5000,
+            )
+            .unwrap();
+        assert_eq!(otps.len(), 1);
+        assert_eq!(otps[0].otp_code, "778899");
+        assert!(mails.is_empty());
+    }
+
+    #[test]
+    fn otp_only_mode_allows_otp_and_vip_overrides() {
+        let db = Arc::new(Database::open_in_memory(Arc::new(crate::vault::MemoryVault)).unwrap());
+        let sink = Arc::new(RecordingSink::default());
+        let engine = SyncEngine::new(db, sink.clone(), SyncPolicy::desktop());
+        let account = test_account("a", true);
+        let settings = AppSettingsView {
+            notification_mode: NotificationMode::OtpOnly,
+            notify_on_new_mail: false,
+            vip_senders: vec!["boss@corp.com".into()],
+            ..Default::default()
+        };
+
+        let normal = test_message("a", 501, None);
+        let mut vip_promo = test_message("a", 502, None);
+        vip_promo.category = MailCategory::Promotion;
+        vip_promo.from_email = "Boss@Corp.com".into();
+        let otp = test_message("a", 503, Some("112233"));
+
+        let msgs = vec![normal, vip_promo, otp];
+        let new_ids: HashSet<String> = msgs.iter().map(|m| m.id.clone()).collect();
+        let (otps, mails) = engine
+            .emit_incoming_notifications(
+                &account,
+                &settings,
+                FolderKind::Inbox,
+                false,
+                false,
+                msgs,
+                new_ids,
+                5000,
+            )
+            .unwrap();
+        assert_eq!(otps.len(), 1);
+        assert_eq!(otps[0].uid, 503);
+        assert_eq!(mails.len(), 1);
+        assert_eq!(mails[0].uid, 502);
+    }
+
+    #[test]
+    fn muted_sender_silences_normal_mail_but_still_allows_otp_and_exact_vip_override() {
+        let db = Arc::new(Database::open_in_memory(Arc::new(crate::vault::MemoryVault)).unwrap());
+        let sink = Arc::new(RecordingSink::default());
+        let engine = SyncEngine::new(db, sink.clone(), SyncPolicy::desktop());
+        let account = test_account("a", true);
+        let settings = AppSettingsView {
+            notification_mode: NotificationMode::All,
+            notify_on_new_mail: true,
+            muted_senders: vec!["@shop.com".into(), "noisy@service.com".into()],
+            vip_senders: vec!["boss@shop.com".into(), "@bank.com".into()],
+            ..Default::default()
+        };
+
+        let mut muted_normal = test_message("a", 601, None);
+        muted_normal.from_email = "noisy@service.com".into();
+
+        let mut muted_otp = test_message("a", 602, Some("246810"));
+        muted_otp.from_email = "noisy@service.com".into();
+
+        let mut domain_muted = test_message("a", 603, None);
+        domain_muted.from_email = "promo@shop.com".into();
+
+        let mut exact_vip_over_domain_mute = test_message("a", 604, None);
+        exact_vip_over_domain_mute.from_email = "boss@shop.com".into();
+
+        let msgs = vec![
+            muted_normal,
+            muted_otp,
+            domain_muted,
+            exact_vip_over_domain_mute,
+        ];
+        let new_ids: HashSet<String> = msgs.iter().map(|m| m.id.clone()).collect();
+        let (otps, mails) = engine
+            .emit_incoming_notifications(
+                &account,
+                &settings,
+                FolderKind::Inbox,
+                false,
+                false,
+                msgs,
+                new_ids,
+                5000,
+            )
+            .unwrap();
+        assert_eq!(otps.len(), 1);
+        assert_eq!(otps[0].uid, 602);
+        assert_eq!(mails.len(), 1);
+        assert_eq!(mails[0].uid, 604);
+
+        // Domain matching boundary checks.
+        let otp_only_with_bank_vip = AppSettingsView {
+            notification_mode: NotificationMode::OtpOnly,
+            notify_on_new_mail: false,
+            vip_senders: vec!["@bank.com".into()],
+            ..Default::default()
+        };
+        assert!(!should_notify_normal_mail(
+            FolderKind::Inbox,
+            MailCategory::General,
+            "phish@evilbank.com",
+            &otp_only_with_bank_vip
+        ));
+        assert!(should_notify_normal_mail(
+            FolderKind::Inbox,
+            MailCategory::General,
+            "alert@mail.bank.com",
+            &otp_only_with_bank_vip
+        ));
     }
 }

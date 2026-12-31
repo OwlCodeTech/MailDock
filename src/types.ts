@@ -6,7 +6,15 @@ export type FolderKind = "inbox" | "junk" | "sent" | "drafts" | "trash";
 
 export type QuickViewMode = "folder" | "unread" | "starred";
 
-export type MailCategory = "otp" | "security" | "billing" | "order" | "general";
+export type MailCategory =
+  | "otp"
+  | "security"
+  | "billing"
+  | "order"
+  | "promotion"
+  | "general";
+
+export type NotificationMode = "otpOnly" | "smartImportant" | "all";
 
 export interface ActionLink {
   label: string;
@@ -150,6 +158,9 @@ export interface AppSettingsView {
   accentColor: string;
   notifyOnOtp: boolean;
   notifyOnNewMail: boolean;
+  notificationMode: NotificationMode;
+  vipSenders: string[];
+  mutedSenders: string[];
   autoCopyOtp: boolean;
   autoLoadRemoteImages: boolean;
   closeToTray: boolean;
@@ -180,6 +191,9 @@ export interface UpdateSettingsInput {
   accentColor?: string | null;
   notifyOnOtp?: boolean | null;
   notifyOnNewMail?: boolean | null;
+  notificationMode?: NotificationMode | null;
+  vipSenders?: string[] | null;
+  mutedSenders?: string[] | null;
   autoCopyOtp?: boolean | null;
   autoLoadRemoteImages?: boolean | null;
   closeToTray?: boolean | null;
@@ -403,6 +417,7 @@ export interface NewMailEvent {
   subject: string;
   snippet: string;
   dateTs: number;
+  category: MailCategory;
 }
 
 export type WorkspaceMode = "mail" | "vault" | "files";
@@ -482,6 +497,9 @@ export const DEFAULT_SETTINGS: AppSettingsView = {
   accentColor: "graphite",
   notifyOnOtp: true,
   notifyOnNewMail: true,
+  notificationMode: "smartImportant",
+  vipSenders: [],
+  mutedSenders: [],
   autoCopyOtp: false,
   autoLoadRemoteImages: true,
   closeToTray: true,

@@ -94,6 +94,12 @@ pub struct ExportBundle {
     pub push_pairing: Option<PushPairing>,
     #[serde(default)]
     pub alias_domains: Vec<String>,
+    #[serde(default)]
+    pub notification_mode: Option<NotificationMode>,
+    #[serde(default)]
+    pub vip_senders: Vec<String>,
+    #[serde(default)]
+    pub muted_senders: Vec<String>,
 }
 #[derive(Serialize, Deserialize)]
 pub struct SealedTransferEnvelope {
@@ -377,14 +383,17 @@ pub fn export_from_database(db: &Database, input: &ExportConfigInput) -> AppResu
     } else {
         None
     };
-    let alias_domains = db.get_settings_view()?.alias_domains;
+    let current_settings = db.get_settings_view()?;
     seal_transfer_bundle(
         &ExportBundle {
             v: 1,
             accounts,
             proxy,
             push_pairing,
-            alias_domains,
+            alias_domains: current_settings.alias_domains,
+            notification_mode: Some(current_settings.notification_mode),
+            vip_senders: current_settings.vip_senders,
+            muted_senders: current_settings.muted_senders,
         },
         &input.passphrase,
     )
@@ -412,10 +421,11 @@ pub fn import_into_database(
         settings.push_relay_token = Some(p.relay_token.unwrap_or_default());
         settings.push_e2ee_key_b64 = Some(p.e2ee_key_b64.unwrap_or_default());
     }
+    let current_settings = db.get_settings_view()?;
     if !bundle.alias_domains.is_empty() {
         let incoming = normalize_alias_domains(&bundle.alias_domains)?;
         if !incoming.is_empty() {
-            let mut merged = db.get_settings_view()?.alias_domains;
+            let mut merged = current_settings.alias_domains.clone();
             for domain in incoming {
                 if !merged
                     .iter()
@@ -428,6 +438,45 @@ pub fn import_into_database(
                 }
             }
             settings.alias_domains = Some(normalize_alias_domains(&merged)?);
+        }
+    }
+    if let Some(mode) = bundle.notification_mode {
+        settings.notification_mode = Some(mode);
+    }
+    if !bundle.vip_senders.is_empty() {
+        let incoming = normalize_sender_rules(&bundle.vip_senders)?;
+        if !incoming.is_empty() {
+            let mut merged = current_settings.vip_senders.clone();
+            for rule in incoming {
+                if !merged
+                    .iter()
+                    .any(|existing| existing.eq_ignore_ascii_case(&rule))
+                {
+                    if merged.len() >= MAX_NOTIFICATION_SENDER_RULES {
+                        break;
+                    }
+                    merged.push(rule);
+                }
+            }
+            settings.vip_senders = Some(normalize_sender_rules(&merged)?);
+        }
+    }
+    if !bundle.muted_senders.is_empty() {
+        let incoming = normalize_sender_rules(&bundle.muted_senders)?;
+        if !incoming.is_empty() {
+            let mut merged = current_settings.muted_senders;
+            for rule in incoming {
+                if !merged
+                    .iter()
+                    .any(|existing| existing.eq_ignore_ascii_case(&rule))
+                {
+                    if merged.len() >= MAX_NOTIFICATION_SENDER_RULES {
+                        break;
+                    }
+                    merged.push(rule);
+                }
+            }
+            settings.muted_senders = Some(normalize_sender_rules(&merged)?);
         }
     }
     db.import_accounts(bundle.accounts, settings, strategy)

@@ -242,6 +242,7 @@ impl Database {
             "INSERT OR IGNORE INTO settings(id,view_json) VALUES(1,?1)",
             [serde_json::to_string(&AppSettingsView::default())?],
         )?;
+        migrate_settings_view_json(&tx)?;
         tx.commit()?;
         Ok(Self {
             conn: Mutex::new(conn),
@@ -404,6 +405,9 @@ impl Database {
         if report.proxy_imported
             || report.push_pairing_imported
             || settings.alias_domains.is_some()
+            || settings.notification_mode.is_some()
+            || settings.vip_senders.is_some()
+            || settings.muted_senders.is_some()
         {
             self.write_settings(&tx, &settings)?;
         }
@@ -1029,7 +1033,25 @@ impl Database {
             view.alias_domains = normalize_alias_domains(domains)?;
         }
         view.notify_on_otp = input.notify_on_otp.unwrap_or(view.notify_on_otp);
-        view.notify_on_new_mail = input.notify_on_new_mail.unwrap_or(view.notify_on_new_mail);
+        if let Some(mode) = input.notification_mode {
+            view.notification_mode = mode;
+            view.notify_on_new_mail = mode != NotificationMode::OtpOnly;
+        } else if let Some(enabled) = input.notify_on_new_mail {
+            view.notify_on_new_mail = enabled;
+            if !enabled {
+                view.notification_mode = NotificationMode::OtpOnly;
+            } else if view.notification_mode == NotificationMode::OtpOnly {
+                view.notification_mode = NotificationMode::SmartImportant;
+            }
+        } else {
+            view.notify_on_new_mail = view.notification_mode != NotificationMode::OtpOnly;
+        }
+        if let Some(vips) = &input.vip_senders {
+            view.vip_senders = normalize_sender_rules(vips)?;
+        }
+        if let Some(muted) = &input.muted_senders {
+            view.muted_senders = normalize_sender_rules(muted)?;
+        }
         view.auto_copy_otp = input.auto_copy_otp.unwrap_or(view.auto_copy_otp);
         view.auto_load_remote_images = input
             .auto_load_remote_images
@@ -1043,6 +1065,47 @@ impl Database {
         )?;
         Ok(view)
     }
+}
+
+fn migrate_settings_view_json(tx: &Connection) -> AppResult<()> {
+    let raw: String =
+        tx.query_row("SELECT view_json FROM settings WHERE id=1", [], |row| {
+            row.get(0)
+        })?;
+    let Ok(mut val) = serde_json::from_str::<serde_json::Value>(&raw) else {
+        return Ok(());
+    };
+    let Some(obj) = val.as_object_mut() else {
+        return Ok(());
+    };
+    if obj.contains_key("notificationMode") {
+        return Ok(());
+    }
+    let notify_disabled = obj
+        .get("notifyOnNewMail")
+        .and_then(|v| v.as_bool())
+        == Some(false);
+    let mode = if notify_disabled {
+        NotificationMode::OtpOnly
+    } else {
+        NotificationMode::SmartImportant
+    };
+    obj.insert(
+        "notificationMode".to_string(),
+        serde_json::Value::String(mode.as_str().to_string()),
+    );
+    obj.insert(
+        "notifyOnNewMail".to_string(),
+        serde_json::Value::Bool(mode != NotificationMode::OtpOnly),
+    );
+    if obj.get("pollIntervalSec").and_then(|v| v.as_u64()) == Some(60) {
+        obj.insert("pollIntervalSec".to_string(), serde_json::json!(30));
+    }
+    tx.execute(
+        "UPDATE settings SET view_json=?1 WHERE id=1",
+        [serde_json::to_string(&val)?],
+    )?;
+    Ok(())
 }
 
 fn settings(conn: &Connection) -> AppResult<(AppSettingsView, Option<String>)> {
@@ -2284,6 +2347,106 @@ mod tests {
                 Err(AppError::NotFound(_))
             ));
         }
+        Ok(())
+    }
+
+    #[test]
+    fn legacy_settings_migration_upgrades_60s_poll_once_and_preserves_explicit_60s() -> AppResult<()>
+    {
+        let dir = tempfile::tempdir()?;
+
+        // Case 1: Legacy DB with pollIntervalSec=60 and notifyOnNewMail=true
+        let path1 = dir.path().join("legacy_true.db");
+        {
+            let db = Database::open(&path1, Arc::new(MemoryVault))?;
+            let mut json = serde_json::to_value(AppSettingsView::default())?;
+            let obj = json.as_object_mut().unwrap();
+            obj.remove("notificationMode");
+            obj.remove("vipSenders");
+            obj.remove("mutedSenders");
+            obj.insert("pollIntervalSec".into(), serde_json::json!(60));
+            obj.insert("notifyOnNewMail".into(), serde_json::json!(true));
+            db.lock()?
+                .execute("UPDATE settings SET view_json=?1 WHERE id=1", [json.to_string()])?;
+        }
+        {
+            let db = Database::open(&path1, Arc::new(MemoryVault))?;
+            let view = db.get_settings_view()?;
+            assert_eq!(view.poll_interval_sec, 30);
+            assert_eq!(view.notification_mode, NotificationMode::SmartImportant);
+            assert!(view.notify_on_new_mail);
+            // User explicitly sets pollIntervalSec back to 60 after migration.
+            let updated = db.update_settings(&UpdateSettingsInput {
+                poll_interval_sec: Some(60),
+                ..Default::default()
+            })?;
+            assert_eq!(updated.poll_interval_sec, 60);
+        }
+        {
+            // Re-opening must preserve user's explicit 60s setting.
+            let db = Database::open(&path1, Arc::new(MemoryVault))?;
+            let view = db.get_settings_view()?;
+            assert_eq!(view.poll_interval_sec, 60);
+            assert_eq!(view.notification_mode, NotificationMode::SmartImportant);
+        }
+
+        // Case 2: Legacy DB with pollIntervalSec=60 and notifyOnNewMail=false
+        let path2 = dir.path().join("legacy_false.db");
+        {
+            let db = Database::open(&path2, Arc::new(MemoryVault))?;
+            let mut json = serde_json::to_value(AppSettingsView::default())?;
+            let obj = json.as_object_mut().unwrap();
+            obj.remove("notificationMode");
+            obj.insert("pollIntervalSec".into(), serde_json::json!(60));
+            obj.insert("notifyOnNewMail".into(), serde_json::json!(false));
+            db.lock()?
+                .execute("UPDATE settings SET view_json=?1 WHERE id=1", [json.to_string()])?;
+        }
+        {
+            let db = Database::open(&path2, Arc::new(MemoryVault))?;
+            let view = db.get_settings_view()?;
+            assert_eq!(view.poll_interval_sec, 30);
+            assert_eq!(view.notification_mode, NotificationMode::OtpOnly);
+            assert!(!view.notify_on_new_mail);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn notification_mode_syncs_with_notify_flag_and_validates_sender_rules() -> AppResult<()> {
+        let db = database()?;
+
+        let view = db.update_settings(&UpdateSettingsInput {
+            notification_mode: Some(NotificationMode::OtpOnly),
+            vip_senders: Some(vec!["Boss@Corp.COM".into(), "bank.com".into()]),
+            muted_senders: Some(vec!["@Promo.Shop.IO".into(), "ads@example.com".into()]),
+            ..Default::default()
+        })?;
+        assert_eq!(view.notification_mode, NotificationMode::OtpOnly);
+        assert!(!view.notify_on_new_mail);
+        assert_eq!(view.vip_senders, vec!["boss@corp.com", "@bank.com"]);
+        assert_eq!(view.muted_senders, vec!["@promo.shop.io", "ads@example.com"]);
+
+        // Switching to All re-enables notify_on_new_mail.
+        let view = db.update_settings(&UpdateSettingsInput {
+            notification_mode: Some(NotificationMode::All),
+            ..Default::default()
+        })?;
+        assert_eq!(view.notification_mode, NotificationMode::All);
+        assert!(view.notify_on_new_mail);
+
+        // Invalid sender rule rolls back without mutating stored settings.
+        assert!(matches!(
+            db.update_settings(&UpdateSettingsInput {
+                notification_mode: Some(NotificationMode::SmartImportant),
+                vip_senders: Some(vec!["not_a_valid_rule".into()]),
+                ..Default::default()
+            }),
+            Err(AppError::Validation(_))
+        ));
+        let unchanged = db.get_settings_view()?;
+        assert_eq!(unchanged.notification_mode, NotificationMode::All);
+        assert_eq!(unchanged.vip_senders, vec!["boss@corp.com", "@bank.com"]);
         Ok(())
     }
 }

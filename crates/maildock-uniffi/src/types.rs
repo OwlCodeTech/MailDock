@@ -9,7 +9,7 @@ use maildock_core::{
 
 macro_rules! ffi_enum {
     ($ffi:ident,$core:ident,$($variant:ident),+)=> {
-        #[derive(uniffi::Enum,Clone,Copy)]
+        #[derive(uniffi::Enum,Clone,Copy,Debug,PartialEq,Eq)]
         pub enum $ffi { $($variant),+ }
         impl From<$core> for $ffi{
             fn from(value:$core)->Self{match value{$($core::$variant=>Self::$variant),+}}
@@ -28,7 +28,15 @@ ffi_enum!(
     Security,
     Billing,
     Order,
+    Promotion,
     General
+);
+ffi_enum!(
+    FfiNotificationMode,
+    NotificationMode,
+    OtpOnly,
+    SmartImportant,
+    All
 );
 ffi_enum!(
     FfiProviderKind,
@@ -210,6 +218,12 @@ pub struct FfiUpdateSettingsInput {
     pub accent_color: Option<String>,
     pub notify_on_otp: Option<bool>,
     pub notify_on_new_mail: Option<bool>,
+    #[uniffi(default = None)]
+    pub notification_mode: Option<FfiNotificationMode>,
+    #[uniffi(default = None)]
+    pub vip_senders: Option<Vec<String>>,
+    #[uniffi(default = None)]
+    pub muted_senders: Option<Vec<String>>,
     pub auto_copy_otp: Option<bool>,
     pub auto_load_remote_images: Option<bool>,
     pub launch_on_startup: Option<bool>,
@@ -240,6 +254,9 @@ impl From<FfiUpdateSettingsInput> for UpdateSettingsInput {
             accent_color: value.accent_color,
             notify_on_otp: value.notify_on_otp,
             notify_on_new_mail: value.notify_on_new_mail,
+            notification_mode: value.notification_mode.map(Into::into),
+            vip_senders: value.vip_senders,
+            muted_senders: value.muted_senders,
             auto_copy_otp: value.auto_copy_otp,
             auto_load_remote_images: value.auto_load_remote_images,
             launch_on_startup: value.launch_on_startup,
@@ -550,6 +567,9 @@ pub struct FfiAppSettingsView {
     pub accent_color: String,
     pub notify_on_otp: bool,
     pub notify_on_new_mail: bool,
+    pub notification_mode: FfiNotificationMode,
+    pub vip_senders: Vec<String>,
+    pub muted_senders: Vec<String>,
     pub auto_copy_otp: bool,
     pub auto_load_remote_images: bool,
     pub launch_on_startup: bool,
@@ -580,6 +600,9 @@ impl From<AppSettingsView> for FfiAppSettingsView {
             accent_color: value.accent_color,
             notify_on_otp: value.notify_on_otp,
             notify_on_new_mail: value.notify_on_new_mail,
+            notification_mode: value.notification_mode.into(),
+            vip_senders: value.vip_senders,
+            muted_senders: value.muted_senders,
             auto_copy_otp: value.auto_copy_otp,
             auto_load_remote_images: value.auto_load_remote_images,
             launch_on_startup: value.launch_on_startup,
@@ -666,6 +689,7 @@ pub struct FfiNewMailEvent {
     pub subject: String,
     pub snippet: String,
     pub date_ts: i64,
+    pub category: FfiMailCategory,
 }
 impl From<NewMailEvent> for FfiNewMailEvent {
     fn from(value: NewMailEvent) -> Self {
@@ -682,6 +706,7 @@ impl From<NewMailEvent> for FfiNewMailEvent {
             subject: value.subject,
             snippet: value.snippet,
             date_ts: value.date_ts,
+            category: value.category.into(),
         }
     }
 }

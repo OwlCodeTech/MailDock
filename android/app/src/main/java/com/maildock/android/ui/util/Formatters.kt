@@ -123,6 +123,7 @@ fun categoryLabel(category: FfiMailCategory?): String = when (category) {
     FfiMailCategory.SECURITY -> "安全提醒"
     FfiMailCategory.BILLING -> "账单"
     FfiMailCategory.ORDER -> "订单/物流"
+    FfiMailCategory.PROMOTION -> "推广"
     FfiMailCategory.GENERAL -> "普通"
 }
 

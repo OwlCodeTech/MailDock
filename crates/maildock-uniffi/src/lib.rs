@@ -465,8 +465,49 @@ mod tests {
             settings.push_e2ee_has_key
                 && settings.auto_load_remote_images
                 && settings.notify_on_new_mail
+                && settings.notification_mode == FfiNotificationMode::SmartImportant
+                && settings.vip_senders.is_empty()
+                && settings.muted_senders.is_empty()
                 && settings.poll_interval_sec == 30
         );
+        let updated_settings = core.update_settings(FfiUpdateSettingsInput {
+            proxy_enabled: None,
+            proxy_protocol: None,
+            proxy_host: None,
+            proxy_port: None,
+            proxy_username: None,
+            proxy_password: None,
+            poll_interval_sec: None,
+            max_messages_per_account: None,
+            theme: None,
+            accent_color: None,
+            notify_on_otp: None,
+            notify_on_new_mail: None,
+            notification_mode: Some(FfiNotificationMode::OtpOnly),
+            vip_senders: Some(vec!["boss@corp.com".into()]),
+            muted_senders: Some(vec!["promo.example.com".into()]),
+            auto_copy_otp: None,
+            auto_load_remote_images: None,
+            launch_on_startup: None,
+            start_minimized: None,
+            close_to_tray: None,
+            outlook_default_client_id: None,
+            push_relay_enabled: None,
+            push_relay_mode: None,
+            push_relay_url: None,
+            push_relay_token: None,
+            push_device_token: None,
+            push_e2ee_enabled: None,
+            push_e2ee_key_b64: None,
+            alias_domains: None,
+        })?;
+        assert_eq!(
+            updated_settings.notification_mode,
+            FfiNotificationMode::OtpOnly
+        );
+        assert!(!updated_settings.notify_on_new_mail);
+        assert_eq!(updated_settings.vip_senders, vec!["boss@corp.com"]);
+        assert_eq!(updated_settings.muted_senders, vec!["@promo.example.com"]);
         assert!(core
             .parse_https_url_safe("javascript:alert(0)".into())
             .is_none());

@@ -4,29 +4,92 @@ use regex::Regex;
 use std::sync::LazyLock;
 use url::Url;
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct MailHeaderSignals {
+    pub has_list_unsubscribe: bool,
+    pub has_list_id: bool,
+    pub is_bulk_precedence: bool,
+    pub is_auto_generated: bool,
+    pub has_esp_campaign_header: bool,
+}
+
+fn is_promo_sender(from_email: &str) -> bool {
+    static PROMO_LOCAL: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"(?i)^(?:promo(?:tion)?s?|marketing|newsletters?|deals?|offers?|campaigns?|digest|edm|ads|discounts?|weekly|bulletin|broadcast)(?:[._+-].*)?$",
+        )
+        .unwrap()
+    });
+    static PROMO_SUBDOMAIN: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)^(?:promo|marketing|newsletter|campaign|mkt|mktg|deals|offers|edm)\.")
+            .unwrap()
+    });
+    let Some((local, host)) = from_email.trim().split_once('@') else {
+        return false;
+    };
+    PROMO_LOCAL.is_match(local) || PROMO_SUBDOMAIN.is_match(host)
+}
+
 pub fn classify_mail(
     subject: &str,
     text_body: Option<&str>,
     html_body: Option<&str>,
     has_otp: bool,
 ) -> MailCategory {
+    classify_mail_with_headers(
+        subject,
+        text_body,
+        html_body,
+        has_otp,
+        "",
+        &MailHeaderSignals::default(),
+    )
+}
+
+pub fn classify_mail_with_headers(
+    subject: &str,
+    text_body: Option<&str>,
+    html_body: Option<&str>,
+    has_otp: bool,
+    from_email: &str,
+    signals: &MailHeaderSignals,
+) -> MailCategory {
     static SECURITY: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(concat!(
             r"(?i)异地登录|新设备登录|安全提醒|安全警告|密码已修改|密码重置|两步验证|异常登录|账号安全",
             r"|security alert|new sign[ -]?in|new device|password (?:changed|reset)|suspicious login|two[ -]factor|unauthorized"
-        )).unwrap()
+        ))
+        .unwrap()
     });
     static BILLING: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(concat!(
-            r"(?i)账单|发票|扣款|付款成功|支付成功|续费|订阅|收据|消费通知",
-            r"|\b(?:invoice|receipt|payment|billing|subscription|charged|renewal)s?\b"
+            r"(?i)账单|发票|扣款|付款成功|支付成功|续费|收据|消费通知",
+            r"|订阅续费|订阅扣费|订阅付款|自动续费|付费订阅|会员续费",
+            r"|\b(?:invoice|receipt|payment|billing|charged|renewal)s?\b",
+            r"|\bsubscription\s+(?:billed|charged|payment|receipt|renewal|invoice)\b"
         ))
         .unwrap()
     });
     static ORDER: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
-            r"(?i)订单|已发货|物流|快递|签收|包裹|order confirmed|shipped|tracking|delivery|shipment"
-        ).unwrap()
+            r"(?i)订单|已发货|物流|快递|签收|包裹|order confirmed|shipped|tracking|delivery|shipment",
+        )
+        .unwrap()
+    });
+    static UNSUB_CUE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"(?i)退订|取消订阅|不再接收|拒收此邮件|停止接收|管理订阅偏好|退订邮件",
+            r"|\bunsubscribe\b|opt[ -]?out|email preferences|manage (?:your )?(?:email )?(?:preferences|subscriptions?)|view (?:this email )?in (?:your )?browser"
+        ))
+        .unwrap()
+    });
+    static PROMO_CONTENT: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"(?i)限时优惠|限时特惠|优惠|满减|立减|折扣|优惠券|代金券|促销|特卖|大促|双十一|双11|618|黑五|秒杀|狂欢|专属福利|立即抢购|新品首发|早鸟价|免费试用|会员专享|好礼|抽奖",
+            r"|\b(?:limited[ -]time|flash sale|black friday|cyber monday|promo code|coupon|voucher|discount|special offer|exclusive offer|save up to|free trial|shop now|buy now|upgrade now|new arrivals?|weekly digest|newsletter)\b",
+            r"|\b\d{1,2}%\s*off\b"
+        ))
+        .unwrap()
     });
     if has_otp {
         return MailCategory::Otp;
@@ -41,6 +104,22 @@ pub fn classify_mail(
         if fields.into_iter().flatten().any(|s| pattern.is_match(s)) {
             return category;
         }
+    }
+    if signals.has_list_unsubscribe || signals.has_list_id || signals.is_bulk_precedence {
+        return MailCategory::Promotion;
+    }
+    let promo_sender = is_promo_sender(from_email);
+    let has_unsub_cue = fields.into_iter().flatten().any(|s| UNSUB_CUE.is_match(s));
+    let has_promo_content = fields
+        .into_iter()
+        .flatten()
+        .any(|s| PROMO_CONTENT.is_match(s));
+    if ((signals.is_auto_generated || signals.has_esp_campaign_header)
+        && (promo_sender || has_unsub_cue || has_promo_content))
+        || (promo_sender && (has_unsub_cue || has_promo_content))
+        || (has_unsub_cue && has_promo_content)
+    {
+        return MailCategory::Promotion;
     }
     MailCategory::General
 }
@@ -346,6 +425,159 @@ mod tests {
         assert_eq!(
             classify_mail("Security alert", Some("Invoice"), None, true),
             MailCategory::Otp
+        );
+    }
+
+    #[test]
+    fn promotion_classification_and_priority_rules() {
+        let list_unsub = MailHeaderSignals {
+            has_list_unsubscribe: true,
+            ..Default::default()
+        };
+        let esp_header = MailHeaderSignals {
+            has_esp_campaign_header: true,
+            ..Default::default()
+        };
+
+        // List-Unsubscribe newsletter is Promotion even with Chinese/English unsubscribe footer wording.
+        assert_eq!(
+            classify_mail_with_headers(
+                "Weekly Product Updates",
+                Some("点击此处取消订阅。Manage your email subscription preferences."),
+                None,
+                false,
+                "updates@service.com",
+                &list_unsub,
+            ),
+            MailCategory::Promotion
+        );
+
+        // High-priority categories still beat List-Unsubscribe.
+        assert_eq!(
+            classify_mail_with_headers(
+                "Your verification code is 123456",
+                Some("Unsubscribe anytime"),
+                None,
+                true,
+                "noreply@service.com",
+                &list_unsub,
+            ),
+            MailCategory::Otp
+        );
+        assert_eq!(
+            classify_mail_with_headers(
+                "Security alert: new sign-in detected",
+                Some("Manage your subscription"),
+                None,
+                false,
+                "security@service.com",
+                &list_unsub,
+            ),
+            MailCategory::Security
+        );
+        assert_eq!(
+            classify_mail_with_headers(
+                "Your monthly invoice",
+                Some("Subscription renewal receipt. Unsubscribe"),
+                None,
+                false,
+                "billing@service.com",
+                &list_unsub,
+            ),
+            MailCategory::Billing
+        );
+        assert_eq!(
+            classify_mail_with_headers(
+                "订阅扣费通知",
+                Some("您的付费订阅已自动续费"),
+                None,
+                false,
+                "billing@service.com",
+                &list_unsub,
+            ),
+            MailCategory::Billing
+        );
+        assert_eq!(
+            classify_mail_with_headers(
+                "Your order has shipped",
+                Some("Track your delivery. Unsubscribe"),
+                None,
+                false,
+                "orders@shop.com",
+                &list_unsub,
+            ),
+            MailCategory::Order
+        );
+
+        // Human direct mail stays General.
+        assert_eq!(
+            classify_mail_with_headers(
+                "Hello, MailDock",
+                Some("Let's review the meeting notes tomorrow."),
+                None,
+                false,
+                "alice@company.com",
+                &MailHeaderSignals::default(),
+            ),
+            MailCategory::General
+        );
+
+        // Unstructured ads without list headers.
+        assert_eq!(
+            classify_mail_with_headers(
+                "春季特卖",
+                Some("全场优惠活动进行中"),
+                None,
+                false,
+                "promo@shop.com",
+                &MailHeaderSignals::default(),
+            ),
+            MailCategory::Promotion
+        );
+        assert_eq!(
+            classify_mail_with_headers(
+                "会员活动",
+                Some("如不希望继续接收请退订"),
+                None,
+                false,
+                "promo@shop.com",
+                &MailHeaderSignals::default(),
+            ),
+            MailCategory::Promotion
+        );
+        assert_eq!(
+            classify_mail_with_headers(
+                "限时优惠 50% off",
+                Some("点击这里退订此邮件"),
+                None,
+                false,
+                "info@random.com",
+                &MailHeaderSignals::default(),
+            ),
+            MailCategory::Promotion
+        );
+        // ESP campaign header + promo content -> Promotion, but ESP header alone without promo cues stays General.
+        assert_eq!(
+            classify_mail_with_headers(
+                "Special offer inside",
+                Some("Check it out"),
+                None,
+                false,
+                "team@brand.com",
+                &esp_header,
+            ),
+            MailCategory::Promotion
+        );
+        assert_eq!(
+            classify_mail_with_headers(
+                "Project handoff",
+                Some("Please review the attached draft."),
+                None,
+                false,
+                "team@brand.com",
+                &esp_header,
+            ),
+            MailCategory::General
         );
     }
 

@@ -2650,6 +2650,9 @@ data class FfiAppSettingsView (
     var `accentColor`: kotlin.String,
     var `notifyOnOtp`: kotlin.Boolean,
     var `notifyOnNewMail`: kotlin.Boolean,
+    var `notificationMode`: FfiNotificationMode,
+    var `vipSenders`: List<kotlin.String>,
+    var `mutedSenders`: List<kotlin.String>,
     var `autoCopyOtp`: kotlin.Boolean,
     var `autoLoadRemoteImages`: kotlin.Boolean,
     var `launchOnStartup`: kotlin.Boolean,
@@ -2687,6 +2690,9 @@ public object FfiConverterTypeFfiAppSettingsView: FfiConverterRustBuffer<FfiAppS
             FfiConverterString.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterTypeFfiNotificationMode.read(buf),
+            FfiConverterSequenceString.read(buf),
+            FfiConverterSequenceString.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
@@ -2717,6 +2723,9 @@ public object FfiConverterTypeFfiAppSettingsView: FfiConverterRustBuffer<FfiAppS
             FfiConverterString.allocationSize(value.`accentColor`) +
             FfiConverterBoolean.allocationSize(value.`notifyOnOtp`) +
             FfiConverterBoolean.allocationSize(value.`notifyOnNewMail`) +
+            FfiConverterTypeFfiNotificationMode.allocationSize(value.`notificationMode`) +
+            FfiConverterSequenceString.allocationSize(value.`vipSenders`) +
+            FfiConverterSequenceString.allocationSize(value.`mutedSenders`) +
             FfiConverterBoolean.allocationSize(value.`autoCopyOtp`) +
             FfiConverterBoolean.allocationSize(value.`autoLoadRemoteImages`) +
             FfiConverterBoolean.allocationSize(value.`launchOnStartup`) +
@@ -2746,6 +2755,9 @@ public object FfiConverterTypeFfiAppSettingsView: FfiConverterRustBuffer<FfiAppS
             FfiConverterString.write(value.`accentColor`, buf)
             FfiConverterBoolean.write(value.`notifyOnOtp`, buf)
             FfiConverterBoolean.write(value.`notifyOnNewMail`, buf)
+            FfiConverterTypeFfiNotificationMode.write(value.`notificationMode`, buf)
+            FfiConverterSequenceString.write(value.`vipSenders`, buf)
+            FfiConverterSequenceString.write(value.`mutedSenders`, buf)
             FfiConverterBoolean.write(value.`autoCopyOtp`, buf)
             FfiConverterBoolean.write(value.`autoLoadRemoteImages`, buf)
             FfiConverterBoolean.write(value.`launchOnStartup`, buf)
@@ -3501,7 +3513,8 @@ data class FfiNewMailEvent (
     var `fromEmail`: kotlin.String,
     var `subject`: kotlin.String,
     var `snippet`: kotlin.String,
-    var `dateTs`: kotlin.Long
+    var `dateTs`: kotlin.Long,
+    var `category`: FfiMailCategory
 ) {
 
     companion object
@@ -3525,6 +3538,7 @@ public object FfiConverterTypeFfiNewMailEvent: FfiConverterRustBuffer<FfiNewMail
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
             FfiConverterLong.read(buf),
+            FfiConverterTypeFfiMailCategory.read(buf),
         )
     }
 
@@ -3540,7 +3554,8 @@ public object FfiConverterTypeFfiNewMailEvent: FfiConverterRustBuffer<FfiNewMail
             FfiConverterString.allocationSize(value.`fromEmail`) +
             FfiConverterString.allocationSize(value.`subject`) +
             FfiConverterString.allocationSize(value.`snippet`) +
-            FfiConverterLong.allocationSize(value.`dateTs`)
+            FfiConverterLong.allocationSize(value.`dateTs`) +
+            FfiConverterTypeFfiMailCategory.allocationSize(value.`category`)
     )
 
     override fun write(value: FfiNewMailEvent, buf: ByteBuffer) {
@@ -3556,6 +3571,7 @@ public object FfiConverterTypeFfiNewMailEvent: FfiConverterRustBuffer<FfiNewMail
             FfiConverterString.write(value.`subject`, buf)
             FfiConverterString.write(value.`snippet`, buf)
             FfiConverterLong.write(value.`dateTs`, buf)
+            FfiConverterTypeFfiMailCategory.write(value.`category`, buf)
     }
 }
 
@@ -4226,6 +4242,9 @@ data class FfiUpdateSettingsInput (
     var `accentColor`: kotlin.String?,
     var `notifyOnOtp`: kotlin.Boolean?,
     var `notifyOnNewMail`: kotlin.Boolean?,
+    var `notificationMode`: FfiNotificationMode? = null,
+    var `vipSenders`: List<kotlin.String>? = null,
+    var `mutedSenders`: List<kotlin.String>? = null,
     var `autoCopyOtp`: kotlin.Boolean?,
     var `autoLoadRemoteImages`: kotlin.Boolean?,
     var `launchOnStartup`: kotlin.Boolean?,
@@ -4263,6 +4282,9 @@ public object FfiConverterTypeFfiUpdateSettingsInput: FfiConverterRustBuffer<Ffi
             FfiConverterOptionalString.read(buf),
             FfiConverterOptionalBoolean.read(buf),
             FfiConverterOptionalBoolean.read(buf),
+            FfiConverterOptionalTypeFfiNotificationMode.read(buf),
+            FfiConverterOptionalSequenceString.read(buf),
+            FfiConverterOptionalSequenceString.read(buf),
             FfiConverterOptionalBoolean.read(buf),
             FfiConverterOptionalBoolean.read(buf),
             FfiConverterOptionalBoolean.read(buf),
@@ -4293,6 +4315,9 @@ public object FfiConverterTypeFfiUpdateSettingsInput: FfiConverterRustBuffer<Ffi
             FfiConverterOptionalString.allocationSize(value.`accentColor`) +
             FfiConverterOptionalBoolean.allocationSize(value.`notifyOnOtp`) +
             FfiConverterOptionalBoolean.allocationSize(value.`notifyOnNewMail`) +
+            FfiConverterOptionalTypeFfiNotificationMode.allocationSize(value.`notificationMode`) +
+            FfiConverterOptionalSequenceString.allocationSize(value.`vipSenders`) +
+            FfiConverterOptionalSequenceString.allocationSize(value.`mutedSenders`) +
             FfiConverterOptionalBoolean.allocationSize(value.`autoCopyOtp`) +
             FfiConverterOptionalBoolean.allocationSize(value.`autoLoadRemoteImages`) +
             FfiConverterOptionalBoolean.allocationSize(value.`launchOnStartup`) +
@@ -4322,6 +4347,9 @@ public object FfiConverterTypeFfiUpdateSettingsInput: FfiConverterRustBuffer<Ffi
             FfiConverterOptionalString.write(value.`accentColor`, buf)
             FfiConverterOptionalBoolean.write(value.`notifyOnOtp`, buf)
             FfiConverterOptionalBoolean.write(value.`notifyOnNewMail`, buf)
+            FfiConverterOptionalTypeFfiNotificationMode.write(value.`notificationMode`, buf)
+            FfiConverterOptionalSequenceString.write(value.`vipSenders`, buf)
+            FfiConverterOptionalSequenceString.write(value.`mutedSenders`, buf)
             FfiConverterOptionalBoolean.write(value.`autoCopyOtp`, buf)
             FfiConverterOptionalBoolean.write(value.`autoLoadRemoteImages`, buf)
             FfiConverterOptionalBoolean.write(value.`launchOnStartup`, buf)
@@ -4603,6 +4631,7 @@ enum class FfiMailCategory {
     SECURITY,
     BILLING,
     ORDER,
+    PROMOTION,
     GENERAL;
     companion object
 }
@@ -4621,6 +4650,37 @@ public object FfiConverterTypeFfiMailCategory: FfiConverterRustBuffer<FfiMailCat
     override fun allocationSize(value: FfiMailCategory) = 4UL
 
     override fun write(value: FfiMailCategory, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+
+enum class FfiNotificationMode {
+
+    OTP_ONLY,
+    SMART_IMPORTANT,
+    ALL;
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiNotificationMode: FfiConverterRustBuffer<FfiNotificationMode> {
+    override fun read(buf: ByteBuffer) = try {
+        FfiNotificationMode.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: FfiNotificationMode) = 4UL
+
+    override fun write(value: FfiNotificationMode, buf: ByteBuffer) {
         buf.putInt(value.ordinal + 1)
     }
 }
@@ -5209,6 +5269,38 @@ public object FfiConverterOptionalTypeFfiMailCategory: FfiConverterRustBuffer<Ff
         } else {
             buf.put(1)
             FfiConverterTypeFfiMailCategory.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeFfiNotificationMode: FfiConverterRustBuffer<FfiNotificationMode?> {
+    override fun read(buf: ByteBuffer): FfiNotificationMode? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeFfiNotificationMode.read(buf)
+    }
+
+    override fun allocationSize(value: FfiNotificationMode?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeFfiNotificationMode.allocationSize(value)
+        }
+    }
+
+    override fun write(value: FfiNotificationMode?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeFfiNotificationMode.write(value, buf)
         }
     }
 }

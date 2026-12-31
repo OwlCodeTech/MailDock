@@ -1,5 +1,6 @@
+pub use super::otp::MailHeaderSignals;
 use super::{
-    otp::{classify_mail, extract_action_links, extract_otp},
+    otp::{classify_mail_with_headers, extract_action_links, extract_otp},
     sanitizer::html_to_plain_text,
 };
 use crate::{
@@ -232,6 +233,84 @@ fn extract_to_raw(msg: Option<&Message<'_>>) -> String {
     String::new()
 }
 
+fn header_value_is_non_empty(value: &HeaderValue<'_>) -> bool {
+    match value {
+        HeaderValue::Empty => false,
+        HeaderValue::Text(text) => !text.trim().is_empty(),
+        HeaderValue::TextList(list) => list.iter().any(|t| !t.trim().is_empty()),
+        HeaderValue::Address(addr) => addr.iter().any(|item| {
+            item.address().is_some_and(|s| !s.trim().is_empty())
+                || item.name().is_some_and(|s| !s.trim().is_empty())
+        }),
+        _ => true,
+    }
+}
+
+fn header_value_has_any_token(value: &HeaderValue<'_>, expected: &[&str]) -> bool {
+    let mut texts = Vec::new();
+    match value {
+        HeaderValue::Text(text) => texts.push(text.as_ref()),
+        HeaderValue::TextList(list) => {
+            for text in list {
+                texts.push(text.as_ref());
+            }
+        }
+        _ => return false,
+    }
+    texts.into_iter().any(|text| {
+        text.split(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | '='))
+            .map(|token| token.trim().to_ascii_lowercase())
+            .any(|token| expected.iter().any(|e| token == *e))
+    })
+}
+
+fn extract_header_signals(msg: Option<&Message<'_>>) -> MailHeaderSignals {
+    let Some(msg) = msg else {
+        return MailHeaderSignals::default();
+    };
+    let mut signals = MailHeaderSignals::default();
+    for header in msg.headers() {
+        let name = header.name.as_str();
+        if !header_value_is_non_empty(&header.value) {
+            continue;
+        }
+        if name.eq_ignore_ascii_case("List-Unsubscribe")
+            || name.eq_ignore_ascii_case("List-Unsubscribe-Post")
+        {
+            signals.has_list_unsubscribe = true;
+        } else if name.eq_ignore_ascii_case("List-Id") {
+            signals.has_list_id = true;
+        } else if name.eq_ignore_ascii_case("Precedence") {
+            if header_value_has_any_token(&header.value, &["bulk", "list", "junk"]) {
+                signals.is_bulk_precedence = true;
+            }
+        } else if name.eq_ignore_ascii_case("Auto-Submitted") {
+            if header_value_has_any_token(&header.value, &["auto-generated", "auto-replied"]) {
+                signals.is_auto_generated = true;
+            }
+        } else if name.eq_ignore_ascii_case("X-Auto-Response-Suppress") {
+            signals.is_auto_generated = true;
+        } else if [
+            "X-Campaign",
+            "X-Campaign-Id",
+            "X-CampaignID",
+            "X-MC-Tags",
+            "X-Mailgun-Campaign-Id",
+            "X-Mailgun-Variables",
+            "X-Sendgrid-EID",
+            "X-SG-EID",
+            "X-SES-Message-Tags",
+            "Feedback-ID",
+        ]
+        .iter()
+        .any(|h| name.eq_ignore_ascii_case(h))
+        {
+            signals.has_esp_campaign_header = true;
+        }
+    }
+    signals
+}
+
 pub fn parse_raw_email(raw: &[u8], fallback_date_ts: i64) -> ParsedEmail {
     parse_with_cid_limit(
         raw,
@@ -280,21 +359,30 @@ pub fn parse_with_cid_limit(
         .chars()
         .take(160)
         .collect();
+    let from_email = from
+        .and_then(|a| a.address())
+        .unwrap_or_default()
+        .to_owned();
+    let signals = extract_header_signals(msg);
     ParsedEmail {
         attachments: msg
             .into_iter()
             .flat_map(|m| m.attachments().enumerate())
             .filter_map(|(i, part)| part_metadata(part, i as u32))
             .collect(),
-        category: classify_mail(&subject, text_body.as_deref(), alternative, otp.is_some()),
+        category: classify_mail_with_headers(
+            &subject,
+            text_body.as_deref(),
+            alternative,
+            otp.is_some(),
+            &from_email,
+            &signals,
+        ),
         has_action_link: !extract_action_links(&subject, text_body.as_deref(), html).is_empty(),
         message_id: msg.and_then(Message::message_id).map(str::to_owned),
         subject,
         from_name: from.and_then(|a| a.name()).unwrap_or_default().to_owned(),
-        from_email: from
-            .and_then(|a| a.address())
-            .unwrap_or_default()
-            .to_owned(),
+        from_email,
         to_raw: extract_to_raw(msg),
         date_ts: msg
             .and_then(Message::date)
@@ -455,5 +543,39 @@ mod tests {
             delivered_to.to_raw,
             "hidden@mydomain.com, second@mydomain.com"
         );
+    }
+
+    #[test]
+    fn header_signals_classify_promotions_without_overriding_important_mail() {
+        let newsletter = parse_raw_email(
+            "From: Digest <updates@news.example.com>\r\nList-Unsubscribe: <https://example.com/unsub>\r\nSubject: Weekly roundup\r\n\r\nManage your email subscription or 取消订阅."
+                .as_bytes(),
+            0,
+        );
+        assert_eq!(newsletter.category, MailCategory::Promotion);
+
+        let bulk_list = parse_raw_email(
+            b"From: Announcements <info@brand.com>\r\nPrecedence: bulk\r\nSubject: Product news\r\n\r\nHello world.",
+            0,
+        );
+        assert_eq!(bulk_list.category, MailCategory::Promotion);
+
+        let otp_with_unsub = parse_raw_email(
+            b"From: Auth <noreply@service.com>\r\nList-Unsubscribe: <mailto:unsub@service.com>\r\nSubject: Login code\r\n\r\nYour verification code is 654321.",
+            0,
+        );
+        assert_eq!(otp_with_unsub.category, MailCategory::Otp);
+
+        let billing_with_unsub = parse_raw_email(
+            b"From: Billing <billing@service.com>\r\nList-Id: <billing.service.com>\r\nSubject: Invoice #42\r\n\r\nYour receipt is attached.",
+            0,
+        );
+        assert_eq!(billing_with_unsub.category, MailCategory::Billing);
+
+        let human = parse_raw_email(
+            b"From: Alice <alice@company.com>\r\nTo: me@company.com\r\nSubject: Hello, MailDock\r\n\r\nLet's meet at 3pm.",
+            0,
+        );
+        assert_eq!(human.category, MailCategory::General);
     }
 }

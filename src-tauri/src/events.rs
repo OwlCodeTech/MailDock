@@ -74,10 +74,6 @@ impl EventSink for TauriEventSink {
     }
     fn on_new_mail(&self, event: &NewMailEvent) {
         let app = &self.app;
-        let settings = self.db.get_settings_view().unwrap_or_default();
-        if !settings.notify_on_new_mail {
-            return;
-        }
         let mut mail = event.clone();
         // Keep messageId aligned with localMessageId so React can open the local row either way.
         mail.message_id = Some(mail.local_message_id.clone());

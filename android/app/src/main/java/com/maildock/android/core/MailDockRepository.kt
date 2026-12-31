@@ -154,9 +154,7 @@ class MailDockRepository internal constructor(
                 if (currentSettings.notifyOnOtp || currentSettings.autoCopyOtp) {
                     otpEvents(result).forEach { notifyOtp(it, currentSettings) }
                 }
-                if (currentSettings.notifyOnNewMail) {
-                    mailEvents(result).forEach { notifyMail(it, currentSettings) }
-                }
+                mailEvents(result).forEach { notifyMail(it, currentSettings) }
                 refreshMail()
                 val totalNewCount = newCount(result)
                 if (totalNewCount > 0) {

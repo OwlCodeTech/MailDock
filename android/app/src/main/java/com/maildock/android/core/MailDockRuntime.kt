@@ -33,10 +33,8 @@ class MailDockRuntime internal constructor(private val context: Context) {
         notifyOtp = { event, settings ->
             deliverNewOtp(OtpAlert.from(event), settings)
         },
-        notifyMail = { event, settings ->
-            if (settings.notifyOnNewMail) {
-                notifications.showNewMailNotification(MailAlert.from(event))
-            }
+        notifyMail = { event, _ ->
+            notifications.showNewMailNotification(MailAlert.from(event))
         },
     )
     val payloads = PushPayloadProcessor(

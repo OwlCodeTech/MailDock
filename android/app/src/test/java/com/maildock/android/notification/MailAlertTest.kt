@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import uniffi.maildock_uniffi.FfiMailCategory
 import uniffi.maildock_uniffi.FfiNewMailEvent
 import uniffi.maildock_uniffi.FfiNewOtpEvent
 
@@ -23,6 +24,7 @@ class MailAlertTest {
             subject = "Project Update",
             snippet = "Here is the weekly status summary.",
             dateTs = 1_700_000_000L,
+            category = FfiMailCategory.GENERAL,
         )
         val otpEvent = FfiNewOtpEvent(
             localMessageId = "local-1",
@@ -69,6 +71,7 @@ class MailAlertTest {
             subject = "",
             snippet = "   ",
             dateTs = 1_700_000_000L,
+            category = FfiMailCategory.GENERAL,
         )
 
         val alert = MailAlert.from(mailEvent)

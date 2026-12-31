@@ -49,6 +49,9 @@ fn authenticated_transfer() -> AppResult<()> {
         proxy: None,
         push_pairing: None,
         alias_domains: vec![],
+        notification_mode: None,
+        vip_senders: vec![],
+        muted_senders: vec![],
     };
     assert!(seal_transfer_bundle(&bundle, "短密码").is_err());
     let sealed = seal_transfer_bundle(&bundle, PASSWORD)?;
@@ -297,6 +300,91 @@ fn alias_domains_export_merges_and_legacy_bundle_imports() -> AppResult<()> {
     assert_eq!(
         dest.get_settings_view()?.alias_domains,
         vec!["local.me", "work.dev", "personal.io"]
+    );
+    Ok(())
+}
+
+#[test]
+fn smart_notification_settings_export_merge_and_legacy_bundle_compat() -> AppResult<()> {
+    let legacy_json = serde_json::json!({
+        "v": 1,
+        "accounts": [account()],
+        "proxy": null,
+        "pushPairing": null
+    });
+    let parsed_legacy: ExportBundle = serde_json::from_value(legacy_json)?;
+    assert!(parsed_legacy.notification_mode.is_none());
+    assert!(parsed_legacy.vip_senders.is_empty());
+    assert!(parsed_legacy.muted_senders.is_empty());
+
+    let source = Database::open_in_memory(Arc::new(MemoryVault))?;
+    let dest = Database::open_in_memory(Arc::new(MemoryVault))?;
+    source.import_accounts(
+        vec![account()],
+        UpdateSettingsInput::default(),
+        ImportConflictStrategy::UpdateExisting,
+    )?;
+    source.update_settings(&UpdateSettingsInput {
+        notification_mode: Some(NotificationMode::OtpOnly),
+        vip_senders: Some(vec!["boss@corp.com".into(), "@bank.com".into()]),
+        muted_senders: Some(vec!["@ads.shop.com".into(), "promo@brand.io".into()]),
+        ..Default::default()
+    })?;
+    dest.update_settings(&UpdateSettingsInput {
+        notification_mode: Some(NotificationMode::All),
+        vip_senders: Some(vec!["local@vip.org".into(), "boss@corp.com".into()]),
+        muted_senders: Some(vec!["@local-spam.net".into(), "@ads.shop.com".into()]),
+        ..Default::default()
+    })?;
+
+    // Export without proxy, push_pairing, or alias_domains — smart notification settings still persist.
+    let sealed = export_from_database(
+        &source,
+        &ExportConfigInput {
+            account_ids: None,
+            include_proxy: false,
+            include_push_pairing: false,
+            passphrase: PASSWORD.into(),
+        },
+    )?;
+    let report = import_into_database(
+        &dest,
+        &sealed,
+        PASSWORD,
+        ImportConflictStrategy::UpdateExisting,
+    )?;
+    assert_eq!(report.added, 1);
+    assert!(!report.proxy_imported && !report.push_pairing_imported);
+
+    let merged = dest.get_settings_view()?;
+    assert_eq!(merged.notification_mode, NotificationMode::OtpOnly);
+    assert!(!merged.notify_on_new_mail);
+    assert_eq!(
+        merged.vip_senders,
+        vec!["local@vip.org", "boss@corp.com", "@bank.com"]
+    );
+    assert_eq!(
+        merged.muted_senders,
+        vec!["@local-spam.net", "@ads.shop.com", "promo@brand.io"]
+    );
+
+    // Importing a legacy bundle without notification fields preserves existing values.
+    let legacy_sealed = seal_transfer_bundle(&parsed_legacy, PASSWORD)?;
+    import_into_database(
+        &dest,
+        &legacy_sealed,
+        PASSWORD,
+        ImportConflictStrategy::UpdateExisting,
+    )?;
+    let after_legacy = dest.get_settings_view()?;
+    assert_eq!(after_legacy.notification_mode, NotificationMode::OtpOnly);
+    assert_eq!(
+        after_legacy.vip_senders,
+        vec!["local@vip.org", "boss@corp.com", "@bank.com"]
+    );
+    assert_eq!(
+        after_legacy.muted_senders,
+        vec!["@local-spam.net", "@ads.shop.com", "promo@brand.io"]
     );
     Ok(())
 }

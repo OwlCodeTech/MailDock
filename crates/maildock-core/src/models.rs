@@ -41,6 +41,7 @@ pub enum MailCategory {
     Security,
     Billing,
     Order,
+    Promotion,
     #[default]
     General,
 }
@@ -52,6 +53,7 @@ impl MailCategory {
             Self::Security => "security",
             Self::Billing => "billing",
             Self::Order => "order",
+            Self::Promotion => "promotion",
             Self::General => "general",
         }
     }
@@ -62,7 +64,35 @@ impl MailCategory {
             "security" => Self::Security,
             "billing" => Self::Billing,
             "order" => Self::Order,
+            "promotion" => Self::Promotion,
             _ => Self::General,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum NotificationMode {
+    OtpOnly,
+    #[default]
+    SmartImportant,
+    All,
+}
+
+impl NotificationMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::OtpOnly => "otpOnly",
+            Self::SmartImportant => "smartImportant",
+            Self::All => "all",
+        }
+    }
+
+    pub fn from_db(s: &str) -> Self {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "otponly" | "otp_only" => Self::OtpOnly,
+            "all" => Self::All,
+            _ => Self::SmartImportant,
         }
     }
 }
@@ -270,6 +300,7 @@ impl ThemeMode {
 
 pub const DEFAULT_ACCENT_COLOR: &str = "graphite";
 pub const MAX_ALIAS_DOMAINS: usize = 20;
+pub const MAX_NOTIFICATION_SENDER_RULES: usize = 200;
 
 pub const ACCENT_COLOR_PRESETS: &[&str] = &[
     "graphite",
@@ -348,6 +379,151 @@ pub fn normalize_alias_domains(raw: &[String]) -> crate::error::AppResult<Vec<St
         )));
     }
     Ok(result)
+}
+
+fn is_valid_rule_email(email: &str) -> bool {
+    let Some((local, host)) = email.split_once('@') else {
+        return false;
+    };
+    if local.is_empty()
+        || local.len() > 64
+        || email.len() > 254
+        || host.contains('@')
+        || !is_valid_dns_domain(host)
+    {
+        return false;
+    }
+    if local.starts_with('.') || local.ends_with('.') || local.contains("..") {
+        return false;
+    }
+    local.bytes().all(|b| {
+        b.is_ascii_lowercase()
+            || b.is_ascii_digit()
+            || b"!#$%&'*+-/=?^_`{|}~.".contains(&b)
+    })
+}
+
+fn normalize_sender_email(from_email: &str) -> Option<String> {
+    let trimmed = from_email.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let candidate = match (trimmed.rfind('<'), trimmed.rfind('>')) {
+        (Some(lt), Some(gt)) if lt < gt => trimmed[lt + 1..gt].trim(),
+        _ => trimmed
+            .trim_matches(|c| c == '"' || c == '\'' || c == '<' || c == '>')
+            .trim(),
+    };
+    let (local, host) = candidate.split_once('@')?;
+    if local.is_empty()
+        || host.is_empty()
+        || host.contains('@')
+        || candidate.chars().any(char::is_whitespace)
+    {
+        return None;
+    }
+    Some(candidate.to_ascii_lowercase())
+}
+
+pub fn normalize_sender_rules(raw: &[String]) -> crate::error::AppResult<Vec<String>> {
+    let mut result = Vec::new();
+    for entry in raw {
+        let trimmed = entry.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let lower = trimmed.to_ascii_lowercase();
+        let normalized = if let Some(domain) = lower.strip_prefix('@') {
+            if !is_valid_dns_domain(domain) {
+                return Err(crate::error::AppError::Validation(format!(
+                    "无效的发件人规则：{trimmed}"
+                )));
+            }
+            format!("@{domain}")
+        } else if lower.contains('@') {
+            if !is_valid_rule_email(&lower) {
+                return Err(crate::error::AppError::Validation(format!(
+                    "无效的发件人规则：{trimmed}"
+                )));
+            }
+            lower
+        } else if is_valid_dns_domain(&lower) {
+            format!("@{lower}")
+        } else {
+            return Err(crate::error::AppError::Validation(format!(
+                "无效的发件人规则：{trimmed}"
+            )));
+        };
+        if !result.contains(&normalized) {
+            result.push(normalized);
+        }
+    }
+    if result.len() > MAX_NOTIFICATION_SENDER_RULES {
+        return Err(crate::error::AppError::Validation(format!(
+            "最多支持配置 {MAX_NOTIFICATION_SENDER_RULES} 条发件人规则"
+        )));
+    }
+    Ok(result)
+}
+
+pub fn sender_matches_exact(from_email: &str, rules: &[String]) -> bool {
+    let Some(sender) = normalize_sender_email(from_email) else {
+        return false;
+    };
+    rules.iter().any(|rule| {
+        let rule = rule.trim();
+        !rule.starts_with('@') && rule.contains('@') && rule.eq_ignore_ascii_case(&sender)
+    })
+}
+
+pub fn sender_matches_domain(from_email: &str, rules: &[String]) -> bool {
+    let Some(sender) = normalize_sender_email(from_email) else {
+        return false;
+    };
+    let Some((_, host)) = sender.split_once('@') else {
+        return false;
+    };
+    rules.iter().any(|rule| {
+        let rule = rule.trim();
+        let domain = if let Some(d) = rule.strip_prefix('@') {
+            d.trim()
+        } else if !rule.contains('@') {
+            rule
+        } else {
+            return false;
+        };
+        if domain.is_empty() {
+            return false;
+        }
+        let domain_lower = domain.to_ascii_lowercase();
+        host == domain_lower
+            || (host.len() > domain_lower.len()
+                && host.ends_with(&domain_lower)
+                && host.as_bytes()[host.len() - domain_lower.len() - 1] == b'.')
+    })
+}
+
+/// Evaluate personal VIP / Mute overrides for non-OTP Inbox mail.
+/// Exact email rules take precedence over domain rules; within the same specificity, mute beats VIP.
+/// Returns `Some(true)` for VIP notify, `Some(false)` for muted silence, `None` for no rule match.
+pub fn evaluate_sender_override(
+    from_email: &str,
+    vip_senders: &[String],
+    muted_senders: &[String],
+) -> Option<bool> {
+    if sender_matches_exact(from_email, muted_senders) {
+        return Some(false);
+    }
+    if sender_matches_exact(from_email, vip_senders) {
+        return Some(true);
+    }
+    if sender_matches_domain(from_email, muted_senders) {
+        return Some(false);
+    }
+    if sender_matches_domain(from_email, vip_senders) {
+        return Some(true);
+    }
+    None
 }
 
 fn parse_recipient_addresses(raw: &str) -> Vec<String> {
@@ -610,6 +786,12 @@ pub struct AppSettingsView {
     #[serde(default = "default_true")]
     pub notify_on_new_mail: bool,
     #[serde(default)]
+    pub notification_mode: NotificationMode,
+    #[serde(default)]
+    pub vip_senders: Vec<String>,
+    #[serde(default)]
+    pub muted_senders: Vec<String>,
+    #[serde(default)]
     pub auto_copy_otp: bool,
     #[serde(default = "default_true")]
     pub auto_load_remote_images: bool,
@@ -660,6 +842,9 @@ impl Default for AppSettingsView {
             accent_color: DEFAULT_ACCENT_COLOR.to_string(),
             notify_on_otp: true,
             notify_on_new_mail: true,
+            notification_mode: NotificationMode::SmartImportant,
+            vip_senders: Vec::new(),
+            muted_senders: Vec::new(),
             auto_copy_otp: false,
             auto_load_remote_images: true,
             launch_on_startup: false,
@@ -696,6 +881,12 @@ pub struct UpdateSettingsInput {
     pub notify_on_otp: Option<bool>,
     #[serde(default)]
     pub notify_on_new_mail: Option<bool>,
+    #[serde(default)]
+    pub notification_mode: Option<NotificationMode>,
+    #[serde(default)]
+    pub vip_senders: Option<Vec<String>>,
+    #[serde(default)]
+    pub muted_senders: Option<Vec<String>>,
     pub auto_copy_otp: Option<bool>,
     #[serde(default)]
     pub auto_load_remote_images: Option<bool>,
@@ -857,6 +1048,8 @@ pub struct NewMailEvent {
     pub subject: String,
     pub snippet: String,
     pub date_ts: i64,
+    #[serde(default)]
+    pub category: MailCategory,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -1374,6 +1567,146 @@ mod tests {
                 None
             ),
             ("smtp.office365.com".into(), 587, false)
+        );
+    }
+
+    #[test]
+    fn notification_mode_and_promotion_category_roundtrip() {
+        assert_eq!(MailCategory::Promotion.as_str(), "promotion");
+        assert_eq!(MailCategory::from_db("PROMOTION"), MailCategory::Promotion);
+
+        assert_eq!(NotificationMode::default(), NotificationMode::SmartImportant);
+        assert_eq!(NotificationMode::OtpOnly.as_str(), "otpOnly");
+        assert_eq!(NotificationMode::SmartImportant.as_str(), "smartImportant");
+        assert_eq!(NotificationMode::All.as_str(), "all");
+
+        assert_eq!(NotificationMode::from_db("otpOnly"), NotificationMode::OtpOnly);
+        assert_eq!(NotificationMode::from_db("otp_only"), NotificationMode::OtpOnly);
+        assert_eq!(
+            NotificationMode::from_db("smartImportant"),
+            NotificationMode::SmartImportant
+        );
+        assert_eq!(
+            NotificationMode::from_db("smart_important"),
+            NotificationMode::SmartImportant
+        );
+        assert_eq!(NotificationMode::from_db("all"), NotificationMode::All);
+        assert_eq!(
+            NotificationMode::from_db("unknown"),
+            NotificationMode::SmartImportant
+        );
+
+        let json = serde_json::to_string(&NotificationMode::SmartImportant).unwrap();
+        assert_eq!(json, "\"smartImportant\"");
+        assert_eq!(
+            serde_json::from_str::<NotificationMode>("\"otpOnly\"").unwrap(),
+            NotificationMode::OtpOnly
+        );
+    }
+
+    #[test]
+    fn normalize_sender_rules_validates_dedups_and_caps() {
+        let normalized = normalize_sender_rules(&[
+            "  ".into(),
+            "Newsletter@OpenAI.COM".into(),
+            "@Example.COM".into(),
+            "example.com".into(),
+            "sub.shop.io".into(),
+            "newsletter@openai.com".into(),
+        ])
+        .unwrap();
+        assert_eq!(
+            normalized,
+            vec!["newsletter@openai.com", "@example.com", "@sub.shop.io"]
+        );
+
+        for invalid in [
+            "@",
+            "@@example.com",
+            "localhost",
+            "bad@localhost",
+            "user@bad_domain.com",
+            "user name@example.com",
+            "user@@example.com",
+            ".leading@example.com",
+            "trailing.@example.com",
+            "double..dot@example.com",
+            "https://example.com",
+        ] {
+            assert!(
+                matches!(
+                    normalize_sender_rules(&[invalid.into()]),
+                    Err(AppError::Validation(_))
+                ),
+                "expected validation error for {invalid:?}"
+            );
+        }
+
+        let max_exact: Vec<String> = (0..MAX_NOTIFICATION_SENDER_RULES)
+            .map(|i| format!("user{i}@example.com"))
+            .collect();
+        assert_eq!(
+            normalize_sender_rules(&max_exact).unwrap().len(),
+            MAX_NOTIFICATION_SENDER_RULES
+        );
+
+        let mut too_many = max_exact;
+        too_many.push("overflow@example.com".into());
+        assert!(matches!(
+            normalize_sender_rules(&too_many),
+            Err(AppError::Validation(_))
+        ));
+    }
+
+    #[test]
+    fn sender_override_precedence_and_domain_boundaries() {
+        let vip = vec!["boss@shop.com".into(), "@bank.com".into()];
+        let muted = vec!["@shop.com".into(), "spam@bank.com".into()];
+
+        // Exact VIP overrides domain mute
+        assert_eq!(
+            evaluate_sender_override("Boss@Shop.COM", &vip, &muted),
+            Some(true)
+        );
+        // Domain mute silences other senders on that domain and subdomains
+        assert_eq!(
+            evaluate_sender_override("promo@shop.com", &vip, &muted),
+            Some(false)
+        );
+        assert_eq!(
+            evaluate_sender_override("deals@mail.shop.com", &vip, &muted),
+            Some(false)
+        );
+        // Exact mute overrides domain VIP
+        assert_eq!(
+            evaluate_sender_override("spam@bank.com", &vip, &muted),
+            Some(false)
+        );
+        // Domain VIP matches exact domain and subdomains, NOT suffix-spoofed domains
+        assert_eq!(
+            evaluate_sender_override("alert@bank.com", &vip, &muted),
+            Some(true)
+        );
+        assert_eq!(
+            evaluate_sender_override("alert@mail.bank.com", &vip, &muted),
+            Some(true)
+        );
+        assert_eq!(
+            evaluate_sender_override("phish@evilbank.com", &vip, &muted),
+            None
+        );
+        assert_eq!(
+            evaluate_sender_override("phish@evil-bank.com", &vip, &muted),
+            None
+        );
+        // Exact mute beats exact VIP on conflict
+        assert_eq!(
+            evaluate_sender_override(
+                "both@example.com",
+                &["both@example.com".into()],
+                &["both@example.com".into()]
+            ),
+            Some(false)
         );
     }
 }
