@@ -1,7 +1,7 @@
 # MailDock
 
 <p align="center">
-  <strong>v1.0.0 · 极简、本地优先、严格只读的多邮箱统一收信、智能验证码捕获、账密库与附件中心跨平台工具</strong>
+  <strong>v1.0.0 · 本地优先、后台只读同步、支持日常收发与删除的多邮箱统一收发、智能验证码捕获、账密库与附件中心跨平台工具（Windows / Linux (Ubuntu) 桌面端 + Android 原生手机端）</strong>
 </p>
 
 <p align="center">
@@ -24,11 +24,11 @@
 
 ---
 
-**MailDock** 面向需要同时管理多个个人或开发测试邮箱、频繁查收登录验证码与邮件附件的用户打造，提供 **Windows / Linux (Ubuntu) 桌面端** 与 **Android 原生手机端** 跨平台一致体验：
+**MailDock** 面向需要同时管理多个个人或开发测试邮箱、处理日常邮件收发与频繁查收登录验证码及附件的用户打造，提供 **Windows / Linux (Ubuntu) 桌面端** 与 **Android 原生手机端** 跨平台一致体验：
 
-- **严格只读、多端无冲突**：全端采用 `EXAMINE` + `BODY.PEEK[]`，绝不删信、绝不修改服务器 `\Seen` 已读标记，电脑端与多台手机可同时在线收信。
+- **后台只读同步、显式收发与安全删除**：后台拉信仍严格采用只读 `EXAMINE` + `BODY.PEEK[]`，绝不篡改服务器 `\Seen` 已读标记，多端同时在线无冲突；仅在用户主动点击「发送」或「删除」时，执行显式 SMTP 发信或 IMAP 移至回收站 / 彻底删除操作（带 `UIDVALIDITY` 安全校验）。
 - **本地优先、零云端托管**：凭据仅保存在本机系统级安全存储（Windows DPAPI / Linux Secret Service 或 `0600` 本机密钥文件 / AndroidKeyStore），多端同步通过离线加密二维码或 `.mdock` 文件完成。
-- **Rust 共享核心 + 纯原生 Android**：核心同步、MIME 解析、OTP 提取、SQLite WAL 与加密迁移沉淀在 `crates/maildock-core`；Android 端通过 UniFFI 驱动原生 Jetpack Compose UI，后台零 WebView、支持 16KB 页对齐。
+- **Rust 共享核心 + 纯原生 Android**：核心 IMAP / SMTP 同步与收发、MIME 解析、OTP 提取、SQLite WAL 与加密迁移沉淀在 `crates/maildock-core`；Android 端通过 UniFFI 驱动原生 Jetpack Compose UI，后台零 WebView、支持 16KB 页对齐。
 
 ---
 
@@ -79,13 +79,16 @@
 
 | 能力模块 | 桌面端（Windows / Linux） | Android 原生手机端 |
 | :--- | :--- | :--- |
-| **严格只读多邮箱同步** | `EXAMINE` + `BODY.PEEK[]`，绝不删信、不改动服务器 `\Seen` 状态 | 同源 Rust 核心，短连接增量拉取（`UIDVALIDITY` + `last_uid`），绝不顶号 |
-| **邮箱服务商兼容与代理** | Gmail（应用密码）、Outlook / Hotmail（OAuth 2.0 PKCE 自动续期）、163 / 126（自动 RFC 2971 `IMAP ID`）、QQ（防频控低并发与抖动）、自定义 IMAP、按账号 HTTP / SOCKS5 代理 | 全量兼容相同服务商模板与按账号 HTTP / SOCKS5 代理；移动端默认单账号互斥锁、全局低并发与随机抖动（Jitter） |
+| **后台只读多邮箱同步** | 后台拉信严格采用 `EXAMINE` + `BODY.PEEK[]`，绝不改动服务器 `\Seen` 状态，多端同时在线无冲突 | 同源 Rust 核心，短连接增量拉取（`UIDVALIDITY` + `last_uid`），绝不顶号 |
+| **日常收发邮件（SMTP）** | 支持写新邮件、回复、回复全部、转发、抄送（Cc）与附件发送（最多 10 个 / 25 MB）；Gmail / QQ / 163 / 126 零额外配置直接复用授权码或应用密码，Outlook 支持 OAuth 2.0 `SMTP.Send` XOAUTH2，自定义邮箱支持可选 SMTP 服务器/端口覆盖与按账号代理 | 同源 Rust SMTP 引擎，支持写新邮件、回复、回复全部、转发、抄送（Cc）与附件发送（最多 10 个 / 25 MB）；复用同套服务商免配模板、Outlook `SMTP.Send` XOAUTH2 与按账号代理 |
+| **删除与高频交互** | 列表支持完整右键菜单（回复 `Ctrl+R` / 回复全部 `Ctrl+Shift+R` / 转发 `Shift+F` / 标星 `S` / 已读未读 `U` / 复制验证码 / 查看发件人往来邮件 / 移至回收站或彻底删除 `Del` / 复制发件人 / 打印 `Ctrl+P`）；关闭阅读器（`×` / `Esc`）自动隐藏右侧空白并全宽展开邮件列表；删除操作带 `UIDVALIDITY` 安全校验 | iPad 锁屏式左滑直接移至回收站（回收站内二次确认彻底删除，带 `UIDVALIDITY` 安全校验）、右滑二段回弹（短滑切已读/未读、长滑加星标，越阈震动反馈）、长按弹起液态玻璃快捷面板、悬浮液态玻璃写信按钮 |
+| **自动刷新、新邮件弹窗与远程图片** | 默认 30 秒自动轮询并结合窗口获焦节流同步；普通新邮件与验证码双渠道提醒（系统通知 + 右下角点击直达卡片）；默认自动加载远程图片（可在设置中随时改回拦截追踪像素） | 默认 30 秒前台生命周期轮询 + 后台同步实时刷新列表；普通新邮件与验证码双渠道提醒（高优先级横幅通知 + `BigTextStyle` 正文预览）；默认自动加载远程图片（可在设置中随时改回拦截追踪像素） |
+| **邮箱服务商兼容与代理** | Gmail（应用密码）、Outlook / Hotmail（OAuth 2.0 PKCE 自动续期）、163 / 126（自动 RFC 2971 `IMAP ID`）、QQ（防频控低并发与抖动）、自定义 IMAP / SMTP、按账号 HTTP / SOCKS5 代理 | 全量兼容相同服务商模板、自定义 IMAP / SMTP 与按账号 HTTP / SOCKS5 代理；移动端默认单账号互斥锁、全局低并发与随机抖动（Jitter） |
 | **智能验证码与魔法链接** | 中英文 OTP 规则提取、30 秒可视化新鲜度衰减、全局快捷复制（`Ctrl+Shift+C`）、系统通知与安全登录链接识别 | 同源提取引擎、独立高优先级「验证码」通知渠道、通知栏 **一键复制**（`BroadcastReceiver` 写入敏感剪贴板，免开 App） |
 | **统一视图与星标保护** | 收件箱 / 所有未读 / 已加星标 / 垃圾邮件 / 已发送 / 草稿箱 / 已删除邮件 + 验证码 / 安全 / 账单 / 订单分类筛选；本地星标免受自动裁剪清理 | 收件箱 / 验证码 / 未读 / 星标 / 全部 / 垃圾箱 / 已删除快捷视图与按账号筛选；严格分页（25 条/页）与星标免裁剪保护 |
 | **账密库与凭据加密（Vault）** | 每账号独立加密「账密 / 记事本」（内置 16 位 CSPRNG 强密码生成器）；Windows 使用 **DPAPI**，Linux 使用 **Freedesktop Secret Service（GNOME Keyring / KWallet）**，无密钥环环境自动降级为 `0600` 权限 `.master.key`（目录 `0700`） | 与桌面端共享数据结构，本地由 `AndroidKeyStore` 加密存储，支持 16 位 `SecureRandom` 强密码生成与随多端迁移同步 |
 | **自定义域名与无限别名** | 自动识别转发邮件原收件别名（`To` / `X-Original-To` / `Delivered-To`，兼容 Gmail `+` 别名与 Apple 隐藏邮件），支持列表/阅读器展示、一键复制与全文搜索；在设置中配置多域名（随 `.mdock` / 二维码加密包自动同步），账密库支持一键生成 `服务名-随机后缀@你的域名` + 16 位强密码 | 同源原收件别名识别与全文搜索，支持配置自定义别名域名并随多端加密包同步；账密库一键生成专属别名邮箱与 16 位强密码 |
-| **只读文件 / 附件中心（Files Hub）** | 同步邮件时自动索引附件元数据，按邮箱与类型筛选，按需下载并隔离在规范路径沙箱目录中，支持一键清理缓存 | 原生文件中心，按类型与已下载状态筛选，按需拉取不占空间，支持系统分享 / 打开与缓存清理 |
+| **文件 / 附件中心（Files Hub）** | 同步邮件时自动索引附件元数据，按邮箱与类型筛选，按需下载并隔离在规范路径沙箱目录中，支持一键清理缓存 | 原生文件中心，按类型与已下载状态筛选，按需拉取不占空间，支持系统分享 / 打开与缓存清理 |
 | **零服务器多端加密同步** | `Argon2id + deflate + AES-256-GCM`；支持按账号多选导出（含关联账密库）、12 位随机口令、离线多片轮播二维码、`.mdock` 加密文件与密文文本导入导出 | CameraX 离线扫描轮播二维码、选择 `.mdock` 文件或粘贴密文导入，同时支持反向加密导出备份 |
 | **托盘、自启、单实例与推送** | 系统托盘常驻（Linux 无 AppIndicator 环境下自动优雅降级为普通窗口模式，避免无托盘时误隐窗口）、Windows HKCU 开机自启 / Linux XDG `~/.config/autostart/maildock.desktop`（兼容 `APPIMAGE` 真实路径）、Windows & Linux 单实例防重复启动、桌面端协同推送发送端（FCM 中继 / ntfy / Webhook，默认 AES-256-GCM 端到端加密） | 纯原生 Kotlin/Compose、后台零 WebView、16KB 页对齐 Rust 核心；Pixel / GMS 支持 FCM 零功耗唤醒；国产机支持前台轻量保活 + WorkManager + UnifiedPush + ntfy / WebSocket |
 | **主题色调色盘与视觉** | 浅色 / 深色 / 跟随系统；8 组预设色（`graphite` / `ocean` / `sage` / `amber` / `terracotta` / `indigo` / `plum` / `slate`）+ 自定义 `#RRGGBB` 调色盘与 WCAG 对比度自适应 | 同步支持 8 组预设色与自定义 `#RRGGBB` HSL 调色盘、深浅自适应对比度；Android API 31+ 原生 `RenderEffect` 液态玻璃顶栏与悬浮胶囊底栏 |
@@ -123,7 +126,7 @@
 ```mermaid
 flowchart LR
     subgraph Core["共享纯 Rust 核心 (crates/maildock-core)"]
-        IMAP["严格只读 IMAP / OAuth2 PKCE\nEXAMINE + BODY.PEEK[]"]
+        IMAP["后台只读 IMAP / 显式 Trash 删除\nSMTP 发信 / OAuth2 PKCE"]
         Parser["MIME 解析 / HTML 净化\n中英文 OTP & 魔法链接提取"]
         DB["SQLite WAL\n邮件 / 附件索引 / 账密库 Vault"]
         Crypto["Argon2id + deflate + AES-256-GCM\n离线二维码 / .mdock 迁移"]
@@ -161,7 +164,7 @@ MailDock/
 ├── .github/workflows/
 │   └── build-linux.yml         # Ubuntu 22.04 自动构建与 .deb / .AppImage 打包工作流
 ├── crates/
-│   ├── maildock-core/          # 跨平台纯 Rust 核心（IMAP/OAuth/OTP/SQLite/Vault/附件/加密迁移/协同推送）
+│   ├── maildock-core/          # 跨平台纯 Rust 核心（IMAP/SMTP/OAuth/OTP/SQLite/Vault/附件/加密迁移/协同推送）
 │   └── maildock-uniffi/        # Android UniFFI FFI 包装层与 uniffi-bindgen 工具
 ├── src-tauri/                  # Windows / Linux Tauri 2 桌面端壳（DPAPI / Secret Service、托盘优雅降级、HKCU / XDG 自启、NSIS/MSI & deb/AppImage 打包）
 ├── src/                        # 桌面端 React 19 + TypeScript + Tailwind v4 前端界面
@@ -265,7 +268,7 @@ Set-Location android
 3. 在 **身份验证（Authentication）** 添加 **移动和桌面应用程序（Mobile and desktop applications）** 重定向 URI：
    - Windows / Linux 桌面端：`http://localhost`
    - Android 手机端：`maildock://oauth/callback`
-4. 在 **API 权限** 中添加 Microsoft Office 365 / Exchange 委托权限 `IMAP.AccessAsUser.All` 与 `offline_access`。
+4. 在 **API 权限** 中添加 Microsoft Office 365 / Exchange 委托权限 `IMAP.AccessAsUser.All`、`SMTP.Send` 与 `offline_access`（其中 `SMTP.Send` 用于启用 Outlook SMTP XOAUTH2 发信与回复）。
 5. 复制 **应用程序（客户端）ID** 填入 MailDock 即可完成本地 OAuth 2.0 PKCE 授权与自动续期。
 
 ---
@@ -278,7 +281,7 @@ Set-Location android
 
 - 通过 **Cloudflare Registrar** 注册成本价个人域名，并启用免费的 **Cloudflare Email Routing（Catch-all 全量转发）**；
 - 将 `*@你的域名.com` 转发至你现有的主力收件箱（如 Gmail / Outlook / 163）；
-- 在 **MailDock** 中以严格只读方式聚合主力邮箱，由 MailDock 自动解析原始收件别名、捕获登录验证码并提供按别名/域名全文搜索。
+- 在 **MailDock** 中以后台只读同步方式聚合主力邮箱，由 MailDock 自动解析原始收件别名、捕获登录验证码并提供按别名/域名全文搜索。
 
 ### 2. MailDock 内置联动能力
 
@@ -302,6 +305,6 @@ Set-Location android
 
 - **本地 SQLite WAL + 系统级凭据加密**：邮件索引、账密库与账号配置全部存储在本地 SQLite WAL 数据库中；邮箱密码、OAuth Token、代理凭据与 Vault 密文分别由 **Windows DPAPI**、**Linux Freedesktop Secret Service（GNOME Keyring / KWallet）** 与 **AndroidKeyStore（AES-256-GCM）** 系统级安全存储隔离保护。Linux 端在首次初始化且无可用 Secret Service 时自动原子写入 `0600` 权限 `.master.key`（目录 `0700`，AES-256-GCM 信封加密）；若本地已存在 `maildock.db` 且系统密钥环处于锁定/不可访问状态，则拒绝静默生成新密钥并提示先解锁密钥环，防止误覆盖导致历史凭据无法解密。
 - **凭据绝不上云**：MailDock 无官方中心化后端，邮箱账号密码与授权码绝不上传至任何服务器；多端迁移通过用户临时生成的 12 位随机口令经 `Argon2id + deflate + AES-256-GCM` 本地离线加密。
-- **严格只读，零服务器副作用**：所有邮箱连接仅使用 `EXAMINE` 与 `BODY.PEEK[]`，绝不执行删除、移动或修改 `\Seen` 已读状态操作；附件按需下载并经过文件名净化与规范路径沙箱校验，防止路径穿越。
+- **后台同步严格只读、显式操作带校验**：日常收信仅用 `EXAMINE` + `BODY.PEEK[]`，绝不修改服务器 `\Seen` 已读状态；仅在用户显式触发删除时才执行 `SELECT` + `UIDVALIDITY` 校验后移至回收站或彻底清除，发信直连目标邮箱 SMTP 并支持按账号代理；附件按需下载并经过文件名净化与规范路径沙箱校验，防止路径穿越。
 - **推送中继端到端加密**：即使启用自托管推送中继，桌面端也仅发送经 AES-256-GCM 加密的脱敏验证码信封，中继与 FCM 仅转发 `data` 密文字段，无法窥探验证码明文。
 - **仓库清洁保障**：本仓库严格通过 `.gitignore` 隔离所有签名密钥、Keystore、`google-services.json`、本地数据库与个人运行缓存，不含任何私钥或个人隐私数据。
