@@ -163,6 +163,8 @@ pub fn run() {
             commands::mark_message_starred,
             commands::send_mail,
             commands::delete_message,
+            commands::restore_message,
+            commands::empty_trash,
             commands::mark_all_read,
             commands::sync_folder_now,
             commands::sync_provider_group_now,

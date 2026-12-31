@@ -345,6 +345,17 @@ export interface DeleteMessageResult {
   mode: DeleteMode;
 }
 
+export interface RestoreMessageResult {
+  messageId: string;
+  restoredFolder: FolderKind;
+}
+
+export interface EmptyTrashResult {
+  deletedCount: number;
+  affectedAccounts: number;
+  failedAccounts: string[];
+}
+
 export interface MessageDetail {
   summary: MessageSummary;
   toRaw: string;

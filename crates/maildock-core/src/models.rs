@@ -1270,6 +1270,21 @@ pub struct DeleteMessageResult {
     pub mode: DeleteMode,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RestoreMessageResult {
+    pub message_id: String,
+    pub restored_folder: FolderKind,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EmptyTrashResult {
+    pub deleted_count: u32,
+    pub affected_accounts: u32,
+    pub failed_accounts: Vec<String>,
+}
+
 pub fn classify_attachment_kind(mime_type: &str, filename: &str) -> AttachmentFileKind {
     use AttachmentFileKind::*;
     let mime = mime_type

@@ -5,10 +5,13 @@ pub use attachments::{
 };
 
 use crate::{
-    db::Database,
+    db::{make_trash_origin_key, Database},
     error::{AppError, AppResult},
     mail::{
-        imap_client::{delete_or_trash_imap_message, test_imap_connection, ImapDeleteParams},
+        imap_client::{
+            delete_or_trash_imap_message, empty_imap_trash, restore_imap_message,
+            test_imap_connection, ImapDeleteParams, ImapEmptyTrashParams, ImapRestoreParams,
+        },
         oauth_outlook::PendingOAuthStore,
         otp::extract_action_links,
         proxy::validate_host,
@@ -296,11 +299,183 @@ pub async fn delete_message(
         proxy,
     })
     .await?;
+    if info.folder != FolderKind::Trash && mode == DeleteMode::MovedToTrash {
+        let origin_key = make_trash_origin_key(
+            info.message_id.as_deref(),
+            &info.from_email,
+            &info.subject,
+            info.date_ts,
+        );
+        if let Err(err) = service.db.record_trashed_origin(
+            &info.account_id,
+            &origin_key,
+            info.folder,
+            Utc::now().timestamp(),
+        ) {
+            tracing::warn!("记录回收站原文件夹失败: {err}");
+        }
+    }
     service.db.delete_local_message(&message_id)?;
     service
         .sync_manager
         .emit_mail_updated(&info.account_id, info.folder, 0);
     Ok(DeleteMessageResult { message_id, mode })
+}
+
+pub async fn restore_message(
+    service: &MailService,
+    message_id: String,
+) -> AppResult<RestoreMessageResult> {
+    let lookup = || {
+        service
+            .db
+            .get_message_delete_info(&message_id)?
+            .ok_or_else(|| AppError::NotFound("邮件不存在".into()))
+    };
+    let initial = lookup()?;
+    if initial.folder != FolderKind::Trash {
+        return Err(AppError::Validation("仅支持放回回收站中的邮件".into()));
+    }
+    let account_id = initial.account_id;
+    let _guard = service.sync_manager.lock_account(&account_id).await;
+    let info = lookup()?;
+    if info.folder != FolderKind::Trash {
+        return Err(AppError::Validation("仅支持放回回收站中的邮件".into()));
+    }
+    let _permit = service.sync_manager.connection_permit().await?;
+    let account = service.sync_manager.account(&info.account_id)?;
+    let proxy = service.sync_manager.proxy(account.use_proxy)?;
+    let auth = service
+        .sync_manager
+        .stored_secret(&account, proxy.as_ref())
+        .await?
+        .into();
+    let origin_key = make_trash_origin_key(
+        info.message_id.as_deref(),
+        &info.from_email,
+        &info.subject,
+        info.date_ts,
+    );
+    let target_folder = service
+        .db
+        .take_trashed_origin(&info.account_id, &origin_key)?
+        .unwrap_or(FolderKind::Inbox);
+    let cached_trash_mailbox = service
+        .db
+        .get_account_folder_state(&info.account_id, FolderKind::Trash)?
+        .and_then(|s| s.remote_mailbox);
+    let cached_target_mailbox = if target_folder == FolderKind::Inbox {
+        None
+    } else {
+        service
+            .db
+            .get_account_folder_state(&info.account_id, target_folder)?
+            .and_then(|s| s.remote_mailbox)
+    };
+    let restored_folder = restore_imap_message(&ImapRestoreParams {
+        target_folder,
+        cached_trash_mailbox,
+        cached_target_mailbox,
+        uid_validity: info.uid_validity,
+        uid: info.uid,
+        provider: account.provider,
+        email: account.email,
+        host: account.imap_host,
+        port: account.imap_port,
+        use_tls: account.use_tls,
+        auth,
+        proxy,
+    })
+    .await?;
+    service.db.delete_local_message(&message_id)?;
+    let _ = service
+        .db
+        .delete_trashed_origin(&info.account_id, &origin_key);
+    service
+        .sync_manager
+        .emit_mail_updated(&info.account_id, FolderKind::Trash, 0);
+    drop(_permit);
+    drop(_guard);
+    let _ = service
+        .sync_manager
+        .sync_account_folder(&info.account_id, restored_folder, false)
+        .await;
+    Ok(RestoreMessageResult {
+        message_id,
+        restored_folder,
+    })
+}
+
+pub async fn empty_trash(
+    service: &MailService,
+    account_id: Option<String>,
+    providers: Option<Vec<ProviderKind>>,
+) -> AppResult<EmptyTrashResult> {
+    let single_account = account_id.is_some();
+    let accounts: Vec<AccountRecord> = service
+        .db
+        .list_account_records()?
+        .into_iter()
+        .filter(|a| {
+            a.enabled
+                && account_id.as_deref().is_none_or(|id| a.id == id)
+                && providers
+                    .as_deref()
+                    .is_none_or(|group| group.is_empty() || group.contains(&a.provider))
+        })
+        .collect();
+
+    let mut result = EmptyTrashResult::default();
+    for account in accounts {
+        let _guard = service.sync_manager.lock_account(&account.id).await;
+        let _permit = service.sync_manager.connection_permit().await?;
+        let remote_res: AppResult<u32> = async {
+            let proxy = service.sync_manager.proxy(account.use_proxy)?;
+            let auth = service
+                .sync_manager
+                .stored_secret(&account, proxy.as_ref())
+                .await?
+                .into();
+            let cached_trash_mailbox = service
+                .db
+                .get_account_folder_state(&account.id, FolderKind::Trash)?
+                .and_then(|s| s.remote_mailbox);
+            empty_imap_trash(&ImapEmptyTrashParams {
+                cached_trash_mailbox,
+                provider: account.provider,
+                email: account.email.clone(),
+                host: account.imap_host.clone(),
+                port: account.imap_port,
+                use_tls: account.use_tls,
+                auth,
+                proxy,
+            })
+            .await
+        }
+        .await;
+
+        match remote_res {
+            Ok(remote_deleted) => {
+                let local_deleted = service.db.clear_account_trash_all(&account.id)?;
+                service
+                    .sync_manager
+                    .emit_mail_updated(&account.id, FolderKind::Trash, 0);
+                result.affected_accounts = result.affected_accounts.saturating_add(1);
+                result.deleted_count = result
+                    .deleted_count
+                    .saturating_add(remote_deleted.max(local_deleted));
+            }
+            Err(err) => {
+                if single_account {
+                    return Err(err);
+                }
+                result
+                    .failed_accounts
+                    .push(format!("{}: {}", account.label, err));
+            }
+        }
+    }
+    Ok(result)
 }
 
 pub async fn test_connection(

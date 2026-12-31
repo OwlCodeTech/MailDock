@@ -200,6 +200,23 @@ pub async fn delete_message(
 }
 
 #[tauri::command]
+pub async fn restore_message(
+    state: State<'_, AppState>,
+    message_id: String,
+) -> AppResult<RestoreMessageResult> {
+    service::restore_message(&state, message_id).await
+}
+
+#[tauri::command]
+pub async fn empty_trash(
+    state: State<'_, AppState>,
+    account_id: Option<String>,
+    providers: Option<Vec<ProviderKind>>,
+) -> AppResult<EmptyTrashResult> {
+    service::empty_trash(&state, account_id, providers).await
+}
+
+#[tauri::command]
 pub fn mark_all_read(
     state: State<'_, AppState>,
     account_id: Option<String>,

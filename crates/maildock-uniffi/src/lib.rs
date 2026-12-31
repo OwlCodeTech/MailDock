@@ -307,6 +307,29 @@ impl MailDockCore {
             .block_on(service::delete_message(&self.service, message_id))?
             .into())
     }
+    pub fn restore_message(
+        &self,
+        message_id: String,
+    ) -> Result<FfiRestoreMessageResult, FfiError> {
+        Ok(self
+            .runtime
+            .block_on(service::restore_message(&self.service, message_id))?
+            .into())
+    }
+    pub fn empty_trash(
+        &self,
+        account_id: Option<String>,
+        providers: Option<Vec<FfiProviderKind>>,
+    ) -> Result<FfiEmptyTrashResult, FfiError> {
+        Ok(self
+            .runtime
+            .block_on(service::empty_trash(
+                &self.service,
+                account_id,
+                provider_scope(providers),
+            ))?
+            .into())
+    }
     pub fn mark_all_read(
         &self,
         account_id: Option<String>,
@@ -539,6 +562,11 @@ mod tests {
             .is_empty());
         assert!(core.mark_message_starred("missing".into(), true).is_err());
         assert!(core.delete_message("missing".into()).is_err());
+        assert!(core.restore_message("missing".into()).is_err());
+        let emptied = core.empty_trash(None, None)?;
+        assert_eq!(emptied.deleted_count, 0);
+        assert_eq!(emptied.affected_accounts, 0);
+        assert!(emptied.failed_accounts.is_empty());
         let created = core.create_account(FfiCreateAccountInput {
             provider: FfiProviderKind::Custom,
             label: "SMTP Test".into(),

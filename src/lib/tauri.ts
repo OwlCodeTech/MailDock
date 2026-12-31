@@ -11,6 +11,7 @@ import {
   type CreateAccountInput,
   type CreateVaultEntryInput,
   type DeleteMessageResult,
+  type EmptyTrashResult,
   type ExportConfigInput,
   type ExportConfigOutput,
   type FolderCounts,
@@ -26,6 +27,7 @@ import {
   type PlatformInfo,
   type PopupItem,
   type ProviderKind,
+  type RestoreMessageResult,
   type SendMailInput,
   type SendMailResult,
   type SyncStatusEvent,
@@ -148,6 +150,22 @@ export async function deleteMessage(
   messageId: string
 ): Promise<DeleteMessageResult> {
   return invoke<DeleteMessageResult>("delete_message", { messageId });
+}
+
+export async function restoreMessage(
+  messageId: string
+): Promise<RestoreMessageResult> {
+  return invoke<RestoreMessageResult>("restore_message", { messageId });
+}
+
+export async function emptyTrash(
+  accountId?: string | null,
+  providers?: ProviderKind[] | null
+): Promise<EmptyTrashResult> {
+  return invoke<EmptyTrashResult>("empty_trash", {
+    accountId: accountId ?? null,
+    providers: providers ?? null,
+  });
 }
 
 export async function markAllRead(

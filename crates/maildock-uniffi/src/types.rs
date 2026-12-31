@@ -1048,3 +1048,33 @@ impl From<DeleteMessageResult> for FfiDeleteMessageResult {
         }
     }
 }
+
+#[derive(uniffi::Record)]
+pub struct FfiRestoreMessageResult {
+    pub message_id: String,
+    pub restored_folder: FfiFolderKind,
+}
+impl From<RestoreMessageResult> for FfiRestoreMessageResult {
+    fn from(value: RestoreMessageResult) -> Self {
+        Self {
+            message_id: value.message_id,
+            restored_folder: value.restored_folder.into(),
+        }
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct FfiEmptyTrashResult {
+    pub deleted_count: u32,
+    pub affected_accounts: u32,
+    pub failed_accounts: Vec<String>,
+}
+impl From<EmptyTrashResult> for FfiEmptyTrashResult {
+    fn from(value: EmptyTrashResult) -> Self {
+        Self {
+            deleted_count: value.deleted_count,
+            affected_accounts: value.affected_accounts,
+            failed_accounts: value.failed_accounts,
+        }
+    }
+}

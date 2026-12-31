@@ -822,6 +822,10 @@ internal open class UniffiVTableCallbackInterfaceForeignSecretVault(
 
 
 
+
+
+
+
 // A JNA Library to expose the extern-C FFI definitions.
 // This is an implementation detail which will be called internally by the public API.
 
@@ -870,6 +874,8 @@ internal interface UniffiLib : Library {
     ): Unit
     fun uniffi_maildock_uniffi_fn_method_maildockcore_download_attachment(`ptr`: Pointer,`attachmentId`: RustBuffer.ByValue,`destDir`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
+    fun uniffi_maildock_uniffi_fn_method_maildockcore_empty_trash(`ptr`: Pointer,`accountId`: RustBuffer.ByValue,`providers`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
+    ): RustBuffer.ByValue
     fun uniffi_maildock_uniffi_fn_method_maildockcore_encode_transfer_qr_chunks(`ptr`: Pointer,`sealedJson`: RustBuffer.ByValue,`maxChunkChars`: Int,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
     fun uniffi_maildock_uniffi_fn_method_maildockcore_export_encrypted_config(`ptr`: Pointer,`input`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
@@ -907,6 +913,8 @@ internal interface UniffiLib : Library {
     fun uniffi_maildock_uniffi_fn_method_maildockcore_parse_https_url_safe(`ptr`: Pointer,`raw`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
     fun uniffi_maildock_uniffi_fn_method_maildockcore_regenerate_push_e2ee_key(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus,
+    ): RustBuffer.ByValue
+    fun uniffi_maildock_uniffi_fn_method_maildockcore_restore_message(`ptr`: Pointer,`messageId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
     fun uniffi_maildock_uniffi_fn_method_maildockcore_send_mail(`ptr`: Pointer,`input`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
@@ -1062,6 +1070,8 @@ internal interface UniffiLib : Library {
     ): Short
     fun uniffi_maildock_uniffi_checksum_method_maildockcore_download_attachment(
     ): Short
+    fun uniffi_maildock_uniffi_checksum_method_maildockcore_empty_trash(
+    ): Short
     fun uniffi_maildock_uniffi_checksum_method_maildockcore_encode_transfer_qr_chunks(
     ): Short
     fun uniffi_maildock_uniffi_checksum_method_maildockcore_export_encrypted_config(
@@ -1099,6 +1109,8 @@ internal interface UniffiLib : Library {
     fun uniffi_maildock_uniffi_checksum_method_maildockcore_parse_https_url_safe(
     ): Short
     fun uniffi_maildock_uniffi_checksum_method_maildockcore_regenerate_push_e2ee_key(
+    ): Short
+    fun uniffi_maildock_uniffi_checksum_method_maildockcore_restore_message(
     ): Short
     fun uniffi_maildock_uniffi_checksum_method_maildockcore_send_mail(
     ): Short
@@ -1174,6 +1186,9 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
     if (lib.uniffi_maildock_uniffi_checksum_method_maildockcore_download_attachment() != 15340.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_maildock_uniffi_checksum_method_maildockcore_empty_trash() != 41366.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_maildock_uniffi_checksum_method_maildockcore_encode_transfer_qr_chunks() != 62366.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1229,6 +1244,9 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_maildock_uniffi_checksum_method_maildockcore_regenerate_push_e2ee_key() != 7311.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_maildock_uniffi_checksum_method_maildockcore_restore_message() != 19904.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_maildock_uniffi_checksum_method_maildockcore_send_mail() != 59436.toShort()) {
@@ -1717,6 +1735,8 @@ public interface MailDockCoreInterface {
 
     fun `downloadAttachment`(`attachmentId`: kotlin.String, `destDir`: kotlin.String): FfiAttachmentSummary
 
+    fun `emptyTrash`(`accountId`: kotlin.String?, `providers`: List<FfiProviderKind>?): FfiEmptyTrashResult
+
     fun `encodeTransferQrChunks`(`sealedJson`: kotlin.String, `maxChunkChars`: kotlin.UInt): List<kotlin.String>
 
     fun `exportEncryptedConfig`(`input`: FfiExportConfigInput): kotlin.String
@@ -1754,6 +1774,8 @@ public interface MailDockCoreInterface {
     fun `parseHttpsUrlSafe`(`raw`: kotlin.String): kotlin.String?
 
     fun `regeneratePushE2eeKey`(): kotlin.String
+
+    fun `restoreMessage`(`messageId`: kotlin.String): FfiRestoreMessageResult
 
     fun `sendMail`(`input`: FfiSendMailInput): FfiSendMailResult
 
@@ -2009,6 +2031,19 @@ open class MailDockCore: Disposable, AutoCloseable, MailDockCoreInterface {
 
 
 
+    @Throws(FfiException::class)override fun `emptyTrash`(`accountId`: kotlin.String?, `providers`: List<FfiProviderKind>?): FfiEmptyTrashResult {
+            return FfiConverterTypeFfiEmptyTrashResult.lift(
+    callWithPointer {
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.INSTANCE.uniffi_maildock_uniffi_fn_method_maildockcore_empty_trash(
+        it, FfiConverterOptionalString.lower(`accountId`),FfiConverterOptionalSequenceTypeFfiProviderKind.lower(`providers`),_status)
+}
+    }
+    )
+    }
+
+
+
     @Throws(FfiException::class)override fun `encodeTransferQrChunks`(`sealedJson`: kotlin.String, `maxChunkChars`: kotlin.UInt): List<kotlin.String> {
             return FfiConverterSequenceString.lift(
     callWithPointer {
@@ -2244,6 +2279,19 @@ open class MailDockCore: Disposable, AutoCloseable, MailDockCoreInterface {
     uniffiRustCallWithError(FfiException) { _status ->
     UniffiLib.INSTANCE.uniffi_maildock_uniffi_fn_method_maildockcore_regenerate_push_e2ee_key(
         it, _status)
+}
+    }
+    )
+    }
+
+
+
+    @Throws(FfiException::class)override fun `restoreMessage`(`messageId`: kotlin.String): FfiRestoreMessageResult {
+            return FfiConverterTypeFfiRestoreMessageResult.lift(
+    callWithPointer {
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.INSTANCE.uniffi_maildock_uniffi_fn_method_maildockcore_restore_message(
+        it, FfiConverterString.lower(`messageId`),_status)
 }
     }
     )
@@ -3113,6 +3161,42 @@ public object FfiConverterTypeFfiDeleteMessageResult: FfiConverterRustBuffer<Ffi
 
 
 
+data class FfiEmptyTrashResult (
+    var `deletedCount`: kotlin.UInt,
+    var `affectedAccounts`: kotlin.UInt,
+    var `failedAccounts`: List<kotlin.String>
+) {
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiEmptyTrashResult: FfiConverterRustBuffer<FfiEmptyTrashResult> {
+    override fun read(buf: ByteBuffer): FfiEmptyTrashResult {
+        return FfiEmptyTrashResult(
+            FfiConverterUInt.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterSequenceString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FfiEmptyTrashResult) = (
+            FfiConverterUInt.allocationSize(value.`deletedCount`) +
+            FfiConverterUInt.allocationSize(value.`affectedAccounts`) +
+            FfiConverterSequenceString.allocationSize(value.`failedAccounts`)
+    )
+
+    override fun write(value: FfiEmptyTrashResult, buf: ByteBuffer) {
+            FfiConverterUInt.write(value.`deletedCount`, buf)
+            FfiConverterUInt.write(value.`affectedAccounts`, buf)
+            FfiConverterSequenceString.write(value.`failedAccounts`, buf)
+    }
+}
+
+
+
 data class FfiExportConfigInput (
     var `accountIds`: List<kotlin.String>?,
     var `includeProxy`: kotlin.Boolean,
@@ -3836,6 +3920,38 @@ public object FfiConverterTypeFfiPushOtpPayload: FfiConverterRustBuffer<FfiPushO
             FfiConverterUInt.write(value.`uidValidity`, buf)
             FfiConverterUInt.write(value.`uid`, buf)
             FfiConverterLong.write(value.`dateTs`, buf)
+    }
+}
+
+
+
+data class FfiRestoreMessageResult (
+    var `messageId`: kotlin.String,
+    var `restoredFolder`: FfiFolderKind
+) {
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiRestoreMessageResult: FfiConverterRustBuffer<FfiRestoreMessageResult> {
+    override fun read(buf: ByteBuffer): FfiRestoreMessageResult {
+        return FfiRestoreMessageResult(
+            FfiConverterString.read(buf),
+            FfiConverterTypeFfiFolderKind.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FfiRestoreMessageResult) = (
+            FfiConverterString.allocationSize(value.`messageId`) +
+            FfiConverterTypeFfiFolderKind.allocationSize(value.`restoredFolder`)
+    )
+
+    override fun write(value: FfiRestoreMessageResult, buf: ByteBuffer) {
+            FfiConverterString.write(value.`messageId`, buf)
+            FfiConverterTypeFfiFolderKind.write(value.`restoredFolder`, buf)
     }
 }
 

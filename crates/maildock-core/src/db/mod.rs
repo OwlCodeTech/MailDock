@@ -29,6 +29,23 @@ pub fn make_dedup_key(message_id: Option<&str>, uid_validity: u32, uid: u32) -> 
     }
 }
 
+pub fn make_trash_origin_key(
+    message_id: Option<&str>,
+    from_email: &str,
+    subject: &str,
+    date_ts: i64,
+) -> String {
+    match message_id.map(str::trim).filter(|id| !id.is_empty()) {
+        Some(id) => format!("mid:{id}"),
+        None => format!(
+            "meta:{}|{}|{}",
+            from_email.trim().to_ascii_lowercase(),
+            date_ts,
+            subject.trim()
+        ),
+    }
+}
+
 pub struct Database {
     pub(crate) vault: Arc<dyn SecretVault>,
     conn: Mutex<Connection>,
@@ -57,6 +74,10 @@ pub struct MessageDeleteInfo {
     pub folder: FolderKind,
     pub uid: u32,
     pub uid_validity: u32,
+    pub message_id: Option<String>,
+    pub from_email: String,
+    pub subject: String,
+    pub date_ts: i64,
 }
 
 const SCHEMA: &str = "
@@ -85,7 +106,15 @@ CREATE TABLE IF NOT EXISTS paired_accounts (
 );
 CREATE TABLE IF NOT EXISTS settings (
  id INTEGER PRIMARY KEY CHECK(id=1), view_json TEXT NOT NULL, proxy_password_dpapi_b64 TEXT
-);";
+);
+CREATE TABLE IF NOT EXISTS trashed_origins (
+ account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+ origin_key TEXT NOT NULL,
+ origin_folder TEXT NOT NULL,
+ trashed_at INTEGER NOT NULL,
+ PRIMARY KEY(account_id, origin_key)
+);
+CREATE INDEX IF NOT EXISTS trashed_origins_time ON trashed_origins(trashed_at);";
 
 const MESSAGE_COLUMNS: &str = "(
  id TEXT PRIMARY KEY NOT NULL, account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
@@ -703,7 +732,7 @@ impl Database {
         Ok(self
             .lock()?
             .query_row(
-                "SELECT account_id, folder, uid, uid_validity FROM messages WHERE id=?1",
+                "SELECT account_id, folder, uid, uid_validity, message_id, from_email, subject, date_ts FROM messages WHERE id=?1",
                 [message_id],
                 |row| {
                     Ok(MessageDeleteInfo {
@@ -711,10 +740,110 @@ impl Database {
                         folder: FolderKind::from_db(row.get_ref(1)?.as_str()?),
                         uid: row.get(2)?,
                         uid_validity: row.get(3)?,
+                        message_id: row.get(4)?,
+                        from_email: row.get(5)?,
+                        subject: row.get(6)?,
+                        date_ts: row.get(7)?,
                     })
                 },
             )
             .optional()?)
+    }
+
+    pub fn record_trashed_origin(
+        &self,
+        account_id: &str,
+        origin_key: &str,
+        folder: FolderKind,
+        now_ts: i64,
+    ) -> AppResult<()> {
+        if folder == FolderKind::Trash {
+            return Ok(());
+        }
+        let mut conn = self.lock()?;
+        let tx = conn.transaction()?;
+        tx.execute(
+            "DELETE FROM trashed_origins WHERE trashed_at < ?1",
+            [now_ts.saturating_sub(90 * 86400)],
+        )?;
+        tx.execute(
+            "INSERT INTO trashed_origins(account_id, origin_key, origin_folder, trashed_at)
+            VALUES(?1, ?2, ?3, ?4)
+            ON CONFLICT(account_id, origin_key) DO UPDATE SET
+                origin_folder=excluded.origin_folder,
+                trashed_at=excluded.trashed_at",
+            params![account_id, origin_key, folder.as_str(), now_ts],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn take_trashed_origin(
+        &self,
+        account_id: &str,
+        origin_key: &str,
+    ) -> AppResult<Option<FolderKind>> {
+        let folder = self
+            .lock()?
+            .query_row(
+                "SELECT origin_folder FROM trashed_origins WHERE account_id=?1 AND origin_key=?2",
+                params![account_id, origin_key],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()?
+            .map(|raw| FolderKind::from_db(&raw))
+            .filter(|f| *f != FolderKind::Trash);
+        Ok(folder)
+    }
+
+    pub fn delete_trashed_origin(&self, account_id: &str, origin_key: &str) -> AppResult<()> {
+        self.lock()?.execute(
+            "DELETE FROM trashed_origins WHERE account_id=?1 AND origin_key=?2",
+            params![account_id, origin_key],
+        )?;
+        Ok(())
+    }
+
+    /// Permanently clear all local Trash messages (including starred rows), their cached
+    /// attachments (DB rows + disk files), and stored origin records for the account.
+    pub fn clear_account_trash_all(&self, account_id: &str) -> AppResult<u32> {
+        let (deleted_count, paths): (u32, Vec<String>) = {
+            let mut conn = self.lock()?;
+            let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+            let paths: Vec<String> = {
+                let mut stmt = tx.prepare(
+                    "SELECT a.local_path
+                    FROM attachments a
+                    JOIN messages m ON m.id=a.message_id
+                    WHERE m.account_id=?1 AND m.folder='trash' AND a.local_path IS NOT NULL",
+                )?;
+                let rows = stmt.query_map([account_id], |r| r.get::<_, String>(0))?;
+                rows.collect::<rusqlite::Result<_>>()?
+            };
+            tx.execute(
+                "DELETE FROM attachments
+                WHERE message_id IN (SELECT id FROM messages WHERE account_id=?1 AND folder='trash')",
+                [account_id],
+            )?;
+            let deleted = tx.execute(
+                "DELETE FROM messages WHERE account_id=?1 AND folder='trash'",
+                [account_id],
+            )?;
+            tx.execute(
+                "DELETE FROM trashed_origins WHERE account_id=?1",
+                [account_id],
+            )?;
+            tx.commit()?;
+            (u32::try_from(deleted).unwrap_or(u32::MAX), paths)
+        };
+        for path in paths {
+            if let Err(err) = std::fs::remove_file(&path) {
+                if err.kind() != std::io::ErrorKind::NotFound {
+                    tracing::warn!("删除回收站附件缓存文件失败 ({path}): {err}");
+                }
+            }
+        }
+        Ok(deleted_count)
     }
 
     /// Delete a message row from local SQLite and clean up its cached attachment rows/files.
@@ -2447,6 +2576,128 @@ mod tests {
         let unchanged = db.get_settings_view()?;
         assert_eq!(unchanged.notification_mode, NotificationMode::All);
         assert_eq!(unchanged.vip_senders, vec!["boss@corp.com", "@bank.com"]);
+        Ok(())
+    }
+
+    #[test]
+    fn trashed_origins_record_lookup_prune_and_delete() -> AppResult<()> {
+        let db = database()?;
+        db.insert_account(&record("a1"))?;
+
+        let mid_key = make_trash_origin_key(
+            Some("  <msg-1@example.com> "),
+            "Alice@Example.com",
+            "Hello",
+            1_700_000_000,
+        );
+        assert_eq!(mid_key, "mid:<msg-1@example.com>");
+
+        let meta_key =
+            make_trash_origin_key(Some("   "), " Alice@Example.com ", "  Hello World ", 1_700_000_001);
+        assert_eq!(meta_key, "meta:alice@example.com|1700000001|Hello World");
+
+        let now = 1_700_000_000;
+        // Trash folder itself must never be recorded as an origin.
+        db.record_trashed_origin("a1", &mid_key, FolderKind::Trash, now)?;
+        assert_eq!(db.take_trashed_origin("a1", &mid_key)?, None);
+
+        // Record Junk origin, verify non-destructive read via take_trashed_origin.
+        db.record_trashed_origin("a1", &mid_key, FolderKind::Junk, now)?;
+        assert_eq!(db.take_trashed_origin("a1", &mid_key)?, Some(FolderKind::Junk));
+        assert_eq!(db.take_trashed_origin("a1", &mid_key)?, Some(FolderKind::Junk));
+
+        // Recording another entry >90 days later prunes the expired origin.
+        let future = now + 91 * 86400;
+        db.record_trashed_origin("a1", &meta_key, FolderKind::Sent, future)?;
+        assert_eq!(db.take_trashed_origin("a1", &mid_key)?, None);
+        assert_eq!(db.take_trashed_origin("a1", &meta_key)?, Some(FolderKind::Sent));
+
+        // Explicit deletion removes the origin record.
+        db.delete_trashed_origin("a1", &meta_key)?;
+        assert_eq!(db.take_trashed_origin("a1", &meta_key)?, None);
+        Ok(())
+    }
+
+    #[test]
+    fn clear_account_trash_all_purges_starred_attachments_and_origins_without_touching_inbox(
+    ) -> AppResult<()> {
+        let dir = tempfile::tempdir()?;
+        let db_path = dir.path().join("empty_trash.db");
+        let inbox_file = dir.path().join("inbox.pdf");
+        let trash_file = dir.path().join("trash.pdf");
+        let starred_trash_file = dir.path().join("starred_trash.pdf");
+        std::fs::write(&inbox_file, b"inbox")?;
+        std::fs::write(&trash_file, b"trash")?;
+        std::fs::write(&starred_trash_file, b"starred")?;
+
+        let db = Database::open(&db_path, Arc::new(MemoryVault))?;
+        db.insert_account(&record("a1"))?;
+        db.insert_account(&record("a2"))?;
+
+        let att = |name: &str| crate::mail::parser::ParsedAttachment {
+            part_index: 0,
+            filename: name.into(),
+            mime_type: "application/pdf".into(),
+            file_kind: AttachmentFileKind::Document,
+            size_bytes: 5,
+        };
+
+        let mut inbox_msg = message("a1", 10);
+        inbox_msg.id = "a1:inbox:1:10".into();
+        inbox_msg.folder = FolderKind::Inbox;
+        inbox_msg.attachments = vec![att("inbox.pdf")];
+
+        let mut trash_msg = message("a1", 11);
+        trash_msg.id = "a1:trash:1:11".into();
+        trash_msg.folder = FolderKind::Trash;
+        trash_msg.attachments = vec![att("trash.pdf")];
+
+        let mut starred_trash_msg = message("a1", 12);
+        starred_trash_msg.id = "a1:trash:1:12".into();
+        starred_trash_msg.folder = FolderKind::Trash;
+        starred_trash_msg.attachments = vec![att("starred_trash.pdf")];
+
+        let mut other_trash_msg = message("a2", 20);
+        other_trash_msg.id = "a2:trash:1:20".into();
+        other_trash_msg.folder = FolderKind::Trash;
+
+        db.upsert_messages(&[inbox_msg, trash_msg, starred_trash_msg, other_trash_msg])?;
+        db.mark_message_starred("a1:trash:1:12", true)?;
+
+        for (msg_id, file) in [
+            ("a1:inbox:1:10", &inbox_file),
+            ("a1:trash:1:11", &trash_file),
+            ("a1:trash:1:12", &starred_trash_file),
+        ] {
+            let atts = db.list_message_attachments(msg_id)?;
+            assert_eq!(atts.len(), 1);
+            db.mark_attachment_downloaded(&atts[0].id, file.to_str().unwrap(), 1_700_000_000)?;
+        }
+
+        db.record_trashed_origin("a1", "mid:a1-trash", FolderKind::Inbox, 1_700_000_000)?;
+        db.record_trashed_origin("a2", "mid:a2-trash", FolderKind::Junk, 1_700_000_000)?;
+
+        let deleted = db.clear_account_trash_all("a1")?;
+        assert_eq!(deleted, 2);
+
+        // Starred & unstarred Trash rows, attachments, disk files, and origins for a1 are gone.
+        assert!(db.get_message_delete_info("a1:trash:1:11")?.is_none());
+        assert!(db.get_message_delete_info("a1:trash:1:12")?.is_none());
+        assert!(db.list_message_attachments("a1:trash:1:11")?.is_empty());
+        assert!(db.list_message_attachments("a1:trash:1:12")?.is_empty());
+        assert!(!trash_file.exists());
+        assert!(!starred_trash_file.exists());
+        assert_eq!(db.take_trashed_origin("a1", "mid:a1-trash")?, None);
+
+        // Inbox message for a1 and Trash for a2 remain intact.
+        assert!(db.get_message_delete_info("a1:inbox:1:10")?.is_some());
+        assert_eq!(db.list_message_attachments("a1:inbox:1:10")?.len(), 1);
+        assert!(inbox_file.exists());
+        assert!(db.get_message_delete_info("a2:trash:1:20")?.is_some());
+        assert_eq!(
+            db.take_trashed_origin("a2", "mid:a2-trash")?,
+            Some(FolderKind::Junk)
+        );
         Ok(())
     }
 }

@@ -764,7 +764,6 @@ async fn delete_or_trash_on_client<T: Transport>(
 }
 
 /// Explicitly move a message to Trash (or permanently delete if already in Trash).
-/// This is the ONLY IMAP entry point that opens a mailbox with read-write `SELECT`.
 pub async fn delete_or_trash_imap_message(params: &ImapDeleteParams) -> AppResult<DeleteMode> {
     timeout(Duration::from_secs(90), async {
         let client = connect(
@@ -778,6 +777,215 @@ pub async fn delete_or_trash_imap_message(params: &ImapDeleteParams) -> AppResul
     })
     .await
     .map_err(|_| AppError::Network("删除邮件超时，请检查网络和代理设置".into()))?
+}
+
+pub struct ImapRestoreParams {
+    pub target_folder: FolderKind,
+    pub cached_trash_mailbox: Option<String>,
+    pub cached_target_mailbox: Option<String>,
+    pub uid_validity: u32,
+    pub uid: u32,
+    pub provider: ProviderKind,
+    pub email: String,
+    pub host: String,
+    pub port: u16,
+    pub use_tls: bool,
+    pub auth: ImapAuth,
+    pub proxy: Option<ProxyConfig>,
+}
+
+async fn restore_on_client<T: Transport>(
+    client: Client<T>,
+    p: &ImapRestoreParams,
+) -> AppResult<FolderKind> {
+    let mut session = login(client, p.provider, &p.email, &p.auth).await?;
+    let protocol_error = |e| diagnostic(p.provider, e, false);
+    let result = async {
+        let (trash_mailbox, mailbox) = select_mailbox_rw(
+            &mut session,
+            FolderKind::Trash,
+            p.cached_trash_mailbox.as_deref(),
+        )
+        .await
+        .map_err(protocol_error)?
+        .ok_or_else(|| AppError::NotFound("回收站文件夹不存在".into()))?;
+        if p.uid == 0 || (p.uid_validity != 0 && mailbox.uid_validity != Some(p.uid_validity)) {
+            return Err(AppError::Imap("邮件 UID 已变化，请刷新后再放回原处".into()));
+        }
+
+        let caps = session.capabilities().await.map_err(protocol_error)?;
+        let has_move = caps.has_str("MOVE");
+        let has_uidplus = caps.has_str("UIDPLUS");
+        let uid_str = p.uid.to_string();
+
+        let desired_folder = if p.target_folder == FolderKind::Trash {
+            FolderKind::Inbox
+        } else {
+            p.target_folder
+        };
+
+        let mut used_cache = false;
+        let (restored_folder, target_name) = if desired_folder == FolderKind::Inbox {
+            (FolderKind::Inbox, "INBOX".to_owned())
+        } else if let Some(cached) = p
+            .cached_target_mailbox
+            .as_deref()
+            .filter(|s| !s.is_empty() && *s != trash_mailbox.as_str())
+        {
+            used_cache = true;
+            (desired_folder, cached.to_owned())
+        } else if let Some(discovered) = discover_mailbox_name(&mut session, desired_folder)
+            .await
+            .map_err(protocol_error)?
+            .filter(|name| name != &trash_mailbox)
+        {
+            (desired_folder, discovered)
+        } else {
+            (FolderKind::Inbox, "INBOX".to_owned())
+        };
+
+        if has_move {
+            match session.uid_mv(&uid_str, &target_name).await {
+                Ok(()) => return Ok(restored_folder),
+                Err(Error::No(_)) if used_cache => {
+                    let (fallback_folder, fallback_name) =
+                        match discover_mailbox_name(&mut session, desired_folder)
+                            .await
+                            .map_err(protocol_error)?
+                            .filter(|name| name != &trash_mailbox)
+                        {
+                            Some(fresh) => (desired_folder, fresh),
+                            None => (FolderKind::Inbox, "INBOX".to_owned()),
+                        };
+                    session
+                        .uid_mv(&uid_str, &fallback_name)
+                        .await
+                        .map_err(protocol_error)?;
+                    return Ok(fallback_folder);
+                }
+                Err(err) => return Err(protocol_error(err)),
+            }
+        } else {
+            match session.uid_copy(&uid_str, &target_name).await {
+                Ok(()) => {
+                    mark_deleted_and_expunge(&mut session, &uid_str, has_uidplus)
+                        .await
+                        .map_err(protocol_error)?;
+                    return Ok(restored_folder);
+                }
+                Err(Error::No(_)) if used_cache => {
+                    let (fallback_folder, fallback_name) =
+                        match discover_mailbox_name(&mut session, desired_folder)
+                            .await
+                            .map_err(protocol_error)?
+                            .filter(|name| name != &trash_mailbox)
+                        {
+                            Some(fresh) => (desired_folder, fresh),
+                            None => (FolderKind::Inbox, "INBOX".to_owned()),
+                        };
+                    session
+                        .uid_copy(&uid_str, &fallback_name)
+                        .await
+                        .map_err(protocol_error)?;
+                    mark_deleted_and_expunge(&mut session, &uid_str, has_uidplus)
+                        .await
+                        .map_err(protocol_error)?;
+                    return Ok(fallback_folder);
+                }
+                Err(err) => return Err(protocol_error(err)),
+            }
+        }
+    }
+    .await;
+    let logout = session.logout().await;
+    let restored = result?;
+    let _ = logout;
+    Ok(restored)
+}
+
+/// Restore a message from Trash back to its target folder (falling back to INBOX if unavailable).
+pub async fn restore_imap_message(params: &ImapRestoreParams) -> AppResult<FolderKind> {
+    timeout(Duration::from_secs(90), async {
+        let client = connect(
+            &params.host,
+            params.port,
+            params.use_tls,
+            params.proxy.as_ref(),
+        )
+        .await?;
+        restore_on_client(client, params).await
+    })
+    .await
+    .map_err(|_| AppError::Network("放回原处超时，请检查网络和代理设置".into()))?
+}
+
+pub struct ImapEmptyTrashParams {
+    pub cached_trash_mailbox: Option<String>,
+    pub provider: ProviderKind,
+    pub email: String,
+    pub host: String,
+    pub port: u16,
+    pub use_tls: bool,
+    pub auth: ImapAuth,
+    pub proxy: Option<ProxyConfig>,
+}
+
+async fn empty_trash_on_client<T: Transport>(
+    client: Client<T>,
+    p: &ImapEmptyTrashParams,
+) -> AppResult<u32> {
+    let mut session = login(client, p.provider, &p.email, &p.auth).await?;
+    let protocol_error = |e| diagnostic(p.provider, e, false);
+    let result: AppResult<u32> = async {
+        let Some((_trash_mailbox, mailbox)) = select_mailbox_rw(
+            &mut session,
+            FolderKind::Trash,
+            p.cached_trash_mailbox.as_deref(),
+        )
+        .await
+        .map_err(protocol_error)?
+        else {
+            return Ok(0);
+        };
+        if mailbox.exists == 0 {
+            return Ok(0);
+        }
+        {
+            let stream = session
+                .store("1:*", "+FLAGS.SILENT (\\Deleted)")
+                .await
+                .map_err(protocol_error)?;
+            futures::pin_mut!(stream);
+            while stream.try_next().await.map_err(protocol_error)?.is_some() {}
+        }
+        {
+            let stream = session.expunge().await.map_err(protocol_error)?;
+            futures::pin_mut!(stream);
+            while stream.try_next().await.map_err(protocol_error)?.is_some() {}
+        }
+        Ok(mailbox.exists)
+    }
+    .await;
+    let logout = session.logout().await;
+    let count = result?;
+    let _ = logout;
+    Ok(count)
+}
+
+/// Permanently empty all messages in the remote Trash mailbox.
+pub async fn empty_imap_trash(params: &ImapEmptyTrashParams) -> AppResult<u32> {
+    timeout(Duration::from_secs(90), async {
+        let client = connect(
+            &params.host,
+            params.port,
+            params.use_tls,
+            params.proxy.as_ref(),
+        )
+        .await?;
+        empty_trash_on_client(client, params).await
+    })
+    .await
+    .map_err(|_| AppError::Network("清空回收站超时，请检查网络和代理设置".into()))?
 }
 
 #[cfg(test)]
@@ -1310,5 +1518,200 @@ mod tests {
         server.await.unwrap();
         assert!(matches!(err, AppError::Imap(_)));
         assert!(err.to_string().contains("UID"));
+    }
+
+    fn restore_params(
+        target_folder: FolderKind,
+        cached_trash_mailbox: Option<&str>,
+        cached_target_mailbox: Option<&str>,
+        uid_validity: u32,
+        uid: u32,
+    ) -> ImapRestoreParams {
+        ImapRestoreParams {
+            target_folder,
+            cached_trash_mailbox: cached_trash_mailbox.map(str::to_owned),
+            cached_target_mailbox: cached_target_mailbox.map(str::to_owned),
+            uid_validity,
+            uid,
+            provider: ProviderKind::Netease163,
+            email: "u@test".into(),
+            host: "localhost".into(),
+            port: 993,
+            use_tls: true,
+            auth: ImapAuth::Password("test".into()),
+            proxy: None,
+        }
+    }
+
+    fn empty_trash_params(cached_trash_mailbox: Option<&str>) -> ImapEmptyTrashParams {
+        ImapEmptyTrashParams {
+            cached_trash_mailbox: cached_trash_mailbox.map(str::to_owned),
+            provider: ProviderKind::Netease163,
+            email: "u@test".into(),
+            host: "localhost".into(),
+            port: 993,
+            use_tls: true,
+            auth: ImapAuth::Password("test".into()),
+            proxy: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn restore_moves_from_trash_via_uid_move() {
+        let commands = vec![
+            (
+                "SELECT \"Deleted Messages\"",
+                "* 2 EXISTS\r\n* OK [UIDVALIDITY 15] valid\r\n".into(),
+            ),
+            (
+                "CAPABILITY",
+                "* CAPABILITY IMAP4rev1 MOVE UIDPLUS\r\n".into(),
+            ),
+            ("LIST \"\" *", "* LIST (\\Junk) \"/\" \"Spam\"\r\n".into()),
+            ("UID MOVE 77 \"Spam\"", String::new()),
+        ];
+        let (client, server) = mock_server(commands).await;
+        let restored = timeout(
+            Duration::from_secs(5),
+            restore_on_client(
+                client,
+                &restore_params(FolderKind::Junk, Some("Deleted Messages"), None, 15, 77),
+            ),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        server.await.unwrap();
+        assert_eq!(restored, FolderKind::Junk);
+    }
+
+    #[tokio::test]
+    async fn restore_falls_back_to_inbox_when_target_unavailable() {
+        let commands = vec![
+            (
+                "SELECT \"Trash\"",
+                "* 1 EXISTS\r\n* OK [UIDVALIDITY 15] valid\r\n".into(),
+            ),
+            (
+                "CAPABILITY",
+                "* CAPABILITY IMAP4rev1 MOVE UIDPLUS\r\n".into(),
+            ),
+            ("LIST \"\" *", "* LIST (\\Trash) \"/\" \"Trash\"\r\n".into()),
+            ("UID MOVE 77 \"INBOX\"", String::new()),
+        ];
+        let (client, server) = mock_server(commands).await;
+        let restored = timeout(
+            Duration::from_secs(5),
+            restore_on_client(
+                client,
+                &restore_params(FolderKind::Junk, Some("Trash"), None, 15, 77),
+            ),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        server.await.unwrap();
+        assert_eq!(restored, FolderKind::Inbox);
+    }
+
+    #[tokio::test]
+    async fn restore_uses_copy_store_expunge_when_move_unsupported() {
+        let commands = vec![
+            (
+                "SELECT \"Trash\"",
+                "* 2 EXISTS\r\n* OK [UIDVALIDITY 15] valid\r\n".into(),
+            ),
+            ("CAPABILITY", "* CAPABILITY IMAP4rev1 UIDPLUS\r\n".into()),
+            ("UID COPY 77 \"INBOX\"", String::new()),
+            ("UID STORE 77 +FLAGS.SILENT (\\Deleted)", String::new()),
+            ("UID EXPUNGE 77", "* 1 EXPUNGE\r\n".into()),
+        ];
+        let (client, server) = mock_server(commands).await;
+        let restored = timeout(
+            Duration::from_secs(5),
+            restore_on_client(
+                client,
+                &restore_params(FolderKind::Inbox, Some("Trash"), None, 15, 77),
+            ),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        server.await.unwrap();
+        assert_eq!(restored, FolderKind::Inbox);
+    }
+
+    #[tokio::test]
+    async fn restore_refuses_on_uidvalidity_mismatch() {
+        let commands = vec![(
+            "SELECT \"Trash\"",
+            "* 2 EXISTS\r\n* OK [UIDVALIDITY 20] valid\r\n".into(),
+        )];
+        let (client, server) = mock_server(commands).await;
+        let err = timeout(
+            Duration::from_secs(5),
+            restore_on_client(
+                client,
+                &restore_params(FolderKind::Inbox, Some("Trash"), None, 15, 77),
+            ),
+        )
+        .await
+        .unwrap()
+        .unwrap_err();
+        server.await.unwrap();
+        assert!(matches!(err, AppError::Imap(_)));
+        assert!(err.to_string().contains("放回原处"));
+    }
+
+    #[tokio::test]
+    async fn empty_trash_marks_deleted_and_expunges() {
+        let commands = vec![
+            (
+                "SELECT \"Deleted Items\"",
+                "* 5 EXISTS\r\n* OK [UIDVALIDITY 12] valid\r\n".into(),
+            ),
+            ("STORE 1:* +FLAGS.SILENT (\\Deleted)", String::new()),
+            ("EXPUNGE", "* 1 EXPUNGE\r\n".into()),
+        ];
+        let (client, server) = mock_server(commands).await;
+        let deleted = timeout(
+            Duration::from_secs(5),
+            empty_trash_on_client(client, &empty_trash_params(Some("Deleted Items"))),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        server.await.unwrap();
+        assert_eq!(deleted, 5);
+    }
+
+    #[tokio::test]
+    async fn empty_trash_returns_zero_when_empty_or_missing() {
+        let empty_commands = vec![(
+            "SELECT \"Trash\"",
+            "* 0 EXISTS\r\n* OK [UIDVALIDITY 12] valid\r\n".into(),
+        )];
+        let (client, server) = mock_server(empty_commands).await;
+        let deleted = timeout(
+            Duration::from_secs(5),
+            empty_trash_on_client(client, &empty_trash_params(Some("Trash"))),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        server.await.unwrap();
+        assert_eq!(deleted, 0);
+
+        let missing_commands = vec![("LIST \"\" *", "* LIST () \"/\" \"INBOX\"\r\n".into())];
+        let (client, server) = mock_server(missing_commands).await;
+        let deleted = timeout(
+            Duration::from_secs(5),
+            empty_trash_on_client(client, &empty_trash_params(None)),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        server.await.unwrap();
+        assert_eq!(deleted, 0);
     }
 }
