@@ -15,6 +15,7 @@ import com.maildock.android.ui.model.ProviderGroupId
 import com.maildock.android.ui.model.shouldTriggerOnDemandSync
 import com.maildock.android.ui.util.attachmentsRootDir
 import com.maildock.android.ui.util.clearAttachmentBitmapCache
+import com.maildock.android.ui.util.folderLabel
 import com.maildock.android.ui.util.normalizeSenderRuleList
 import com.maildock.android.ui.util.toggleMutedSenderLists
 import com.maildock.android.ui.util.toggleVipSenderLists
@@ -57,6 +58,18 @@ fun applyMessageReadState(
         }
     }
     return state.copy(messages = updatedMessages)
+}
+
+fun formatRestoreMessageFeedback(result: FfiRestoreMessageResult): String =
+    "已放回原处（${folderLabel(result.restoredFolder)}）"
+
+fun formatEmptyTrashFeedback(result: FfiEmptyTrashResult): String = when {
+    result.failedAccounts.isNotEmpty() ->
+        "已清空 ${result.deletedCount} 封，部分账号失败：${result.failedAccounts.first()}"
+    result.deletedCount > 0u ->
+        "已清空回收站（共删除 ${result.deletedCount} 封邮件）"
+    else ->
+        "回收站已是空的"
 }
 
 data class FilesUiState(
@@ -149,6 +162,9 @@ class MailDockViewModel(application: Application) : AndroidViewModel(application
 
     private val _syncingAccountIds = MutableStateFlow<Set<String>>(emptySet())
     val syncingAccountIds = _syncingAccountIds.asStateFlow()
+
+    private val _isEmptyingTrash = MutableStateFlow(false)
+    val isEmptyingTrash = _isEmptyingTrash.asStateFlow()
 
     private val _mobilePrefs = MutableStateFlow(readMobilePrefs())
     val mobilePrefs = _mobilePrefs.asStateFlow()
@@ -537,6 +553,41 @@ class MailDockViewModel(application: Application) : AndroidViewModel(application
             }.onFailure { err ->
                 refreshInboxSilently()
                 emitSnackbar(friendlyError(err))
+            }
+        }
+    }
+
+    fun restoreMessage(messageId: String) {
+        _inboxState.update { state ->
+            state.copy(messages = state.messages.filterNot { it.id == messageId })
+        }
+        viewModelScope.launch {
+            runCatching {
+                repository.restoreMessage(messageId)
+            }.onSuccess { result ->
+                emitSnackbar(formatRestoreMessageFeedback(result))
+            }.onFailure { err ->
+                refreshInboxSilently()
+                emitSnackbar(friendlyError(err))
+            }
+        }
+    }
+
+    fun emptyTrashCurrentScope() {
+        if (_isEmptyingTrash.value) return
+        viewModelScope.launch {
+            _isEmptyingTrash.value = true
+            try {
+                val (accountId, providers) = _inboxState.value.scope.toQueryParams()
+                val result = repository.emptyTrash(accountId, providers)
+                loadInboxPage(reset = true, checkOnDemandSync = false)
+                emitSnackbar(formatEmptyTrashFeedback(result))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                emitSnackbar(friendlyError(e))
+            } finally {
+                _isEmptyingTrash.value = false
             }
         }
     }
