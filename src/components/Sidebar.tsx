@@ -94,7 +94,7 @@ const MORE_FOLDER_ITEMS: {
   { id: "junk", label: "垃圾邮件", Icon: ShieldAlert },
   { id: "sent", label: "已发送", Icon: Send },
   { id: "drafts", label: "草稿箱", Icon: FileEdit },
-  { id: "trash", label: "已删除邮件", Icon: Trash2 },
+  { id: "trash", label: "回收站", Icon: Trash2 },
 ];
 
 function readCollapsedGroups(): Record<string, boolean> {

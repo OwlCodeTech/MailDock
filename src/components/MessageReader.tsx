@@ -26,6 +26,7 @@ import {
   RefreshCw,
   Reply,
   ReplyAll,
+  RotateCcw,
   Star,
   Sun,
   Trash2,
@@ -40,7 +41,11 @@ import {
   isOtpFresh,
 } from "../lib/format";
 import { copyToClipboard } from "../lib/tauri";
-import type { AttachmentFileKind, MessageDetail } from "../types";
+import type {
+  AttachmentFileKind,
+  MessageDetail,
+  MessageSummary,
+} from "../types";
 
 interface MessageReaderProps {
   detail: MessageDetail | null;
@@ -60,6 +65,7 @@ interface MessageReaderProps {
   onReplyAll: (detail: MessageDetail) => void;
   onForward: (detail: MessageDetail) => void;
   onDelete: (detail: MessageDetail) => void;
+  onRestoreMessage?: (message: MessageSummary) => void;
   onClose: () => void;
   onCopyOtp: (code: string) => Promise<void>;
   onOpenExternalUrl: (url: string) => Promise<void>;
@@ -114,6 +120,7 @@ export function MessageReader({
   onReplyAll,
   onForward,
   onDelete,
+  onRestoreMessage,
   onClose,
   onCopyOtp,
   onOpenExternalUrl,
@@ -378,6 +385,19 @@ export function MessageReader({
           </button>
 
           <span className="mx-1 h-4 w-px shrink-0 bg-[var(--border-hairline)]" />
+
+          {summary.folder === "trash" && onRestoreMessage && (
+            <button
+              type="button"
+              onClick={() => onRestoreMessage(summary)}
+              title="放回原处"
+              aria-label="放回原处"
+              className="focus-accent inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs font-medium text-[var(--text-secondary)] transition-colors duration-150 hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              <span>放回原处</span>
+            </button>
+          )}
 
           <button
             type="button"

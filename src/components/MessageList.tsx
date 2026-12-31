@@ -30,6 +30,7 @@ import {
   RefreshCw,
   Reply,
   ReplyAll,
+  RotateCcw,
   Search,
   Settings2,
   ShieldAlert,
@@ -80,6 +81,7 @@ interface MessageListProps {
   isLoadingMore: boolean;
   hasMore: boolean;
   isSyncing: boolean;
+  isEmptyingTrash?: boolean;
   onSearchChange: (value: string) => void;
   onSelectCategory: (category: MailCategory | null) => void;
   onSelectMessage: (message: MessageSummary) => void;
@@ -90,6 +92,8 @@ interface MessageListProps {
   onReplyAllMessage: (message: MessageSummary) => void;
   onForwardMessage: (message: MessageSummary) => void;
   onDeleteMessage: (message: MessageSummary) => void;
+  onRestoreMessage: (message: MessageSummary) => void;
+  onEmptyTrash?: () => void;
   onFilterBySender: (fromEmail: string) => void;
   onCopySenderEmail: (fromEmail: string) => void;
   onToggleVipSender: (fromEmail: string) => void;
@@ -142,6 +146,7 @@ export const MessageList = forwardRef<HTMLInputElement, MessageListProps>(
       isLoadingMore,
       hasMore,
       isSyncing,
+      isEmptyingTrash = false,
       onSearchChange,
       onSelectCategory,
       onSelectMessage,
@@ -152,6 +157,8 @@ export const MessageList = forwardRef<HTMLInputElement, MessageListProps>(
       onReplyAllMessage,
       onForwardMessage,
       onDeleteMessage,
+      onRestoreMessage,
+      onEmptyTrash,
       onFilterBySender,
       onCopySenderEmail,
       onToggleVipSender,
@@ -371,16 +378,41 @@ export const MessageList = forwardRef<HTMLInputElement, MessageListProps>(
             </span>
           </div>
 
-          <button
-            type="button"
-            onClick={onMarkAllRead}
-            disabled={!hasUnreadInList || accounts.length === 0}
-            title="将当前视图的邮件全部标记为已读"
-            className="focus-accent inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-xs font-medium text-[var(--text-muted)] transition-colors duration-150 hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-35"
-          >
-            <CheckCheck className="h-3.5 w-3.5" />
-            <span>全部已读</span>
-          </button>
+          <div className="flex shrink-0 items-center gap-1">
+            {quickView === "folder" &&
+              activeFolder === "trash" &&
+              onEmptyTrash && (
+                <button
+                  type="button"
+                  onClick={onEmptyTrash}
+                  disabled={
+                    accounts.length === 0 ||
+                    messages.length === 0 ||
+                    isEmptyingTrash
+                  }
+                  title="彻底清空当前范围回收站中的全部邮件"
+                  className="focus-accent inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-xs font-medium text-[var(--text-muted)] transition-colors duration-150 hover:bg-rose-500/10 hover:text-rose-600 disabled:cursor-not-allowed disabled:opacity-35 dark:hover:text-rose-400"
+                >
+                  {isEmptyingTrash ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Trash2 className="h-3.5 w-3.5" />
+                  )}
+                  <span>{isEmptyingTrash ? "清空中..." : "清空回收站"}</span>
+                </button>
+              )}
+
+            <button
+              type="button"
+              onClick={onMarkAllRead}
+              disabled={!hasUnreadInList || accounts.length === 0}
+              title="将当前视图的邮件全部标记为已读"
+              className="focus-accent inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-xs font-medium text-[var(--text-muted)] transition-colors duration-150 hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-35"
+            >
+              <CheckCheck className="h-3.5 w-3.5" />
+              <span>全部已读</span>
+            </button>
+          </div>
         </div>
 
         {/* Search & Streamlined Category Filter Strip */}
@@ -1252,6 +1284,24 @@ export const MessageList = forwardRef<HTMLInputElement, MessageListProps>(
             })()}
 
             <div className="my-1 h-px bg-[var(--border-hairline)]" />
+
+            {contextMenu.message.folder === "trash" && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  const target = contextMenu.message;
+                  setContextMenu(null);
+                  onRestoreMessage(target);
+                }}
+                className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-hover)]"
+              >
+                <span className="inline-flex items-center gap-2">
+                  <RotateCcw className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+                  <span>放回原处</span>
+                </span>
+              </button>
+            )}
 
             <button
               type="button"

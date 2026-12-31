@@ -81,7 +81,7 @@ export const FOLDER_META: Record<FolderKind, FolderMeta> = {
   junk: { label: "垃圾邮件", shortLabel: "垃圾邮件" },
   sent: { label: "已发送", shortLabel: "已发送" },
   drafts: { label: "草稿箱", shortLabel: "草稿箱" },
-  trash: { label: "已删除邮件", shortLabel: "已删除" },
+  trash: { label: "回收站", shortLabel: "回收站" },
 };
 
 export const FOLDER_LABELS: Record<FolderKind, string> = {

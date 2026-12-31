@@ -12,7 +12,9 @@ import { VaultPanel } from "./components/VaultPanel";
 import {
   DEFAULT_FOLDER_COUNTS,
   FOLDER_LABELS,
+  FOLDER_META,
   formatByteSize,
+  getProviderGroupMeta,
 } from "./lib/format";
 import {
   toggleMutedSenderLists,
@@ -28,6 +30,7 @@ import {
   deleteLocalAttachmentFile,
   deleteMessage,
   downloadAttachment,
+  emptyTrash,
   formatError,
   getFolderCounts,
   getMessageDetail,
@@ -46,6 +49,7 @@ import {
   onSyncStatus,
   openExternalUrl,
   openLocalAttachment,
+  restoreMessage,
   revealLocalAttachment,
   syncAccountNow,
   syncAllNow,
@@ -254,6 +258,8 @@ export default function App() {
   const [pendingPermanentDelete, setPendingPermanentDelete] =
     useState<MessageSummary | null>(null);
   const [permanentDeleting, setPermanentDeleting] = useState(false);
+  const [pendingEmptyTrash, setPendingEmptyTrash] = useState(false);
+  const [isEmptyingTrash, setIsEmptyingTrash] = useState(false);
 
   // Toasts
   const [toasts, setToasts] = useState<ToastItem[]>([]);
@@ -1490,6 +1496,125 @@ export default function App() {
     pushToast,
   ]);
 
+  const handleRestoreMessage = useCallback(
+    async (msg: MessageSummary) => {
+      if (!isTauriRuntime()) return;
+      const previousMessages = messages;
+      const wasSelected = selectedMessageId === msg.id;
+
+      if (quickView === "folder" && activeFolder === "trash") {
+        setMessages((prev) => prev.filter((item) => item.id !== msg.id));
+      }
+      if (wasSelected) {
+        setSelectedMessageId(null);
+        setMessageDetail(null);
+        setDetailError(null);
+      }
+
+      try {
+        const res = await restoreMessage(msg.id);
+        const restoredLabel =
+          FOLDER_META[res.restoredFolder]?.label ?? res.restoredFolder;
+        pushToast({
+          kind: "success",
+          title: `已放回原处（${restoredLabel}）`,
+        });
+        await Promise.all([
+          refreshAccounts(),
+          refreshFolderCounts(),
+          refreshMessages(true),
+        ]);
+      } catch (err) {
+        setMessages(previousMessages);
+        pushToast({
+          kind: "error",
+          title: "放回原处失败",
+          description: formatError(err),
+        });
+        void Promise.all([
+          refreshAccounts(),
+          refreshFolderCounts(),
+          refreshMessages(true),
+        ]);
+      }
+    },
+    [
+      messages,
+      selectedMessageId,
+      quickView,
+      activeFolder,
+      refreshAccounts,
+      refreshFolderCounts,
+      refreshMessages,
+      pushToast,
+    ]
+  );
+
+  const handleConfirmEmptyTrash = useCallback(async () => {
+    if (!pendingEmptyTrash || isEmptyingTrash || !isTauriRuntime()) {
+      return;
+    }
+    setIsEmptyingTrash(true);
+    try {
+      const { accountId, providers } = getScopeQueryParams(viewScope);
+      const res = await emptyTrash(accountId, providers);
+      const selectedWasInTrash =
+        messageDetail?.summary.folder === "trash" ||
+        (selectedMessageId !== null &&
+          messages.some(
+            (item) => item.id === selectedMessageId && item.folder === "trash"
+          ));
+      if (selectedWasInTrash) {
+        setSelectedMessageId(null);
+        setMessageDetail(null);
+        setDetailError(null);
+      }
+      setPendingEmptyTrash(false);
+      await Promise.all([
+        refreshAccounts(),
+        refreshFolderCounts(),
+        refreshMessages(),
+      ]);
+      if (res.failedAccounts.length > 0) {
+        pushToast(
+          {
+            kind: "error",
+            title:
+              res.deletedCount > 0
+                ? `已清空部分回收站（共删除 ${res.deletedCount} 封邮件）`
+                : "清空回收站部分失败",
+            description: `以下账号同步失败：${res.failedAccounts.join("、")}`,
+          },
+          4500
+        );
+      } else {
+        pushToast({
+          kind: "success",
+          title: `已清空回收站（共删除 ${res.deletedCount} 封邮件）`,
+        });
+      }
+    } catch (err) {
+      pushToast({
+        kind: "error",
+        title: "清空回收站失败",
+        description: formatError(err),
+      });
+    } finally {
+      setIsEmptyingTrash(false);
+    }
+  }, [
+    pendingEmptyTrash,
+    isEmptyingTrash,
+    viewScope,
+    messageDetail,
+    selectedMessageId,
+    messages,
+    refreshAccounts,
+    refreshFolderCounts,
+    refreshMessages,
+    pushToast,
+  ]);
+
   const handleFilterBySender = useCallback((fromEmail: string) => {
     setWorkspaceMode("mail");
     setSearchQuery(fromEmail);
@@ -1908,7 +2033,8 @@ export default function App() {
         accountModalOpen ||
         settingsModalOpen ||
         composeOpen ||
-        pendingPermanentDelete !== null;
+        pendingPermanentDelete !== null ||
+        pendingEmptyTrash;
 
       const activeEl = document.activeElement as HTMLElement | null;
       const activeTag = activeEl?.tagName;
@@ -1921,6 +2047,13 @@ export default function App() {
       );
 
       if (e.key === "Escape") {
+        if (pendingEmptyTrash) {
+          if (!isEmptyingTrash) {
+            e.preventDefault();
+            setPendingEmptyTrash(false);
+          }
+          return;
+        }
         if (pendingPermanentDelete) {
           if (!permanentDeleting) {
             e.preventDefault();
@@ -2084,6 +2217,8 @@ export default function App() {
     composeOpen,
     pendingPermanentDelete,
     permanentDeleting,
+    pendingEmptyTrash,
+    isEmptyingTrash,
     messages,
     selectedMessageId,
     messageDetail,
@@ -2143,6 +2278,13 @@ export default function App() {
       ]);
     }
   }, [refreshAccounts, refreshFolderCounts, refreshMessages]);
+
+  const emptyTrashScopeLabel =
+    viewScope.kind === "account"
+      ? accounts.find((a) => a.id === viewScope.accountId)?.label ?? "当前邮箱"
+      : viewScope.kind === "provider"
+        ? getProviderGroupMeta(viewScope.groupId).label
+        : "全部邮箱";
 
   return (
     <div
@@ -2258,6 +2400,7 @@ export default function App() {
             isLoadingMore={loadingMoreMessages}
             hasMore={hasMoreMessages}
             isSyncing={anySyncing}
+            isEmptyingTrash={isEmptyingTrash}
             onSearchChange={setSearchQuery}
             onSelectCategory={setActiveCategory}
             onSelectMessage={handleSelectMessage}
@@ -2278,6 +2421,8 @@ export default function App() {
               void handleOpenComposeForSummary("forward", msg)
             }
             onDeleteMessage={(msg) => void handleRequestDeleteMessage(msg)}
+            onRestoreMessage={(msg) => void handleRestoreMessage(msg)}
+            onEmptyTrash={() => setPendingEmptyTrash(true)}
             onFilterBySender={handleFilterBySender}
             onCopySenderEmail={(email) =>
               void handleCopyLabeledText("发件人地址", email)
@@ -2378,6 +2523,7 @@ export default function App() {
                 onDelete={(detail) =>
                   void handleRequestDeleteMessage(detail.summary)
                 }
+                onRestoreMessage={(msg) => void handleRestoreMessage(msg)}
                 onClose={handleCloseReader}
                 onCopyOtp={handleCopyOtp}
                 onOpenExternalUrl={handleOpenExternalUrl}
@@ -2572,6 +2718,68 @@ export default function App() {
                   <Trash2 className="h-3.5 w-3.5" />
                 )}
                 <span>{permanentDeleting ? "删除中..." : "彻底删除"}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Empty Trash Confirmation Modal */}
+      {pendingEmptyTrash && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-[2px]"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget && !isEmptyingTrash) {
+              setPendingEmptyTrash(false);
+            }
+          }}
+        >
+          <div className="w-full max-w-[420px] overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] shadow-2xl">
+            <div className="flex items-start justify-between gap-3 px-5 pt-5 pb-3">
+              <div className="flex items-start gap-3">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-rose-500/12 text-rose-600 dark:text-rose-400">
+                  <AlertTriangle className="h-4.5 w-4.5" />
+                </div>
+                <div>
+                  <h3 className="text-[14.5px] font-semibold text-[var(--text-primary)]">
+                    清空回收站
+                  </h3>
+                  <p className="mt-1 text-xs leading-relaxed text-[var(--text-muted)]">
+                    确定彻底清空「{emptyTrashScopeLabel} · 回收站」吗？将同步永久删除邮箱服务器回收站中的全部邮件，删除后无法恢复。
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPendingEmptyTrash(false)}
+                disabled={isEmptyingTrash}
+                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] disabled:opacity-40"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 border-t border-[var(--border-hairline)] bg-[var(--surface-rail)]/65 px-5 py-3">
+              <button
+                type="button"
+                onClick={() => setPendingEmptyTrash(false)}
+                disabled={isEmptyingTrash}
+                className="inline-flex h-8 items-center rounded-lg px-3 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] disabled:opacity-50"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleConfirmEmptyTrash()}
+                disabled={isEmptyingTrash}
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-rose-600 px-3.5 text-xs font-medium text-white transition-colors hover:bg-rose-700 disabled:opacity-50"
+              >
+                {isEmptyingTrash ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Trash2 className="h-3.5 w-3.5" />
+                )}
+                <span>{isEmptyingTrash ? "清空中..." : "彻底清空"}</span>
               </button>
             </div>
           </div>
