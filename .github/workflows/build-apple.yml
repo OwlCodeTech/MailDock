@@ -1,0 +1,142 @@
+name: Build Apple Native Suite
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - "feat/apple*"
+      - "**/feat-apple*"
+    tags:
+      - "v*"
+
+jobs:
+  build-apple:
+    runs-on: macos-15
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Rust stable with Apple targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim,aarch64-apple-darwin,x86_64-apple-darwin
+
+      - name: Cache Cargo dependencies
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> target"
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Build Rust UniFFI XCFramework and Swift bindings
+        run: bash scripts/build-apple-rust.sh --release
+
+      - name: Generate Xcode project via XcodeGen
+        run: |
+          cd apple
+          xcodegen generate
+
+      - name: Run macOS Shared Unit Tests
+        run: |
+          xcodebuild test \
+            -project apple/MailDock.xcodeproj \
+            -scheme MailDock-macOS \
+            -destination 'platform=macOS' \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Build macOS Universal .app and package .dmg
+        run: |
+          set -euo pipefail
+          SYMROOT_DIR="$PWD/apple/build"
+          xcodebuild build \
+            -project apple/MailDock.xcodeproj \
+            -scheme MailDock-macOS \
+            -configuration Release \
+            -destination 'generic/platform=macOS' \
+            ARCHS='arm64 x86_64' \
+            ONLY_ACTIVE_ARCH=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            SYMROOT="$SYMROOT_DIR"
+
+          rm -rf "$SYMROOT_DIR/dmg-staging" "$SYMROOT_DIR/MailDock-v1.0.0-macos-universal.dmg"
+          mkdir -p "$SYMROOT_DIR/dmg-staging"
+          cp -R "$SYMROOT_DIR/Release/MailDock-macOS.app" "$SYMROOT_DIR/dmg-staging/MailDock.app"
+          ln -s /Applications "$SYMROOT_DIR/dmg-staging/Applications"
+          hdiutil create \
+            -volname "MailDock" \
+            -srcfolder "$SYMROOT_DIR/dmg-staging" \
+            -ov \
+            -format UDZO \
+            "$SYMROOT_DIR/MailDock-v1.0.0-macos-universal.dmg"
+
+      - name: Compile-verify iPhone on iOS Simulator
+        run: |
+          xcodebuild build \
+            -project apple/MailDock.xcodeproj \
+            -scheme MailDock-iPhone \
+            -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' \
+            ARCHS='arm64' \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Build iPhone iOS .app and unsigned .ipa
+        run: |
+          set -euo pipefail
+          SYMROOT_DIR="$PWD/apple/build"
+          xcodebuild build \
+            -project apple/MailDock.xcodeproj \
+            -scheme MailDock-iPhone \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            SYMROOT="$SYMROOT_DIR"
+
+          rm -rf "$SYMROOT_DIR/ipa-iphone" "$SYMROOT_DIR/MailDock-v1.0.0-iphone-unsigned.ipa"
+          mkdir -p "$SYMROOT_DIR/ipa-iphone/Payload"
+          cp -R "$SYMROOT_DIR/Release-iphoneos/MailDock-iPhone.app" "$SYMROOT_DIR/ipa-iphone/Payload/"
+          (cd "$SYMROOT_DIR/ipa-iphone" && zip -qr "$SYMROOT_DIR/MailDock-v1.0.0-iphone-unsigned.ipa" Payload)
+
+      - name: Build iPad iPadOS .app and unsigned .ipa
+        run: |
+          set -euo pipefail
+          SYMROOT_DIR="$PWD/apple/build"
+          xcodebuild build \
+            -project apple/MailDock.xcodeproj \
+            -scheme MailDock-iPad \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            SYMROOT="$SYMROOT_DIR"
+
+          rm -rf "$SYMROOT_DIR/ipa-ipad" "$SYMROOT_DIR/MailDock-v1.0.0-ipad-unsigned.ipa"
+          mkdir -p "$SYMROOT_DIR/ipa-ipad/Payload"
+          cp -R "$SYMROOT_DIR/Release-iphoneos/MailDock-iPad.app" "$SYMROOT_DIR/ipa-ipad/Payload/"
+          (cd "$SYMROOT_DIR/ipa-ipad" && zip -qr "$SYMROOT_DIR/MailDock-v1.0.0-ipad-unsigned.ipa" Payload)
+
+      - name: Upload macOS Universal DMG artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: maildock-macos-universal
+          path: apple/build/MailDock-v1.0.0-macos-universal.dmg
+          if-no-files-found: error
+
+      - name: Upload iPhone unsigned IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: maildock-iphone-unsigned
+          path: apple/build/MailDock-v1.0.0-iphone-unsigned.ipa
+          if-no-files-found: error
+
+      - name: Upload iPad unsigned IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: maildock-ipad-unsigned
+          path: apple/build/MailDock-v1.0.0-ipad-unsigned.ipa
+          if-no-files-found: error
