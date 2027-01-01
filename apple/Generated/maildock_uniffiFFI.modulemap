@@ -1,0 +1,4 @@
+module maildock_uniffiFFI {
+    header "maildock_uniffiFFI.h"
+    export *
+}

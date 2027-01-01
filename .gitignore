@@ -8,6 +8,9 @@ dist-ssr/
 /target/
 src-tauri/target/
 src-tauri/gen/
+apple/Frameworks/
+apple/MailDock.xcodeproj/
+apple/build/
 
 # Local SQLite databases & secrets
 *.db
