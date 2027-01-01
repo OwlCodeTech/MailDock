@@ -74,6 +74,8 @@ public actor MessageReadStateCoordinator {
     }
 }
 
+extension MailDockCore: @unchecked Sendable {}
+
 /// Async Swift actor wrapping `MailDockCore` on a dedicated blocking I/O dispatch queue.
 public actor MailDockCoreClient {
     public static let oauthRedirectUri = "maildock://oauth/callback"
