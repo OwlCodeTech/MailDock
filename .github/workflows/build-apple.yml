@@ -45,7 +45,8 @@ jobs:
             -project apple/MailDock.xcodeproj \
             -scheme MailDock-macOS \
             -destination 'platform=macOS' \
-            CODE_SIGNING_ALLOWED=NO
+            CODE_SIGN_IDENTITY="-" \
+            CODE_SIGNING_REQUIRED=NO
 
       - name: Build macOS Universal .app and package .dmg
         run: |
@@ -58,7 +59,8 @@ jobs:
             -destination 'generic/platform=macOS' \
             ARCHS='arm64 x86_64' \
             ONLY_ACTIVE_ARCH=NO \
-            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGN_IDENTITY="-" \
+            CODE_SIGNING_REQUIRED=NO \
             SYMROOT="$SYMROOT_DIR"
 
           rm -rf "$SYMROOT_DIR/dmg-staging" "$SYMROOT_DIR/MailDock-v1.0.0-macos-universal.dmg"

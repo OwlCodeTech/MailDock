@@ -188,12 +188,6 @@ targets:
         BUNDLE_LOADER: "$(TEST_HOST)"
         GENERATE_INFOPLIST_FILE: YES
         ENABLE_TESTING_SEARCH_PATHS: YES
-        SWIFT_INCLUDE_PATHS:
-          - "$(inherited)"
-          - "$(PROJECT_DIR)/Frameworks/MailDockCoreFFI.xcframework/macos-arm64_x86_64/Headers"
-        HEADER_SEARCH_PATHS:
-          - "$(inherited)"
-          - "$(PROJECT_DIR)/Frameworks/MailDockCoreFFI.xcframework/macos-arm64_x86_64/Headers"
 
 schemes:
   MailDock-iPhone:
