@@ -100,7 +100,7 @@ class FormattersTest {
         assertEquals("垃圾邮件", folderLabel(FfiFolderKind.JUNK))
         assertEquals("已发送", folderLabel(FfiFolderKind.SENT))
         assertEquals("草稿箱", folderLabel(FfiFolderKind.DRAFTS))
-        assertEquals("已删除邮件", folderLabel(FfiFolderKind.TRASH))
+        assertEquals("回收站", folderLabel(FfiFolderKind.TRASH))
     }
 
     @Test

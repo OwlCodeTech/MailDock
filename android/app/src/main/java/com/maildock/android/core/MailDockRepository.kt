@@ -176,6 +176,23 @@ class MailDockRepository internal constructor(
         }
     }
 
+    suspend fun restoreMessage(messageId: String): FfiRestoreMessageResult = io {
+        this.restoreMessage(messageId).also {
+            refreshMail()
+            _mailUpdates.tryEmit(1)
+        }
+    }
+
+    suspend fun emptyTrash(
+        accountId: String? = null,
+        providers: List<FfiProviderKind>? = null,
+    ): FfiEmptyTrashResult = io {
+        this.emptyTrash(accountId, providers).also {
+            refreshMail()
+            _mailUpdates.tryEmit(1)
+        }
+    }
+
     // Serialize WorkManager, service and screen syncs. Deliver claimed OTPs and new mails before leaving IO,
     // even if the requesting screen disappears while Rust is blocking.
     private suspend fun <T> sync(

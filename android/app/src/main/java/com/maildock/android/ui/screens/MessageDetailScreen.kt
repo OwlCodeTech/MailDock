@@ -45,6 +45,7 @@ import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.MarkEmailUnread
 import androidx.compose.material.icons.outlined.OpenInBrowser
 import androidx.compose.material.icons.outlined.OpenInNew
+import androidx.compose.material.icons.outlined.RestoreFromTrash
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material.icons.outlined.Visibility
@@ -240,6 +241,18 @@ fun MessageDetailScreen(
                             Icon(
                                 imageVector = if (htmlMode) Icons.AutoMirrored.Outlined.Subject else Icons.Outlined.Code,
                                 contentDescription = if (htmlMode) "切回纯文本" else "查看原版 HTML",
+                            )
+                        }
+                    }
+                    if (current.summary.folder == FfiFolderKind.TRASH) {
+                        IconButton(onClick = {
+                            viewModel.restoreMessage(current.summary.id)
+                            onBack()
+                        }) {
+                            Icon(
+                                imageVector = Icons.Outlined.RestoreFromTrash,
+                                contentDescription = "放回原处",
+                                tint = MaterialTheme.colorScheme.primary,
                             )
                         }
                     }

@@ -43,6 +43,7 @@ import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.DoneAll
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.ErrorOutline
@@ -55,9 +56,11 @@ import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.material.icons.outlined.PersonSearch
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.RestoreFromTrash
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -65,6 +68,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -156,6 +160,7 @@ fun InboxScreen(
     val settings by viewModel.settings.collectAsState()
     val state by viewModel.inboxState.collectAsState()
     val isSyncing by viewModel.isSyncing.collectAsState()
+    val isEmptyingTrash by viewModel.isEmptyingTrash.collectAsState()
     val syncErrors by viewModel.syncErrors.collectAsState()
     val aliasDomains = settings?.aliasDomains.orEmpty()
     val nowSec = rememberNowSecTicker()
@@ -163,6 +168,7 @@ fun InboxScreen(
     var searchExpanded by remember { mutableStateOf(state.searchQuery.isNotEmpty()) }
     var actionSheetMessage by remember { mutableStateOf<FfiMessageSummary?>(null) }
     var pendingPermanentDeleteMessage by remember { mutableStateOf<FfiMessageSummary?>(null) }
+    var showEmptyTrashConfirm by remember { mutableStateOf(false) }
 
     val listState = rememberLazyListState()
     val shouldLoadMore by remember(state.messages.size, state.hasMore, state.isLoadingMore) {
@@ -293,6 +299,17 @@ fun InboxScreen(
                 thickness = 0.6.dp,
                 color = MailDockThemeTokens.colors.subtleBorder,
             )
+            if (state.viewMode == MailboxViewMode.MoreFolder(FfiFolderKind.TRASH)) {
+                TrashActionBanner(
+                    isEmpty = state.messages.isEmpty(),
+                    isEmptying = isEmptyingTrash,
+                    onRequestEmptyTrash = { showEmptyTrashConfirm = true },
+                )
+                HorizontalDivider(
+                    thickness = 0.6.dp,
+                    color = MailDockThemeTokens.colors.subtleBorder,
+                )
+            }
         }
 
         if (scopedErrors.isNotEmpty()) {
@@ -380,6 +397,9 @@ fun InboxScreen(
                                 },
                                 onRequestPermanentDelete = {
                                     pendingPermanentDeleteMessage = msg
+                                },
+                                onRestoreFromTrash = {
+                                    viewModel.restoreMessage(msg.id)
                                 },
                             )
                         }
@@ -476,12 +496,41 @@ fun InboxScreen(
                 actionSheetMessage = null
                 viewModel.toggleMutedSender(targetMsg.fromEmail)
             },
+            onRestoreFromTrash = {
+                actionSheetMessage = null
+                viewModel.restoreMessage(targetMsg.id)
+            },
             onDelete = {
                 actionSheetMessage = null
                 if (targetMsg.folder == FfiFolderKind.TRASH) {
                     pendingPermanentDeleteMessage = targetMsg
                 } else {
                     viewModel.deleteMessage(targetMsg.id)
+                }
+            },
+        )
+    }
+
+    if (showEmptyTrashConfirm) {
+        AlertDialog(
+            onDismissRequest = { showEmptyTrashConfirm = false },
+            title = { Text("清空回收站") },
+            text = {
+                Text("确定彻底清空「$scopeTitle · 回收站」吗？将同步永久删除邮箱服务器回收站中的全部邮件，删除后无法恢复。")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showEmptyTrashConfirm = false
+                        viewModel.emptyTrashCurrentScope()
+                    },
+                ) {
+                    Text("彻底清空", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showEmptyTrashConfirm = false }) {
+                    Text("取消")
                 }
             },
         )
@@ -558,6 +607,7 @@ private fun MessageQuickActionsSheet(
     onSearchSender: () -> Unit,
     onToggleVipSender: () -> Unit,
     onToggleMutedSender: () -> Unit,
+    onRestoreFromTrash: () -> Unit,
     onDelete: () -> Unit,
 ) {
     val tokens = MailDockThemeTokens.colors
@@ -661,6 +711,14 @@ private fun MessageQuickActionsSheet(
                 )
             }
             HorizontalDivider(thickness = 0.6.dp, color = tokens.subtleBorder)
+            if (isTrash) {
+                QuickActionSheetRow(
+                    icon = Icons.Outlined.RestoreFromTrash,
+                    label = "放回原处",
+                    tint = MaterialTheme.colorScheme.primary,
+                    onClick = onRestoreFromTrash,
+                )
+            }
             QuickActionSheetRow(
                 icon = Icons.Outlined.DeleteOutline,
                 label = if (isTrash) "彻底删除" else "移至回收站",
@@ -793,6 +851,74 @@ private fun CategoryFilterStrip(
 }
 
 @Composable
+private fun TrashActionBanner(
+    isEmpty: Boolean,
+    isEmptying: Boolean,
+    onRequestEmptyTrash: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.background)
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(
+            text = "回收站中的邮件可右滑放回原处，或一键清空",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        OutlinedButton(
+            onClick = onRequestEmptyTrash,
+            enabled = !isEmpty && !isEmptying,
+            shape = RoundedCornerShape(999.dp),
+            border = BorderStroke(
+                1.dp,
+                if (!isEmpty && !isEmptying) {
+                    MaterialTheme.colorScheme.error.copy(alpha = 0.55f)
+                } else {
+                    MaterialTheme.colorScheme.outlineVariant
+                },
+            ),
+            colors = ButtonDefaults.outlinedButtonColors(
+                containerColor = if (!isEmpty && !isEmptying) {
+                    MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.35f)
+                } else {
+                    Color.Transparent
+                },
+                contentColor = MaterialTheme.colorScheme.error,
+                disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+            ),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+        ) {
+            if (isEmptying) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(14.dp),
+                    strokeWidth = 2.dp,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Outlined.DeleteSweep,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+            Spacer(Modifier.width(5.dp))
+            Text(
+                text = if (isEmptying) "清空中…" else "清空回收站",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+    }
+}
+
+@Composable
 private fun ScopedSyncErrorBanner(
     primary: ScopedSyncError,
     extraErrorCount: Int,
@@ -898,6 +1024,7 @@ private fun SwipeableMessageRowItem(
     onToggleStarred: (Boolean) -> Unit,
     onDeleteImmediate: () -> Unit,
     onRequestPermanentDelete: () -> Unit,
+    onRestoreFromTrash: () -> Unit,
 ) {
     val tokens = MailDockThemeTokens.colors
     val haptic = LocalHapticFeedback.current
@@ -906,7 +1033,9 @@ private fun SwipeableMessageRowItem(
 
     val offsetX = remember(message.id) { Animatable(0f) }
     // Track discrete gesture stage for clean haptic transitions:
-    // -1 = left delete armed, 0 = neutral, 1 = right read/unread armed, 2 = right star/unstar armed
+    // -1 = left delete armed, 0 = neutral,
+    // In Trash: 1 = right restore armed;
+    // Outside Trash: 1 = right read/unread armed, 2 = right star/unstar armed.
     var armedStage by remember(message.id) { mutableIntStateOf(0) }
     val isTrash = message.folder == FfiFolderKind.TRASH
     val cardShape = RoundedCornerShape(16.dp)
@@ -918,6 +1047,7 @@ private fun SwipeableMessageRowItem(
     ) {
         val widthPx = with(density) { maxWidth.toPx().coerceAtLeast(1f) }
         val leftDeleteThreshold = widthPx * 0.35f
+        val rightRestoreThreshold = widthPx * 0.30f
         val rightStage1Threshold = widthPx * 0.15f
         val rightStage2Threshold = widthPx * 0.42f
         val maxRightDrag = widthPx * 0.62f
@@ -925,7 +1055,9 @@ private fun SwipeableMessageRowItem(
         val currentOffset = offsetX.value
         val leftProgress = if (currentOffset < 0f) (abs(currentOffset) / leftDeleteThreshold).coerceIn(0f, 1.25f) else 0f
         val leftArmed = currentOffset <= -leftDeleteThreshold
+        val rightRestoreArmed = isTrash && currentOffset >= rightRestoreThreshold
         val rightStage = when {
+            isTrash -> if (rightRestoreArmed) 1 else 0
             currentOffset >= rightStage2Threshold -> 2
             currentOffset >= rightStage1Threshold -> 1
             else -> 0
@@ -937,9 +1069,14 @@ private fun SwipeableMessageRowItem(
                 else MaterialTheme.colorScheme.errorContainer
             }
             currentOffset > 4f -> {
-                when (rightStage) {
-                    2 -> if (tokens.isDark) Color(0xFF78350F) else Color(0xFFFEF3C7)
-                    else -> MaterialTheme.colorScheme.primaryContainer
+                if (isTrash) {
+                    if (rightRestoreArmed) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.primaryContainer
+                } else {
+                    when (rightStage) {
+                        2 -> if (tokens.isDark) Color(0xFF78350F) else Color(0xFFFEF3C7)
+                        else -> MaterialTheme.colorScheme.primaryContainer
+                    }
                 }
             }
             else -> Color.Transparent
@@ -953,7 +1090,8 @@ private fun SwipeableMessageRowItem(
             scope.launch {
                 val rawNext = offsetX.value + delta
                 val dampedNext = when {
-                    rawNext > rightStage2Threshold -> {
+                    isTrash && rawNext > widthPx -> widthPx
+                    !isTrash && rawNext > rightStage2Threshold -> {
                         val excess = rawNext - rightStage2Threshold
                         (rightStage2Threshold + excess * 0.45f).coerceAtMost(maxRightDrag)
                     }
@@ -962,11 +1100,19 @@ private fun SwipeableMessageRowItem(
                 }
                 offsetX.snapTo(dampedNext)
 
-                val nextStage = when {
-                    dampedNext <= -leftDeleteThreshold -> -1
-                    dampedNext >= rightStage2Threshold -> 2
-                    dampedNext >= rightStage1Threshold -> 1
-                    else -> 0
+                val nextStage = if (isTrash) {
+                    when {
+                        dampedNext <= -leftDeleteThreshold -> -1
+                        dampedNext >= rightRestoreThreshold -> 1
+                        else -> 0
+                    }
+                } else {
+                    when {
+                        dampedNext <= -leftDeleteThreshold -> -1
+                        dampedNext >= rightStage2Threshold -> 2
+                        dampedNext >= rightStage1Threshold -> 1
+                        else -> 0
+                    }
                 }
                 if (nextStage != armedStage) {
                     if (nextStage != 0) {
@@ -1024,6 +1170,38 @@ private fun SwipeableMessageRowItem(
                                         scaleX = iconScale
                                         scaleY = iconScale
                                     },
+                            )
+                        }
+                    } else if (isTrash) {
+                        val contentColor = if (rightRestoreArmed) {
+                            MaterialTheme.colorScheme.onPrimary
+                        } else {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        }
+                        val rightProgress = (currentOffset / rightRestoreThreshold).coerceIn(0f, 1f)
+                        val iconScale = (0.82f + 0.26f * rightProgress).coerceIn(0.82f, 1.08f)
+                        val labelText = if (rightRestoreArmed) "松手放回原处" else "滑动放回原处"
+                        Row(
+                            modifier = Modifier.align(Alignment.CenterStart),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.RestoreFromTrash,
+                                contentDescription = labelText,
+                                tint = contentColor,
+                                modifier = Modifier
+                                    .size(22.dp)
+                                    .graphicsLayer {
+                                        scaleX = iconScale
+                                        scaleY = iconScale
+                                    },
+                            )
+                            Text(
+                                text = labelText,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = contentColor,
                             )
                         }
                     } else {
@@ -1097,14 +1275,18 @@ private fun SwipeableMessageRowItem(
                                             onDeleteImmediate()
                                         }
                                     }
-                                    finalOffset >= rightStage2Threshold -> {
+                                    isTrash && finalOffset >= rightRestoreThreshold -> {
+                                        offsetX.animateTo(widthPx, tween(durationMillis = 180))
+                                        onRestoreFromTrash()
+                                    }
+                                    !isTrash && finalOffset >= rightStage2Threshold -> {
                                         onToggleStarred(!message.isStarred)
                                         offsetX.animateTo(
                                             0f,
                                             spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMedium),
                                         )
                                     }
-                                    finalOffset >= rightStage1Threshold -> {
+                                    !isTrash && finalOffset >= rightStage1Threshold -> {
                                         onToggleRead(!message.isReadLocal)
                                         offsetX.animateTo(
                                             0f,
