@@ -149,7 +149,7 @@ struct MacMainView: View {
                 }
             }
             .frame(minWidth: 620, minHeight: 640)
-            .preferredColorScheme(preferredColorScheme(for: store.settings?.theme))
+            .preferredColorScheme(MailDock_macOS.preferredColorScheme(for: store.settings?.theme))
         }
         .sheet(isPresented: $showTransfer) {
             NavigationStack {
@@ -164,7 +164,7 @@ struct MacMainView: View {
                     }
             }
             .frame(minWidth: 560, minHeight: 600)
-            .preferredColorScheme(preferredColorScheme(for: store.settings?.theme))
+            .preferredColorScheme(MailDock_macOS.preferredColorScheme(for: store.settings?.theme))
         }
         .confirmationDialog(
             "删除邮箱「\(accountPendingDelete?.label ?? "")」？",
