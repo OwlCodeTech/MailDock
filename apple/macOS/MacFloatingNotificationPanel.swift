@@ -64,7 +64,7 @@ enum MacFloatingNotificationItem: Identifiable, Equatable {
 
 @MainActor
 final class MacFloatingNotificationController: ObservableObject {
-    static let demoMessageIdPrefix = "maildock-demo-"
+    nonisolated static let demoMessageIdPrefix = "maildock-demo-"
     static let panelWidth: CGFloat = 380
     static let screenInset: CGFloat = 16
     static let maxStackedCards: Int = 3
@@ -417,7 +417,7 @@ struct MacFloatingNotificationStackView: View {
         .onHover { hovering in
             controller.setHovering(hovering)
         }
-        .preferredColorScheme(preferredColorScheme(for: store.settings?.theme))
+        .preferredColorScheme(MailDock_macOS.preferredColorScheme(for: store.settings?.theme))
         .animation(.easeOut(duration: 0.18), value: controller.items)
     }
 }
