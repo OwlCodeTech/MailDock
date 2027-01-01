@@ -263,7 +263,7 @@ struct MailDockiPadApp: App {
                 coordinator: coordinator,
                 commandBus: commandBus
             )
-            .preferredColorScheme(preferredColorScheme(for: store.settings?.theme))
+            .preferredColorScheme(MailDock_iPad.preferredColorScheme(for: store.settings?.theme))
             .onAppear {
                 coordinator.bindIfNeeded(store: store, commandBus: commandBus)
             }

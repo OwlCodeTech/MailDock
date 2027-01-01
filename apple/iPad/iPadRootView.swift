@@ -97,7 +97,7 @@ struct IPadRootView: View {
         }) { sheet in
             sheetContent(for: sheet)
                 .tint(palette.accent)
-                .preferredColorScheme(preferredColorScheme(for: store.settings?.theme))
+                .preferredColorScheme(MailDock_iPad.preferredColorScheme(for: store.settings?.theme))
         }
     }
 
